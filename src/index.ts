@@ -1288,7 +1288,9 @@ const handler = {
       url.pathname === "/x-api/push/subscribe" ||
       url.pathname === "/x-api/push/vapid-public-key" ||
       url.pathname === "/x-api/prompts" ||
-      url.pathname === "/x-api/replies/sweep"
+      url.pathname === "/x-api/replies/sweep" ||
+      // Lectura de diagnostico del timeline (cobra lecturas de la API de X).
+      url.pathname === "/x-api/diag/timeline"
     ) {
       const adminKey = request.headers.get("x-admin-key");
       if (!env.ADMIN_API_KEY || adminKey !== env.ADMIN_API_KEY) {

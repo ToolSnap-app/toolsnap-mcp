@@ -19,6 +19,7 @@ import {
 import { handleLoadBatch, handleListQueue, handleCancelRow, type BatchInput, type XAdminEnv } from "./admin.js";
 import { pauseDiscovery, resumeDiscovery, getDiscoveryStatus, runReplyDiscoverySweep, PAUSE_FOREVER_TS, type XDiscoveryEnv } from "./discovery.js";
 import type { XPushEnv } from "./push.js";
+import { fetchUserTimelinePage, XApiError } from "./client.js";
 
 export interface PanelApiEnv {
   PREPAID_DB: D1Database;
@@ -228,15 +229,16 @@ interface ReplyCandidateJoined {
 /** GET .../replies — recent candidates joined with their x_queue status/text (so an edited/approved draft shows the final text, not the original). */
 export async function handleListReplyCandidates(env: PanelApiEnv, url: URL): Promise<Response> {
   const limit = Math.min(Number(url.searchParams.get("limit") ?? 50) || 50, 200);
+  const offset = Math.max(Number(url.searchParams.get("offset") ?? 0) || 0, 0);
   const res = await env.PREPAID_DB
     .prepare(
       `SELECT c.*, q.status AS queue_status, q.text AS queue_text, q.tweet_id AS tweet_id_published
        FROM x_reply_candidates c
        LEFT JOIN x_queue q ON q.id = c.queue_id
        ORDER BY c.created_at DESC
-       LIMIT ?`
+       LIMIT ? OFFSET ?`
     )
-    .bind(limit)
+    .bind(limit, offset)
     .all<ReplyCandidateJoined>();
   return jsonResponse({ candidates: res.results ?? [] });
 }
@@ -346,6 +348,23 @@ export async function handlePushSubscribe(
   return jsonResponse({ subscribed: true });
 }
 
+/**
+ * GET .../diag/timeline?username=&pagination_token= — one page (<=100 posts)
+ * of a public timeline with metrics, for auditing the reply-guy run from X's
+ * side. Read-only; one page per call so every paid read is a deliberate one.
+ */
+async function handleDiagTimeline(env: XAgentApiEnv, url: URL): Promise<Response> {
+  const username = url.searchParams.get("username") ?? "";
+  if (!/^[A-Za-z0-9_]{1,15}$/.test(username)) return jsonError("username required");
+  try {
+    const page = await fetchUserTimelinePage(env, username, url.searchParams.get("pagination_token") ?? undefined);
+    return jsonResponse(page);
+  } catch (err) {
+    const status = err instanceof XApiError ? err.status : 502;
+    return jsonError(err instanceof Error ? err.message : String(err), status >= 400 && status < 600 ? status : 502);
+  }
+}
+
 const QUEUE_ID_ACTION = /^queue\/(\d+)\/(approve|reject|cancel|edit|reschedule|publish-now|mark-published)$/;
 
 /**
@@ -419,6 +438,7 @@ export async function dispatchXAgentApi(
   if (method === "GET" && subpath === "replies/status") return handleReplyStatus(env);
   if (method === "GET" && subpath === "push/vapid-public-key") return handleVapidPublicKey(env);
   if (method === "GET" && subpath === "prompts") return handleGetPrompts(env);
+  if (method === "GET" && subpath === "diag/timeline") return handleDiagTimeline(env, url);
 
   return null;
 }

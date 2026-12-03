@@ -343,3 +343,45 @@ export async function repostTweetAs(
   }
   return { tweetId: targetTweetId };
 }
+
+/**
+ * Diagnostic read (2026-12-03): one page of a user's timeline, replies
+ * included, with public_metrics and who each reply answers. Used to audit
+ * the reply-guy run from X's side, since most replies were posted by hand
+ * and never got their tweet_url back into x_queue. Reads with the product
+ * app credentials (public tweets, any app context can read them). Each post
+ * returned is a paid read, so callers keep the page count explicit.
+ */
+export async function fetchUserTimelinePage(
+  env: XAgentEnv,
+  username: string,
+  paginationToken?: string
+): Promise<{ user: unknown; data: unknown[]; includes: unknown; next_token: string | null }> {
+  const creds = productCreds(env);
+
+  const userBase = `https://api.x.com/2/users/by/username/${encodeURIComponent(username)}`;
+  const userParams = { "user.fields": "public_metrics,created_at" };
+  const userRes = await fetch(`${userBase}?${new URLSearchParams(userParams).toString()}`, {
+    headers: { Authorization: await signOAuth1("GET", userBase, creds, {}, userParams) },
+  });
+  const userText = await userRes.text();
+  if (!userRes.ok) throw new XApiError(`X API user lookup error (${userRes.status}): ${userText.slice(0, 500)}`, userRes.status, false);
+  const user = (JSON.parse(userText) as { data?: { id: string } }).data;
+  if (!user?.id) throw new XApiError(`X API user lookup: no user "${username}"`, 404, false);
+
+  const base = `https://api.x.com/2/users/${user.id}/tweets`;
+  const params: Record<string, string> = {
+    max_results: "100",
+    "tweet.fields": "created_at,public_metrics,referenced_tweets,in_reply_to_user_id,conversation_id",
+    expansions: "referenced_tweets.id.author_id,in_reply_to_user_id",
+    "user.fields": "username,public_metrics",
+  };
+  if (paginationToken) params.pagination_token = paginationToken;
+  const res = await fetch(`${base}?${new URLSearchParams(params).toString()}`, {
+    headers: { Authorization: await signOAuth1("GET", base, creds, {}, params) },
+  });
+  const text = await res.text();
+  if (!res.ok) throw new XApiError(`X API timeline error (${res.status}): ${text.slice(0, 500)}`, res.status, false);
+  const parsed = JSON.parse(text) as { data?: unknown[]; includes?: unknown; meta?: { next_token?: string } };
+  return { user, data: parsed.data ?? [], includes: parsed.includes ?? null, next_token: parsed.meta?.next_token ?? null };
+}

@@ -1,16 +1,78 @@
 # toolsnap (local companion)
 
-An MCP server over stdio that runs ToolSnap's file tools on your machine, so a
-document never has to pass through your agent's context to be read.
+An MCP server over stdio that is your single ToolSnap connector: the tools
+that read your files run on your machine, so a document never has to pass
+through your agent's context to be read, and everything else is forwarded to
+ToolSnap's server with your credentials.
 
-**Status: not published yet.** This release works offline only: nothing leaves
-the machine, and it makes no network connection.
+**Status: not published yet.**
 
 ```bash
-node local/dist/toolsnap.mjs --offline [--root <folder>]... [--out-dir <folder>] [--allow-hidden]
+node local/dist/toolsnap.mjs [--offline] [--root <folder>]... [--out-dir <folder>] [--allow-hidden]
 ```
 
-## What it does
+## Two modes
+
+- **Online (the default).** `tools/list` has the local tools and the server's
+  tools. It connects to `TOOLSNAP_REMOTE` (default `https://mcp.toolsnap.app/mcp`;
+  plain `http` only to `localhost`) as `toolsnap-local/<version>`. If the server
+  cannot be reached, the local tools still work.
+- **`--offline`.** Only the local tools. No network connection of any kind;
+  a tool given a URL fails.
+
+In both modes the tools that run here have no network access: a URL is
+fetched by the server, behind its own SSRF guard, not from your IP.
+
+## Credentials
+
+In this order:
+
+1. **API key:** `TOOLSNAP_API_KEY`, or the file `~/.config/toolsnap/api-key`
+   (you get a warning on stderr if the file is readable by other users; use
+   `chmod 600`). It is sent only as `Authorization: Bearer` to the server, and
+   never printed or logged: messages name where it came from, never the value.
+   Paid tools are charged to your balance; if the tool fails, the server
+   refunds it.
+2. **x402 wallet, optional:** `TOOLSNAP_WALLET_KEY`, `~/.toolsnap/wallet.key`
+   or, on macOS, the `toolsnap-agent-wallet` keychain entry (skip it with
+   `TOOLSNAP_NO_KEYCHAIN=1`). Used only without an API key, only when a tool
+   asks to be paid, and only up to `TOOLSNAP_MAX_PRICE_USDC` per call (default
+   0.10). The signing code is a separate file (`dist/wallet.mjs`) loaded only
+   then: a start without a wallet loads no crypto code at all.
+   `TOOLSNAP_PREPAID=1` and `TOOLSNAP_AUTO_DEPOSIT_USDC` work as in
+   `scripts/pay-proxy.mjs`.
+3. **None:** free tools work; a paid tool returns the server's payment notice
+   as is.
+
+## What runs where, and what leaves your machine
+
+| Call | Runs | What leaves your machine |
+|---|---|---|
+| A file tool with `path` or inline data (`csv`, `json`, `html`, `data`) | here | nothing |
+| `doc_outline`, `doc_search`, `doc_read` | here | nothing |
+| A file tool with `url` | server | the call (the server downloads the URL) |
+| `doc_find`, `doc_ask`, `doc_extract` with `path` | server | **the document's text**, as `pages`, never the file |
+| `remove_background`, `image_upscale`, `audio_transcribe`, `video_generate`, `csv_query_xl`, `json_query_xl` with `path` | refused | nothing (pass a URL) |
+| Any other tool, `tool_catalog`, `use_tool` | server | the call as the agent wrote it |
+
+`use_tool` is routed by its inner tool, with the same table. A local path is
+never sent to the server, and `output_path` works only with the tools that run
+here. The table is `routing.ts`.
+
+For `doc_find`, `doc_ask` and `doc_extract`, the companion extracts the text
+here and sends `pages: [{page, text}]`: one entry per PDF page, or chunks of
+about 3,000 characters for text, markdown and HTML. At most 2 MB of text: above
+that, the 60 pages or chunks that best match the question (`about` or
+`question`, by BM25) are picked here and sent with their original numbers;
+`doc_extract`, which has no question, refuses. Every answer for which local
+text was sent ends with a line such as:
+
+    Sent 14 passages (9.2 kB of text) to ToolSnap. File not uploaded.
+
+If the server answers that this companion is too old, you see the version it
+needs and `npx -y toolsnap@latest`.
+
+## The local tools
 
 | Tool | Does |
 |---|---|
@@ -49,6 +111,9 @@ the window.
 ## Build and test
 
 ```bash
-npm run build:local   # local/dist/toolsnap.mjs, one file, no runtime dependencies
-npm run test:local    # builds, then runs local/test/*.ts
+npm run build:local   # local/dist/toolsnap.mjs (no runtime dependencies) and local/dist/wallet.mjs
+npm run test:local    # builds, then runs local/test/*.ts (online tests use a simulated server)
 ```
+
+`local/test/e2e/billing.ts` runs against the real Worker under `wrangler dev`
+with a throwaway key and balance in the local D1; see its header.

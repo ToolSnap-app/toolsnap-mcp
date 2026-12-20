@@ -9,7 +9,7 @@
     "deploy": "npm run build:site && wrangler deploy",
     "typecheck": "tsc --noEmit && tsc --noEmit -p local",
     "start": "tsx scripts/stdio-server.ts",
-    "build:local": "esbuild local/main.ts --bundle --platform=node --format=esm --target=node20 --outfile=local/dist/toolsnap.mjs --legal-comments=none",
+    "build:local": "esbuild local/main.ts --bundle --platform=node --format=esm --target=node20 --outfile=local/dist/toolsnap.mjs --legal-comments=none && esbuild local/wallet.ts --bundle --platform=node --format=esm --target=node20 --outfile=local/dist/wallet.mjs --legal-comments=none",
     "test:local": "node local/test/run.mjs"
   },
   "devDependencies": {

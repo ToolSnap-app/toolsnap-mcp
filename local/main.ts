@@ -1,15 +1,24 @@
 #!/usr/bin/env node
-// ToolSnap local companion: an MCP server over stdio that runs the file tools
-// on this machine. This release is offline only: nothing leaves the machine.
+// ToolSnap local companion: an MCP server over stdio. Tools that read local
+// files run on this machine; everything else is forwarded to ToolSnap's
+// server with your credentials. --offline: local tools only, no network.
 
 import { createInterface } from "node:readline";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkRemoteUrl, DEFAULT_REMOTE, Remote } from "./remote.js";
+import { resolveApiKey, resolveWalletKey } from "./credentials.js";
+import { Payer, usdcToMicro } from "./payments.js";
 import { createServer } from "./server.js";
 import { outDirIsARoot } from "./output.js";
 import { VERSION } from "./version.js";
 
 const USAGE = `toolsnap ${VERSION}: ToolSnap local companion (MCP server over stdio)
 
-Usage: toolsnap --offline [--root <folder>]... [--out-dir <folder>] [--allow-hidden]
+Usage: toolsnap [--offline] [--root <folder>]... [--out-dir <folder>] [--allow-hidden]
+
+  By default the companion is your single ToolSnap connector: tools given a
+  local path run here, everything else runs on ToolSnap's server.
 
   --offline        Run only the tools that work on local files; no network.
   --root <folder>  Folder the tools may read and write (repeatable). When
@@ -23,6 +32,14 @@ Usage: toolsnap --offline [--root <folder>]... [--out-dir <folder>] [--allow-hid
   --allow-hidden   Also read hidden files (.env, .git/...) and key files
                    (*.pem, *.key, id_rsa*). Off by default.
   --version, --help
+
+Environment:
+  TOOLSNAP_API_KEY        Your sk_ API key (or put it in ~/.config/toolsnap/api-key,
+                          mode 600). Paid tools are charged to your balance.
+  TOOLSNAP_WALLET_KEY     Optional x402 wallet (or ~/.toolsnap/wallet.key), used
+                          only when there is no API key and a tool asks to be paid.
+  TOOLSNAP_MAX_PRICE_USDC Most the wallet pays per call (default 0.10).
+  TOOLSNAP_REMOTE         Server URL (default ${DEFAULT_REMOTE}).
 `;
 
 function parse(argv: string[]): { offline: boolean; roots: string[]; outDir?: string; allowHidden: boolean; help: boolean; version: boolean; error?: string } {
@@ -48,12 +65,18 @@ function parse(argv: string[]): { offline: boolean; roots: string[]; outDir?: st
   return out;
 }
 
+function die(message: string): never {
+  process.stderr.write(message + "\n");
+  process.exit(2);
+  throw new Error("unreachable");
+}
+
 async function main(): Promise<void> {
   const args = parse(process.argv.slice(2));
   if (args.version) return void process.stdout.write(VERSION + "\n");
   if (args.help) return void process.stdout.write(USAGE);
-  if (args.error || !args.offline) {
-    process.stderr.write((args.error ? args.error + "\n" : "") + (args.offline ? "" : "This release only runs with --offline (forwarding to mcp.toolsnap.app comes later).\n") + "\n" + USAGE);
+  if (args.error) {
+    process.stderr.write(args.error + "\n\n" + USAGE);
     process.exit(2);
   }
 
@@ -62,13 +85,48 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
-  // Offline means offline: any tool that tries to fetch fails here, whatever its code does.
-  globalThis.fetch = (() => Promise.reject(new Error("Offline mode: network access is disabled."))) as typeof fetch;
+  const warn = (m: string) => process.stderr.write(`[toolsnap] ${m}\n`);
+  // The tools that run here never reach the network, in either mode: a URL
+  // goes to the server, which fetches it. Only the connection to the server
+  // keeps the real fetch.
+  const realFetch = globalThis.fetch;
+  const noNet = args.offline ? "Offline mode: network access is disabled." : "Tools that run on this machine have no network access (a URL is fetched by ToolSnap's server).";
+  globalThis.fetch = (() => Promise.reject(new Error(noNet))) as typeof fetch;
+
+  let remote: Remote | undefined;
+  let payer: Payer | undefined;
+  if (!args.offline) {
+    const checked = checkRemoteUrl(process.env.TOOLSNAP_REMOTE?.trim() || DEFAULT_REMOTE);
+    if (!checked.ok) die(checked.error);
+    const key = resolveApiKey(process.env, warn);
+    let maxPriceMicro: bigint, autoDepositMicro: bigint;
+    try {
+      maxPriceMicro = usdcToMicro(process.env.TOOLSNAP_MAX_PRICE_USDC ?? "0.10");
+      autoDepositMicro = process.env.TOOLSNAP_AUTO_DEPOSIT_USDC ? usdcToMicro(process.env.TOOLSNAP_AUTO_DEPOSIT_USDC) : 0n;
+    } catch (err) {
+      die(err instanceof Error ? err.message : String(err));
+    }
+    remote = new Remote({ url: checked.url, version: VERSION, apiKey: key?.value, fetch: realFetch });
+    const r = remote;
+    if (!key) {
+      // Without an API key, a wallet may pay. Its code is loaded only when needed.
+      payer = new Payer({
+        maxPriceMicro,
+        prepaid: process.env.TOOLSNAP_PREPAID === "1",
+        autoDepositMicro,
+        walletKey: () => resolveWalletKey(process.env),
+        walletModule: path.join(path.dirname(fileURLToPath(import.meta.url)), "wallet.mjs"),
+        log: warn,
+      });
+      payer.depositCall = (payment) => r.callTool("account_deposit", {}, { "x402/payment": payment });
+    }
+    warn(`online: ${new URL(checked.url).origin}${key ? `, API key from ${key.source}` : ", no API key (free tools only, unless a wallet pays)"}`);
+  }
   // Nothing a tool logs may corrupt the JSON-RPC stream on stdout.
   console.log = (...a: unknown[]) => console.error(...a);
   console.info = console.log;
 
-  const server = createServer({ send: (l) => process.stdout.write(l + "\n"), roots: args.roots, outDir: args.outDir, allowHidden: args.allowHidden, offline: true });
+  const server = createServer({ send: (l) => process.stdout.write(l + "\n"), roots: args.roots, outDir: args.outDir, allowHidden: args.allowHidden, offline: args.offline, remote, payer });
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", (line) => void server.receive(line));
   rl.on("close", () => void server.idle().then(() => process.exit(0)));

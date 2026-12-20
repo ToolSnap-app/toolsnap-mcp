@@ -1,6 +1,8 @@
-// The companion's MCP server: JSON-RPC over lines, offline only for now.
-// It lists and runs only the tools that run on the user's machine: the five
-// file tools (now with `path`) and doc_outline / doc_search / doc_read.
+// The companion's MCP server: JSON-RPC over lines.
+// Online (the default) it is the single ToolSnap connector: the tools that
+// read local files run here, everything else is forwarded to the remote
+// server with the user's credentials (routing.ts decides which is which).
+// Offline it lists and runs only the local tools and opens no connection.
 
 import { fileURLToPath } from "node:url";
 import type { McpTool } from "../src/mcp/types.js";
@@ -16,6 +18,10 @@ import { RootsGuard, makeReader, type AnnouncedRoot } from "./reader.js";
 import { makeRegexRunner } from "./regex-runner.js";
 import { newQuota, writeOutput } from "./output.js";
 import { VERSION } from "./version.js";
+import { decide, PAGES_TOOLS, type Decision } from "./routing.js";
+import { documentPages, fitPages, sentLine, type PagesResult } from "./pages.js";
+import type { Remote, RpcResponse } from "./remote.js";
+import type { Payer } from "./payments.js";
 
 /** Files loaded whole (JSON, HTML, text) stop here; CSV streams with no cap. */
 export const LOCAL_FILE_BYTES = 50_000_000;
@@ -43,13 +49,16 @@ export function localTools(): McpTool[] {
   return [...FILE_TOOLS, ...docTools];
 }
 
-function definition(t: McpTool) {
+function definition(t: McpTool, offline: boolean) {
   const props: Record<string, unknown> = { ...t.inputSchema.properties };
   if ((PATH_TOOLS as readonly string[]).includes(t.name)) {
     props.path = PATH_SCHEMA_PROPERTY;
-    // Offline: a URL can only fail, so it is not advertised.
-    delete props.url;
-    delete props.headers;
+    // Offline: a URL can only fail, so it is not advertised. Online it is
+    // forwarded to the server, which fetches it.
+    if (offline) {
+      delete props.url;
+      delete props.headers;
+    }
   }
   Object.assign(props, OUTPUT_PROPS);
   const title = t.title ?? titleFor(t.name);
@@ -73,6 +82,10 @@ export interface ServerOptions {
   outDir?: string;
   cwd?: string;
   offline: boolean;
+  /** Online: the remote server. Absent offline. */
+  remote?: Remote;
+  /** Online: pays when the server asks and a wallet is configured. */
+  payer?: Payer;
   /** How long a tool call waits for the client's roots (ms). */
   rootsWaitMs?: number;
 }
@@ -80,6 +93,35 @@ export interface ServerOptions {
 const reply = (id: unknown, result: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result });
 const fail = (id: unknown, code: number, message: string) => JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
 const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+
+type Outcome = { result: unknown } | { error: { code: number; message: string; data?: unknown } };
+const ok = (r: unknown): Outcome => ({ result: r });
+
+/** Path schema added to a remote tool that turns a local file into pages. */
+const PAGES_PATH_PROPERTY = {
+  type: "string",
+  description: "Local file (pdf, html, md, txt) on this machine. The companion extracts its text here and sends only the text as pages; the file is not uploaded. Not with pages.",
+} as const;
+
+/** A remote tool as listed, with `path` added where the companion can turn it into pages. */
+function remoteDefinition(t: Record<string, unknown>): Record<string, unknown> {
+  if (!PAGES_TOOLS.includes(String(t.name))) return t;
+  const schema = (t.inputSchema ?? { type: "object" }) as { properties?: Record<string, unknown>; required?: string[] };
+  const required = (schema.required ?? []).filter((r) => r !== "pages");
+  return { ...t, inputSchema: { ...schema, properties: { ...(schema.properties ?? {}), path: PAGES_PATH_PROPERTY }, required } };
+}
+
+/** The contract for a server that wants a newer companion (HALLAZGOS, fase 3). */
+export function tooOld(resp: RpcResponse): string | null {
+  for (const d of [resp.error?.data, resp.result?.structuredContent]) {
+    const o = d as { code?: unknown; min_version?: unknown } | undefined;
+    if (o && o.code === "client_too_old") {
+      const min = typeof o.min_version === "string" ? o.min_version : "a newer version";
+      return `This ToolSnap companion (v${VERSION}) is older than the server requires (v${min}). Update with: npx -y toolsnap@latest`;
+    }
+  }
+  return null;
+}
 
 export function createServer(opts: ServerOptions) {
   const explicitRoots = opts.roots ?? [];
@@ -93,7 +135,8 @@ export function createServer(opts: ServerOptions) {
   };
   const byName = new Map(localTools().map((t) => [t.name, t]));
   const quota = newQuota();
-  const defs = localTools().map(definition);
+  const offline = opts.offline || !opts.remote;
+  const defs = localTools().map((t) => definition(t, offline));
 
   let clientHasRoots = false;
   let rootsReady: Promise<void> = Promise.resolve();
@@ -127,13 +170,17 @@ export function createServer(opts: ServerOptions) {
     opts.send(JSON.stringify({ jsonrpc: "2.0", id, method: "roots/list" }));
   }
 
-  async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
-    const tool = byName.get(name);
-    if (!tool) return text(`Tool not found: ${name}. This companion runs offline and only has: ${[...byName.keys()].join(", ")}.`, true);
-
+  async function waitRoots(): Promise<void> {
     if (clientHasRoots && explicitRoots.length === 0) {
       await Promise.race([rootsReady, new Promise((r) => setTimeout(r, opts.rootsWaitMs ?? 3000))]);
     }
+  }
+
+  async function callLocal(name: string, args: Record<string, unknown>): Promise<unknown> {
+    const tool = byName.get(name);
+    if (!tool) return text(`Tool not found: ${name}. This companion runs offline and only has: ${[...byName.keys()].join(", ")}.`, true);
+
+    await waitRoots();
     const { output_path, overwrite, ...rest } = args;
     regexPattern = typeof rest.query === "string" ? rest.query : "";
     try {
@@ -147,6 +194,65 @@ export function createServer(opts: ServerOptions) {
     } catch (err) {
       return text(err instanceof Error ? err.message : String(err), true);
     }
+  }
+
+  async function callRemote(d: Extract<Decision, { where: "remote" }>): Promise<Outcome> {
+    const remote = opts.remote!;
+    let args = d.args;
+    if (args.output_path !== undefined) {
+      return ok(text(`output_path only works with the tools that run on this machine (${[...byName.keys()].join(", ")}); ${d.tool} runs on ToolSnap's server. Nothing was sent.`, true));
+    }
+    let sent: PagesResult | undefined;
+    if (d.pagesFrom !== undefined) {
+      try {
+        await waitRoots();
+        await guard.roots();
+        const all = await documentPages(reader, d.pagesFrom, env.limits as { localFileBytes: number; localPdfBytes: number });
+        const q = [args.about, args.question, args.query].find((v) => typeof v === "string") as string | undefined;
+        sent = fitPages(d.tool, all, q);
+      } catch (err) {
+        return ok(text(err instanceof Error ? err.message : String(err), true));
+      }
+      const { path: _drop, ...restArgs } = args;
+      args = { ...restArgs, pages: sent.pages };
+    }
+    const send = (meta?: Record<string, unknown>) =>
+      d.viaUseTool ? remote.callTool("use_tool", { name: d.tool, args }, meta) : remote.callTool(d.tool, args, meta);
+    let resp: RpcResponse;
+    try {
+      resp = opts.payer ? await opts.payer.call(send, d.tool) : await send();
+    } catch (err) {
+      return ok(text(err instanceof Error ? err.message : String(err), true));
+    }
+    const old = tooOld(resp);
+    if (old) return ok(text(old, true));
+    const line = sent ? sentLine(sent) : null;
+    if (resp.error) {
+      return { error: line ? { ...resp.error, message: `${resp.error.message}\n${line}` } : resp.error };
+    }
+    const result = (resp.result ?? { content: [] }) as { content?: unknown[] };
+    if (!line) return ok(result);
+    return ok({ ...result, content: [...(Array.isArray(result.content) ? result.content : []), { type: "text", text: line }] });
+  }
+
+  async function callTool(name: string, args: Record<string, unknown>): Promise<Outcome> {
+    if (offline) return ok(await callLocal(name, args));
+    const d = decide(name, args);
+    if (d.where === "error") return ok(text(d.message, true));
+    if (d.where === "local") return ok(await callLocal(d.tool, d.args));
+    return callRemote(d);
+  }
+
+  async function listTools(): Promise<unknown[]> {
+    if (offline) return defs;
+    let remoteTools: unknown[] = [];
+    try {
+      remoteTools = await opts.remote!.listTools();
+    } catch (err) {
+      process.stderr.write(`[toolsnap] ${err instanceof Error ? err.message : String(err)}. Listing only the local tools for now.\n`);
+    }
+    const local = new Set(defs.map((t) => t.name));
+    return [...defs, ...remoteTools.filter((t) => !local.has(String((t as { name?: unknown }).name))).map((t) => remoteDefinition(t as Record<string, unknown>))];
   }
 
   async function handle(msg: Record<string, unknown>): Promise<void> {
@@ -170,8 +276,9 @@ export function createServer(opts: ServerOptions) {
             protocolVersion: version,
             capabilities: { tools: {} },
             serverInfo: { name: "toolsnap", version: VERSION },
-            instructions:
-              "ToolSnap local companion (offline). Reads files only inside the shared folders (--root, or your client's roots). Use doc_outline, then doc_search, then doc_read on large documents instead of loading them; pass output_path to write a result to a file in toolsnap-out/.",
+            instructions: offline
+              ? "ToolSnap local companion (offline). Reads files only inside the shared folders (--root, or your client's roots). Use doc_outline, then doc_search, then doc_read on large documents instead of loading them; pass output_path to write a result to a file in toolsnap-out/."
+              : "ToolSnap, with a local companion. Tools given a local path run on this machine, inside the shared folders (--root, or your client's roots); everything else runs on mcp.toolsnap.app. Use doc_outline, then doc_search, then doc_read on large documents instead of loading them. More tools: tool_catalog, then use_tool.",
           }),
         );
         return;
@@ -180,12 +287,13 @@ export function createServer(opts: ServerOptions) {
         opts.send(reply(id, {}));
         return;
       case "tools/list":
-        opts.send(reply(id, { tools: defs }));
+        opts.send(reply(id, { tools: await listTools() }));
         return;
       case "tools/call": {
         const name = typeof params.name === "string" ? params.name : "";
         const args = (params.arguments ?? {}) as Record<string, unknown>;
-        opts.send(reply(id, await callTool(name, args)));
+        const out = await callTool(name, args);
+        opts.send("error" in out ? JSON.stringify({ jsonrpc: "2.0", id, error: out.error }) : reply(id, out.result));
         return;
       }
       default:

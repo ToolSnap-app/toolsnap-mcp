@@ -62,7 +62,15 @@ export function limitsOf(env: unknown): InputLimits {
   return custom ? { ...DEFAULT_LIMITS, ...custom } : DEFAULT_LIMITS;
 }
 
-/** Schema snippet for the `path` argument. */
+/**
+ * Schema for the `path` argument, and the tools that accept it. Deliberately
+ * NOT in the Worker's tools/list: there `path` can only fail, and advertising
+ * it on four core tools would cost every client ~85 tokens of the
+ * first-connection budget (scripts/first-connection-audit.ts). The local
+ * companion adds it to the schemas it serves.
+ */
+export const PATH_TOOLS = ["pdf_text_extract", "csv_query", "json_query", "html_to_markdown", "html_table_extract"] as const;
+
 export const PATH_SCHEMA_PROPERTY = {
   type: "string",
   description: "Local file path (local companion only). Not with url or the inline argument.",

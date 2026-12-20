@@ -1,7 +1,7 @@
 import type { McpTool } from "../mcp/types.js";
 import type { Env } from "../index.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv } from "./safe-fetch.js";
-import { loadInput, limitsOf, fileText, PATH_SCHEMA_PROPERTY } from "./input.js";
+import { loadInput, limitsOf, fileText } from "./input.js";
 
 const FETCH_TIMEOUT_MS = 10_000;
 // Byte caps (5 MB free, 100 MB xl) come from env.limits: see input.ts.
@@ -515,7 +515,6 @@ export const csvQueryTool: McpTool = {
     properties: {
       url: { type: "string", description: "CSV URL, max 5 MB. Not with csv." },
       csv: { type: "string", description: "Inline CSV text. Not with url." },
-      path: PATH_SCHEMA_PROPERTY,
       select: { type: "string", description: "Columns to keep, comma-separated, exact header names. Omit for all." },
       filter: { type: "string", description: "'column op value'. Ops: = != contains startswith endswith (text, case-insensitive), > >= < <= (numeric). E.g. 'age >= 30'." },
       sort_by: { type: "string", description: "Column to sort by; numeric when values parse as numbers, else text." },

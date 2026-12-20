@@ -1,7 +1,7 @@
 import type { McpTool } from "../mcp/types.js";
 import { PdfDocument, Budget, PdfBudgetError, inflateCapped, Lexer, LATIN1, isDict, isName, isOp, isStr, isStream, type PdfDict, type PdfStream, type PdfValue } from "./pdf-objects.js";
 import { fontDecoder, RAW_DECODER, type FontDecoder } from "./pdf-fonts.js";
-import { loadInput, limitsOf, PATH_SCHEMA_PROPERTY } from "./input.js";
+import { loadInput, limitsOf } from "./input.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv } from "./safe-fetch.js";
 
 const FETCH_TIMEOUT_MS = 15_000;

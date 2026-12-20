@@ -1,6 +1,6 @@
 import type { McpTool } from "../mcp/types.js";
 import { safeFetch, httpStatusError } from "./safe-fetch.js";
-import { loadInput, limitsOf, fileText, PATH_SCHEMA_PROPERTY } from "./input.js";
+import { loadInput, limitsOf, fileText } from "./input.js";
 
 /**
  * html_table_extract (Fase 18.1) — <table> → JSON/CSV.
@@ -181,7 +181,6 @@ export const htmlTableExtractTool: McpTool = {
     properties: {
       url: { type: "string", description: "URL to fetch (http:// or https://)." },
       html: { type: "string", description: "Alt. to url: raw HTML to parse." },
-      path: PATH_SCHEMA_PROPERTY,
       table_index: {
         type: "number",
         description: "0-based index of the table to return (default: return all tables found).",

@@ -1,7 +1,7 @@
 import type { McpTool } from "../mcp/types.js";
 import type { Env } from "../index.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv } from "./safe-fetch.js";
-import { loadInput, limitsOf, fileText, PATH_SCHEMA_PROPERTY } from "./input.js";
+import { loadInput, limitsOf, fileText } from "./input.js";
 
 const FETCH_TIMEOUT_MS = 10_000;
 // Byte caps (5 MB free, 25 MB xl, buffered: JSON needs the whole doc) come
@@ -499,7 +499,6 @@ export const jsonQueryTool: McpTool = {
     properties: {
       url: { type: "string", description: "JSON URL, max 5 MB. Not with json." },
       json: { type: "string", description: "Inline JSON text. Not with url." },
-      path: PATH_SCHEMA_PROPERTY,
       query: { type: "string", description: "Starts with $: '$.users[*].name', '$..price', '$.items[?(@.price<10)].id'. Filter ops: = != > >= < <= =~. '$' = whole document." },
       limit: { type: "number", description: "Default 100, max 1000. Above it: {results,total,returned}." },
       headers: HEADERS_SCHEMA_PROPERTY,

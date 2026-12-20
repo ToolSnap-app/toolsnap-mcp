@@ -1,6 +1,6 @@
 import type { McpTool } from "../mcp/types.js";
 import type { Env } from "../index.js";
-import { loadInput, fileText, PATH_SCHEMA_PROPERTY } from "./input.js";
+import { loadInput, fileText } from "./input.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv } from "./safe-fetch.js";
 
 const DEFAULT_MAX_CHARS = 12_000;
@@ -198,7 +198,6 @@ export const htmlToMarkdownTool: McpTool = {
     properties: {
       url: { type: "string", description: "Page URL to fetch. Not with html." },
       html: { type: "string", description: "HTML text to convert. Not with url." },
-      path: PATH_SCHEMA_PROPERTY,
       maxChars: { type: "number", description: `Output cap, chars. Default ${DEFAULT_MAX_CHARS}, max ${HARD_MAX_CHARS}.` },
       headers: HEADERS_SCHEMA_PROPERTY,
     },

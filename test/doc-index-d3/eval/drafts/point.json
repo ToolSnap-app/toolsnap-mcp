@@ -1,0 +1,954 @@
+[
+ {
+  "id": "P01",
+  "category": "point",
+  "style": "legal",
+  "q": "What minimum amount of remediation spending must a tax-exempt organization pay or incur on a qualifying brownfield property to be an eligible taxpayer for excluding gain on its sale from unrelated business income?",
+  "answer": "The organization must pay or incur eligible remediation expenditures exceeding the greater of $550,000 or 12 percent of the property's fair market value when acquired, determined as if no hazardous substance complicated its reuse.",
+  "sections": [
+   "s512"
+  ],
+  "quotes": [
+   {
+    "section": "s512",
+    "text": "pays or incurs eligible remediation expenditures with respect to such property in an amount which exceeds the greater of $550,000 or 12 percent of the fair market value of the property at the time such property was acquired"
+   }
+  ]
+ },
+ {
+  "id": "P02",
+  "category": "point",
+  "style": "legal",
+  "q": "How long may a group health plan's preexisting condition exclusion last for a late enrollee, compared with other enrollees?",
+  "answer": "At most 18 months after the enrollment date for a late enrollee, versus not more than 12 months for others.",
+  "sections": [
+   "s9801"
+  ],
+  "quotes": [
+   {
+    "section": "s9801",
+    "text": "such exclusion extends for a period of not more than 12 months (or 18 months in the case of a late enrollee) after the enrollment date"
+   }
+  ]
+ },
+ {
+  "id": "P03",
+  "category": "point",
+  "style": "user",
+  "q": "I gave a patent to a charity and told them I want extra deductions from the money it earns. For how many years after the gift can the charity's income count toward those extra deductions?",
+  "answer": "Only income received or accrued by the charity within the 10-year period beginning on the date of the contribution counts (and nothing after the property's legal life ends).",
+  "sections": [
+   "s170"
+  ],
+  "quotes": [
+   {
+    "section": "s170",
+    "text": "such income is received by or accrued to the donee after the 10-year period beginning on the date of the contribution of such property."
+   }
+  ]
+ },
+ {
+  "id": "P04",
+  "category": "point",
+  "style": "legal",
+  "q": "For a flexible premium life insurance contract issued before 1985, what interest rate is assumed in computing the guideline single premium, and what rate is substituted for the guideline level premium?",
+  "answer": "The guideline single premium uses interest at the greater of an annual effective rate of 6 percent or the minimum rate guaranteed on issue; for the guideline level premium, 4 percent is substituted for 6 percent.",
+  "sections": [
+   "s101"
+  ],
+  "quotes": [
+   {
+    "section": "s101",
+    "text": "interest at the greater of an annual effective rate of 6 percent or the minimum rate or rates guaranteed upon issue of the contract."
+   }
+  ]
+ },
+ {
+  "id": "P05",
+  "category": "point",
+  "style": "legal",
+  "q": "In a church tax examination dealing with unrelated business income tax, how many taxable years may be assessed?",
+  "answer": "Only the 6 most recent taxable years ending before the examination notice date.",
+  "sections": [
+   "s7611"
+  ],
+  "quotes": [
+   {
+    "section": "s7611",
+    "text": "such tax may be assessed, or a proceeding in court for the collection of such tax may be begun without assessment, only with respect to the 6 most recent taxable years ending before the examination notice date"
+   }
+  ]
+ },
+ {
+  "id": "P06",
+  "category": "point",
+  "style": "user",
+  "q": "When I figure percentage depletion for my mine, how far can I count hauling the ore to the processing mill as part of the mining itself?",
+  "answer": "Transport counts up to 50 miles from the point of extraction to the plants or mills, unless the Secretary finds the ore must be hauled a greater distance.",
+  "sections": [
+   "s613"
+  ],
+  "quotes": [
+   {
+    "section": "s613",
+    "text": "as is not in excess of 50 miles unless the Secretary finds that the physical and other requirements are such that the ore or mineral must be transported a greater distance"
+   }
+  ]
+ },
+ {
+  "id": "P07",
+  "category": "point",
+  "style": "legal",
+  "q": "When may a business credit that was disallowed by the general business credit limitation be deducted instead?",
+  "answer": "The unused credit amount is allowed as a deduction in the first taxable year following the last year for which it could have been carried as a credit; if the taxpayer dies or ceases to exist earlier, in the year of death or cessation.",
+  "sections": [
+   "s196"
+  ],
+  "quotes": [
+   {
+    "section": "s196",
+    "text": "shall be allowed to the taxpayer as a deduction for the first taxable year following the last taxable year for which such credit could, under section 39, have been allowed as a credit"
+   }
+  ]
+ },
+ {
+  "id": "P08",
+  "category": "point",
+  "style": "legal",
+  "q": "How much of the adoption expense credit is refundable?",
+  "answer": "The portion of the credit that does not exceed $5,000 is treated as a refundable credit under subpart C.",
+  "sections": [
+   "s23"
+  ],
+  "quotes": [
+   {
+    "section": "s23",
+    "text": "So much of the credit allowed under paragraph (1) as does not exceed $5,000 shall be treated as a credit allowed under subpart C and not as a credit allowed under this subpart."
+   }
+  ]
+ },
+ {
+  "id": "P09",
+  "category": "point",
+  "style": "user",
+  "q": "My partnership chose to keep a non-calendar tax year and owes a required payment. When working that out, are guaranteed payments to partners counted as payments?",
+  "answer": "No. A guaranteed payment is not treated as an applicable payment, and the partnership's net income is figured without taking it into account.",
+  "sections": [
+   "s7519"
+  ],
+  "quotes": [
+   {
+    "section": "s7519",
+    "text": "Any guaranteed payment by a partnership shall not be treated as an applicable payment, and the amount of the net income of the partnership shall be determined by not taking such guaranteed payment into account."
+   }
+  ]
+ },
+ {
+  "id": "P10",
+  "category": "point",
+  "style": "legal",
+  "q": "Under section 3134, how long must the assessment limitation period remain open for tax attributable to a claimed employee retention credit?",
+  "answer": "It cannot expire before 6 years after the latest of: the filing of the original return for the quarter, the date it is treated as filed, or the date the claim for credit or refund is made.",
+  "sections": [
+   "s3134"
+  ],
+  "quotes": [
+   {
+    "section": "s3134",
+    "text": "the limitation on the time period for the assessment of any amount attributable to a credit claimed under this section shall not expire before the date that is 6 years after the latest of"
+   }
+  ]
+ },
+ {
+  "id": "P11",
+  "category": "point",
+  "style": "legal",
+  "q": "When is a grantor treated as the owner of a trust portion because of a retained reversionary interest?",
+  "answer": "When, at the inception of that portion of the trust, the value of the grantor's reversionary interest exceeds 5 percent of the value of that portion.",
+  "sections": [
+   "s673"
+  ],
+  "quotes": [
+   {
+    "section": "s673",
+    "text": "if, as of the inception of that portion of the trust, the value of such interest exceeds 5 percent of the value of such portion"
+   }
+  ]
+ },
+ {
+  "id": "P12",
+  "category": "point",
+  "style": "user",
+  "q": "Our farm co-op pays members their share of profits. At what yearly amount per member must we file a return on what we paid, and what applies to smaller amounts?",
+  "answer": "A return is required when payments to a person total $10 or more in a calendar year; for payments under $10, a return is needed only when the Secretary requires it.",
+  "sections": [
+   "s6044"
+  ],
+  "quotes": [
+   {
+    "section": "s6044",
+    "text": "aggregating $10 or more to any person during any calendar year, shall make a return according to the forms or regulations prescribed by the Secretary"
+   },
+   {
+    "section": "s6044",
+    "text": "aggregating less than $10 to any person during any calendar year shall, when required by the Secretary, make a return"
+   }
+  ]
+ },
+ {
+  "id": "P13",
+  "category": "point",
+  "style": "legal",
+  "q": "What is the consequence if an IRA owner uses the account, or part of it, as security for a loan?",
+  "answer": "The portion used as security is treated as distributed to that individual.",
+  "sections": [
+   "s408"
+  ],
+  "quotes": [
+   {
+    "section": "s408",
+    "text": "that individual uses the account or any portion thereof as security for a loan, the portion so used is treated as distributed to that individual"
+   }
+  ]
+ },
+ {
+  "id": "P14",
+  "category": "point",
+  "style": "legal",
+  "q": "What activities are not counted as processing of tobacco for purposes of the definition of a manufacturer of processed tobacco?",
+  "answer": "The farming or growing of tobacco, and the handling of tobacco solely for sale, shipment, or delivery to a manufacturer of tobacco products or processed tobacco.",
+  "sections": [
+   "s5702"
+  ],
+  "quotes": [
+   {
+    "section": "s5702",
+    "text": "The processing of tobacco shall not include the farming or growing of tobacco or the handling of tobacco solely for sale, shipment, or delivery to a manufacturer of tobacco products or processed tobacco."
+   }
+  ]
+ },
+ {
+  "id": "P16",
+  "category": "point",
+  "style": "legal",
+  "q": "Over what period are geological and geophysical expenses for oil and gas exploration deducted, and how does that change for a major integrated oil company?",
+  "answer": "They are deducted ratably over the 24-month period beginning on the date paid or incurred; for a major integrated oil company a 7-year period is substituted.",
+  "sections": [
+   "s167"
+  ],
+  "quotes": [
+   {
+    "section": "s167",
+    "text": "shall be allowed as a deduction ratably over the 24-month period beginning on the date that such expense was paid or incurred"
+   },
+   {
+    "section": "s167",
+    "text": "In the case of a major integrated oil company, paragraphs (1) and (4) shall be applied by substituting"
+   }
+  ]
+ },
+ {
+  "id": "P17",
+  "category": "point",
+  "style": "legal",
+  "q": "Which organizations count as qualified organizations for the exception that keeps debt incurred to acquire or improve real property from being acquisition indebtedness?",
+  "answer": "Educational organizations described in 170(b)(1)(A)(ii) and their affiliated 509(a)(3) support organizations, qualified trusts under section 401, 501(c)(25) organizations, and 403(b)(9) retirement income accounts.",
+  "sections": [
+   "s514"
+  ],
+  "quotes": [
+   {
+    "section": "s514",
+    "text": "an organization described in section 170(b)(1)(A)(ii) and its affiliated support organizations described in section 509(a)(3);"
+   },
+   {
+    "section": "s514",
+    "text": "any trust which constitutes a qualified trust under section 401;"
+   }
+  ]
+ },
+ {
+  "id": "P19",
+  "category": "point",
+  "style": "legal",
+  "q": "What minimum presence in the current year and what weighted aggregate of days over three years satisfy the substantial presence test?",
+  "answer": "The individual must be present at least 31 days in the current year, and the weighted sum of days (current year at full count, first preceding year multiplied by one-third, second preceding year by one-sixth) must equal or exceed 183 days.",
+  "sections": [
+   "s7701"
+  ],
+  "quotes": [
+   {
+    "section": "s7701",
+    "text": "such individual was present in the United States on at least 31 days during the calendar year"
+   },
+   {
+    "section": "s7701",
+    "text": "(when multiplied by the applicable multiplier determined under the following table) equals or exceeds 183 days"
+   }
+  ]
+ },
+ {
+  "id": "P20",
+  "category": "point",
+  "style": "legal",
+  "q": "How long after the end of the matching payment period may a presidential candidate keep matching funds to liquidate obligations for qualified campaign expenses?",
+  "answer": "For a period not exceeding 6 months after the end of the matching payment period.",
+  "sections": [
+   "s9038"
+  ],
+  "quotes": [
+   {
+    "section": "s9038",
+    "text": "may be retained for the liquidation of all obligations to pay qualified campaign expenses incurred for a period not exceeding 6 months after the end of the matching payment period"
+   }
+  ]
+ },
+ {
+  "id": "P21",
+  "category": "point",
+  "style": "user",
+  "q": "Our company is publicly traded. How much pay to a top executive can we deduct in a year?",
+  "answer": "No deduction is allowed to the extent a covered employee's applicable remuneration for the year exceeds $1,000,000.",
+  "sections": [
+   "s162"
+  ],
+  "quotes": [
+   {
+    "section": "s162",
+    "text": "no deduction shall be allowed under this chapter for applicable employee remuneration with respect to any covered employee to the extent that the amount of such remuneration for the taxable year with respect to such employee exceeds $1,000,000"
+   }
+  ]
+ },
+ {
+  "id": "P22",
+  "category": "point",
+  "style": "legal",
+  "q": "How much of a retiree's benefit payment may be voluntarily and revocably assigned without violating a qualified plan's anti-alienation requirement?",
+  "answer": "An assignment not exceeding 10 percent of any benefit payment, unless the assignment is made to defray plan administration costs.",
+  "sections": [
+   "s401"
+  ],
+  "quotes": [
+   {
+    "section": "s401",
+    "text": "there shall not be taken into account any voluntary and revocable assignment of not to exceed 10 percent of any benefit payment made by any participant who is receiving benefits under the plan"
+   }
+  ]
+ },
+ {
+  "id": "P23",
+  "category": "point",
+  "style": "legal",
+  "q": "What minimum asset level must each plan have for an investment manager's cross-trades between plan accounts to qualify for the exemption?",
+  "answer": "Each participating plan must have assets of at least $100,000,000 (or, for a master trust of a controlled group, the master trust must have at least that amount).",
+  "sections": [
+   "s4975"
+  ],
+  "quotes": [
+   {
+    "section": "s4975",
+    "text": "each plan participating in the transaction has assets of at least $100,000,000, except that if the assets of a plan are invested in a master trust"
+   }
+  ]
+ },
+ {
+  "id": "P24",
+  "category": "point",
+  "style": "user",
+  "q": "A foreign worker comes to the US briefly to do a job. How many days can they be here, and how much can they earn, for the pay not to count as US-source income?",
+  "answer": "The worker must be present no more than a total of 90 days in the year and the compensation must not exceed $3,000 in total, with the employer being a foreign person not engaged in US business or a US person's foreign office.",
+  "sections": [
+   "s861"
+  ],
+  "quotes": [
+   {
+    "section": "s861",
+    "text": "the labor or services are performed by a nonresident alien individual temporarily present in the United States for a period or periods not exceeding a total of 90 days during the taxable year"
+   },
+   {
+    "section": "s861",
+    "text": "such compensation does not exceed $3,000 in the aggregate"
+   }
+  ]
+ },
+ {
+  "id": "P26",
+  "category": "point",
+  "style": "legal",
+  "q": "By when each year must the National Taxpayer Advocate report to Congress on the Office's objectives, and to which committees?",
+  "answer": "Not later than June 30 of each calendar year, to the House Committee on Ways and Means and the Senate Committee on Finance.",
+  "sections": [
+   "s7803"
+  ],
+  "quotes": [
+   {
+    "section": "s7803",
+    "text": "Not later than June 30 of each calendar year, the National Taxpayer Advocate shall report to the Committee on Ways and Means of the House of Representatives and the Committee on Finance of the Senate on the objectives"
+   }
+  ]
+ },
+ {
+  "id": "P27",
+  "category": "point",
+  "style": "user",
+  "q": "I produce a stage play. What is the biggest venue seating size that still lets it count as a live theatrical production, and is it different for a short run?",
+  "answer": "The venue (or the majority of venues) must hold no more than 3,000 people; for a production presented for not more than 10 weeks of the taxable year, the limit is 6,500.",
+  "sections": [
+   "s181"
+  ],
+  "quotes": [
+   {
+    "section": "s181",
+    "text": "in any venue which has an audience capacity of not more than 3,000 or a series of venues the majority of which have an audience capacity of not more than 3,000"
+   },
+   {
+    "section": "s181",
+    "text": "In the case of a live staged production not described in subparagraph (B) which is produced or presented by a taxable entity for not more than 10 weeks of the taxable year"
+   }
+  ]
+ },
+ {
+  "id": "P28",
+  "category": "point",
+  "style": "legal",
+  "q": "What spending schedule must an issuer reasonably expect for the spendable proceeds of an issue containing hedge bonds?",
+  "answer": "10 percent within 1 year, 30 percent within 2 years, 60 percent within 3 years, and 85 percent within 5 years after issuance.",
+  "sections": [
+   "s149"
+  ],
+  "quotes": [
+   {
+    "section": "s149",
+    "text": "10 percent of the spendable proceeds of the issue will be spent for the governmental purposes of the issue within the 1-year period beginning on the date the bonds are issued"
+   },
+   {
+    "section": "s149",
+    "text": "85 percent of the spendable proceeds of the issue will be spent for such purposes within the 5-year period beginning on such date"
+   }
+  ]
+ },
+ {
+  "id": "P29",
+  "category": "point",
+  "style": "legal",
+  "q": "Under section 732(d), within what period after a transfer must a distribution be made for a transferee partner to elect the special basis treatment without a section 754 election?",
+  "answer": "The distribution of non-money property must be made with respect to the transferred interest within 2 years after the transfer.",
+  "sections": [
+   "s732"
+  ],
+  "quotes": [
+   {
+    "section": "s732",
+    "text": "a distribution of property (other than money) is made with respect to the transferred interest within 2 years after such transfer, may elect"
+   }
+  ]
+ },
+ {
+  "id": "P30",
+  "category": "point",
+  "style": "user",
+  "q": "I'm building a plant that captures and stores carbon dioxide. If I meet the prevailing wage and apprenticeship rules, by what factor does my credit go up?",
+  "answer": "The credit amount is multiplied by 5.",
+  "sections": [
+   "s45Q"
+  ],
+  "quotes": [
+   {
+    "section": "s45Q",
+    "text": "the amount of the credit determined under subsection (a) shall be equal to such amount (determined without regard to this sentence) multiplied by 5."
+   }
+  ]
+ },
+ {
+  "id": "P31",
+  "category": "point",
+  "style": "legal",
+  "q": "How is the income on the contract computed when a contract fails the life insurance contract definition?",
+  "answer": "It is the excess of the sum of the increase in net surrender value and the cost of life insurance protection during the year over the premiums paid during the year.",
+  "sections": [
+   "s7702"
+  ],
+  "quotes": [
+   {
+    "section": "s7702",
+    "text": "the increase in the net surrender value of the contract during the taxable year"
+   },
+   {
+    "section": "s7702",
+    "text": "the premiums paid (as defined in subsection (f)(1)) under the contract during the taxable year"
+   }
+  ]
+ },
+ {
+  "id": "P32",
+  "category": "point",
+  "style": "legal",
+  "q": "Within how many days after an actuarial certification must a multiemployer plan sponsor notify participants and others that the plan is in endangered or critical status?",
+  "answer": "Not later than 30 days after the date of the certification.",
+  "sections": [
+   "s432"
+  ],
+  "quotes": [
+   {
+    "section": "s432",
+    "text": "the plan sponsor shall, not later than 30 days after the date of the certification, provide notification of the endangered or critical status to the participants and beneficiaries"
+   }
+  ]
+ },
+ {
+  "id": "P33",
+  "category": "point",
+  "style": "user",
+  "q": "My corporation's income is very seasonal. To use the seasonal method for figuring estimated tax installments, how concentrated must income be?",
+  "answer": "The base period percentage for any 6 consecutive months of the taxable year must equal or exceed 70 percent.",
+  "sections": [
+   "s6655"
+  ],
+  "quotes": [
+   {
+    "section": "s6655",
+    "text": "This paragraph shall apply only if the base period percentage for any 6 consecutive months of the taxable year equals or exceeds 70 percent."
+   }
+  ]
+ },
+ {
+  "id": "P34",
+  "category": "point",
+  "style": "legal",
+  "q": "What liquid uses are exempt from the fuel tax under the farm use exemption, and how is farm use determined?",
+  "answer": "No tax applies to any liquid sold for use or used on a farm for farming purposes, with such use determined under paragraphs (1), (2), and (3) of section 6420(c).",
+  "sections": [
+   "s4041"
+  ],
+  "quotes": [
+   {
+    "section": "s4041",
+    "text": "no tax shall be imposed under this section on any liquid sold for use or used on a farm for farming purposes"
+   }
+  ]
+ },
+ {
+  "id": "P35",
+  "category": "point",
+  "style": "legal",
+  "q": "What is the per-violation penalty for tampering with a mechanical dye injection system?",
+  "answer": "The greater of $25,000 or $10 for each gallon of fuel involved.",
+  "sections": [
+   "s6715A"
+  ],
+  "quotes": [
+   {
+    "section": "s6715A",
+    "text": "the greater of—\n(A)\n$25,000, or\n(B)\n$10 for each gallon of fuel involved"
+   }
+  ]
+ },
+ {
+  "id": "P36",
+  "category": "point",
+  "style": "user",
+  "q": "If my at-risk amount in an activity drops below zero at year-end, what must I do about the shortfall?",
+  "answer": "The excess below zero is included in gross income for that year as income from the activity, and an equal amount is treated as a deduction allocable to that activity in the next year.",
+  "sections": [
+   "s465"
+  ],
+  "quotes": [
+   {
+    "section": "s465",
+    "text": "the taxpayer shall include in his gross income for such taxable year (as income from such activity) an amount equal to such excess"
+   }
+  ]
+ },
+ {
+  "id": "P37",
+  "category": "point",
+  "style": "legal",
+  "q": "Under section 691(d), how is the surviving annuitant's life expectancy period defined?",
+  "answer": "It is the period starting on the first day of the first period for which the survivor receives an amount under the contract and ending with the close of the taxable year in which the survivor's life expectancy terminates, determined at the decedent's death using actuarial tables.",
+  "sections": [
+   "s691"
+  ],
+  "quotes": [
+   {
+    "section": "s691",
+    "text": "the period beginning with the first day of the first period for which an amount is received by the surviving annuitant under the contract"
+   }
+  ]
+ },
+ {
+  "id": "P40",
+  "category": "point",
+  "style": "legal",
+  "q": "How are accumulated deductible employee contributions treated if they are used to buy life insurance contracts?",
+  "answer": "The amount applied to purchase life insurance is treated as distributed to the employee in the year it is so applied.",
+  "sections": [
+   "s72"
+  ],
+  "quotes": [
+   {
+    "section": "s72",
+    "text": "To the extent any amount of accumulated deductible employee contributions of an employee are applied to the purchase of life insurance contracts, such amount shall be treated as distributed to the employee in the year so applied."
+   }
+  ]
+ },
+ {
+  "id": "P41",
+  "category": "point",
+  "style": "legal",
+  "q": "What withholding rate applies when a domestic US real property holding corporation distributes property to a foreign shareholder in a redemption or similar transaction?",
+  "answer": "The corporation must withhold 15 percent of the amount realized by the foreign shareholder.",
+  "sections": [
+   "s1445"
+  ],
+  "quotes": [
+   {
+    "section": "s1445",
+    "text": "such corporation shall deduct and withhold under subsection (a) a tax equal to 15 percent of the amount realized by the foreign shareholder"
+   }
+  ]
+ },
+ {
+  "id": "P42",
+  "category": "point",
+  "style": "user",
+  "q": "I run a company retirement plan and forgot to give a participant the required written explanation of rollover options. What is the penalty?",
+  "answer": "$100 for each failure, with a calendar-year cap of $50,000 for all such failures, unless the failure is due to reasonable cause and not willful neglect.",
+  "sections": [
+   "s6652"
+  ],
+  "quotes": [
+   {
+    "section": "s6652",
+    "text": "In the case of each failure to provide a written explanation as required by section 402(f), at the time prescribed therefor, unless it is shown that such failure is due to reasonable cause and not to willful neglect"
+   },
+   {
+    "section": "s6652",
+    "text": "an amount equal to $100 for each such failure, but the total amount imposed on such person for all such failures during any calendar year shall not exceed $50,000"
+   }
+  ]
+ },
+ {
+  "id": "P43",
+  "category": "point",
+  "style": "legal",
+  "q": "Within what period must a person petition the Tax Court to restrain disclosure of a written determination, and what must the person have done first?",
+  "answer": "Within 60 days after the Secretary mails the notice of intention to disclose, and only after exhausting administrative remedies.",
+  "sections": [
+   "s6110"
+  ],
+  "quotes": [
+   {
+    "section": "s6110",
+    "text": "may, within 60 days after the mailing by the Secretary of a notice of intention to disclose any written determination or background file document"
+   }
+  ]
+ },
+ {
+  "id": "P45",
+  "category": "point",
+  "style": "user",
+  "q": "What is the longest a company retirement plan can make a new employee wait, by age and by time on the job, before joining?",
+  "answer": "A plan cannot require an employee to wait beyond the later of reaching age 21 or completing 1 year of service (2 years if the plan gives full immediate vesting after 2 years).",
+  "sections": [
+   "s410"
+  ],
+  "quotes": [
+   {
+    "section": "s410",
+    "text": "the date on which the employee attains the age of 21; or"
+   },
+   {
+    "section": "s410",
+    "text": "the date on which he completes 1 year of service"
+   }
+  ]
+ },
+ {
+  "id": "P47",
+  "category": "point",
+  "style": "legal",
+  "q": "How is the tax-exempt use period defined for a former section 501(c)(12) organization that elects not to be exempt?",
+  "answer": "It begins with the taxable year the property is first used by the organization and ends with the close of the 15th taxable year following the last taxable year of the property's applicable recovery period.",
+  "sections": [
+   "s168"
+  ],
+  "quotes": [
+   {
+    "section": "s168",
+    "text": "the period beginning with the taxable year in which the property described in subclause (I) is first used by the organization and ending with the close of the 15th taxable year"
+   }
+  ]
+ },
+ {
+  "id": "P48",
+  "category": "point",
+  "style": "user",
+  "q": "A REIT took over a property through foreclosure. How long does it keep special foreclosure property status?",
+  "answer": "Until the close of the 3rd taxable year following the year of acquisition, with one possible extension if needed for orderly liquidation.",
+  "sections": [
+   "s856"
+  ],
+  "quotes": [
+   {
+    "section": "s856",
+    "text": "property shall cease to be foreclosure property with respect to the real estate investment trust as of the close of the 3d taxable year following the taxable year in which the trust acquired such property"
+   }
+  ]
+ },
+ {
+  "id": "P49",
+  "category": "point",
+  "style": "legal",
+  "q": "Besides children under 18, which children are subject to the tax on unearned income at the parent's rate?",
+  "answer": "A child who has attained 18 before year-end, meets the age requirements of section 152(c)(3) (without regard to subparagraph (B)), and whose earned income does not exceed one-half of the individual's support, provided a parent is alive and the child files no joint return.",
+  "sections": [
+   "s1"
+  ],
+  "quotes": [
+   {
+    "section": "s1",
+    "text": "has attained age 18 before the close of the taxable year and meets the age requirements of section 152(c)(3) (determined without regard to subparagraph (B) thereof)"
+   }
+  ]
+ },
+ {
+  "id": "P50",
+  "category": "point",
+  "style": "legal",
+  "q": "By what date each year must a group health plan submit its pharmacy benefits and drug cost information?",
+  "answer": "Not later than June 1 of each year (the first report due 1 year after enactment of the Consolidated Appropriations Act, 2021), covering the previous plan year.",
+  "sections": [
+   "s9825"
+  ],
+  "quotes": [
+   {
+    "section": "s9825",
+    "text": "not later than June 1 of each year thereafter, a group health plan shall submit to the Secretary, the Secretary of Health and Human Services, and the Secretary of Labor"
+   }
+  ]
+ },
+ {
+  "id": "P51",
+  "category": "point",
+  "style": "user",
+  "q": "I want to buy someone's structured settlement payments. What tax do I owe and when does it not apply?",
+  "answer": "A tax of 40 percent of the factoring discount applies to the person acquiring the rights, unless the transfer was approved in advance in a qualified court or administrative order.",
+  "sections": [
+   "s5891"
+  ],
+  "quotes": [
+   {
+    "section": "s5891",
+    "text": "a tax equal to 40 percent of the factoring discount as determined under subsection (c)(4) with respect to such factoring transaction"
+   },
+   {
+    "section": "s5891",
+    "text": "The tax under subsection (a) shall not apply in the case of a structured settlement factoring transaction in which the transfer of structured settlement payment rights is approved in advance in a qualified order."
+   }
+  ]
+ },
+ {
+  "id": "P52",
+  "category": "point",
+  "style": "legal",
+  "q": "What is the amount of the excise tax on an employer that fails to make comparable Archer MSA contributions?",
+  "answer": "35 percent of the aggregate amount the employer contributed to employees' Archer MSAs for taxable years ending with or within the calendar year.",
+  "sections": [
+   "s4980E"
+  ],
+  "quotes": [
+   {
+    "section": "s4980E",
+    "text": "the amount equal to 35 percent of the aggregate amount contributed by the employer to Archer MSAs of employees for taxable years of such employees ending with or within such calendar year"
+   }
+  ]
+ },
+ {
+  "id": "P53",
+  "category": "point",
+  "style": "legal",
+  "q": "What Btu content defines a barrel-of-oil equivalent of a fuel for the nonconventional fuel credit?",
+  "answer": "A Btu content of 5.8 million.",
+  "sections": [
+   "s45K"
+  ],
+  "quotes": [
+   {
+    "section": "s45K",
+    "text": "that amount of such fuel which has a Btu content of 5.8 million"
+   }
+  ]
+ },
+ {
+  "id": "P54",
+  "category": "point",
+  "style": "user",
+  "q": "My company's retirement plan needs an amendment that applies to last year. How long after the year ends can we adopt it and still have it count back to day one?",
+  "answer": "No later than 2 1/2 months after the close of the plan year (2 years for a multiemployer plan), subject to the benefit-reduction conditions.",
+  "sections": [
+   "s412"
+  ],
+  "quotes": [
+   {
+    "section": "s412",
+    "text": "but no later than 2½ months after the close of the plan year (or, in the case of a multiemployer plan, no later than 2 years after the close of such plan year)"
+   }
+  ]
+ },
+ {
+  "id": "P55",
+  "category": "point",
+  "style": "legal",
+  "q": "What minimum employer contribution must a top-heavy defined contribution plan provide for each non-key employee?",
+  "answer": "Not less than 3 percent of the participant's compensation, though the percentage need not exceed the highest percentage contributed for any key employee.",
+  "sections": [
+   "s416"
+  ],
+  "quotes": [
+   {
+    "section": "s416",
+    "text": "the employer contribution for the year for each participant who is a non-key employee is not less than 3 percent of such participant"
+   }
+  ]
+ },
+ {
+  "id": "P56",
+  "category": "point",
+  "style": "legal",
+  "q": "What additional amount is added to tax when an advanced manufacturing investment credit election results in an excessive payment, and when does part of it not apply?",
+  "answer": "Tax is increased by the excessive payment plus an amount equal to 20 percent of it; the 20 percent amount does not apply if the excessive payment resulted from reasonable cause.",
+  "sections": [
+   "s48D"
+  ],
+  "quotes": [
+   {
+    "section": "s48D",
+    "text": "an amount equal to 20 percent of such excessive payment"
+   },
+   {
+    "section": "s48D",
+    "text": "Clause (i)(II) shall not apply if the taxpayer demonstrates to the satisfaction of the Secretary that the excessive payment resulted from reasonable cause."
+   }
+  ]
+ },
+ {
+  "id": "P57",
+  "category": "point",
+  "style": "user",
+  "q": "How much beer can I brew at home tax-free if two adults live in my household?",
+  "answer": "Up to 200 gallons per calendar year for a household with 2 or more adults (100 gallons if there is only 1 adult), for personal or family use and not for sale.",
+  "sections": [
+   "s5053"
+  ],
+  "quotes": [
+   {
+    "section": "s5053",
+    "text": "200 gallons per calendar year if there are 2 or more adults in such household"
+   }
+  ]
+ },
+ {
+  "id": "P58",
+  "category": "point",
+  "style": "legal",
+  "q": "Which computer software expenses are excluded from qualified higher education expenses under a qualified tuition program?",
+  "answer": "Software designed for sports, games, or hobbies is excluded unless it is predominantly educational in nature.",
+  "sections": [
+   "s529"
+  ],
+  "quotes": [
+   {
+    "section": "s529",
+    "text": "Clause (iii) shall not include expenses for computer software designed for sports, games, or hobbies unless the software is predominantly educational in nature."
+   }
+  ]
+ },
+ {
+  "id": "P59",
+  "category": "point",
+  "style": "legal",
+  "q": "Under section 6428, which tax year may the Secretary use for an advance refund if the individual has not filed a return for the year otherwise used?",
+  "answer": "The Secretary may substitute 2018 for 2019, and if there is no 2018 return either, may use 2019 information from Form SSA-1099 or RRB-1099.",
+  "sections": [
+   "s6428"
+  ],
+  "quotes": [
+   {
+    "section": "s6428",
+    "text": "In the case of an individual who, at the time of any determination made pursuant to paragraph (3), has not filed a tax return for the year described in paragraph (1), the Secretary may"
+   }
+  ]
+ },
+ {
+  "id": "P60",
+  "category": "point",
+  "style": "user",
+  "q": "I'm a foreign investor and a securities loan pays me an amount that stands in for a US company's dividend. How is that payment treated for withholding?",
+  "answer": "It is a dividend equivalent and is treated as a dividend from US sources for purposes of tax and withholding on nonresident aliens.",
+  "sections": [
+   "s871"
+  ],
+  "quotes": [
+   {
+    "section": "s871",
+    "text": "a dividend equivalent shall be treated as a dividend from sources within the United States"
+   },
+   {
+    "section": "s871",
+    "text": "any substitute dividend made pursuant to a securities lending or a sale-repurchase transaction that (directly or indirectly) is contingent upon, or determined by reference to, the payment of a dividend from sources within the United States"
+   }
+  ]
+ },
+ {
+  "id": "P61",
+  "category": "point",
+  "style": "legal",
+  "q": "Which purposes of research are treated as not qualifying for the process-of-experimentation requirement?",
+  "answer": "Research relating to style, taste, cosmetic, or seasonal design factors.",
+  "sections": [
+   "s41"
+  ],
+  "quotes": [
+   {
+    "section": "s41",
+    "text": "if it relates to style, taste, cosmetic, or seasonal design factors"
+   }
+  ]
+ },
+ {
+  "id": "P62",
+  "category": "point",
+  "style": "legal",
+  "q": "Who is an employee-owner of a personal service corporation?",
+  "answer": "Any employee who owns, on any day during the taxable year, more than 10 percent of the outstanding stock (with section 318 attribution applied using 5 percent in place of 50 percent in 318(a)(2)(C)).",
+  "sections": [
+   "s269A"
+  ],
+  "quotes": [
+   {
+    "section": "s269A",
+    "text": "any employee who owns, on any day during the taxable year, more than 10 percent of the outstanding stock of the personal service corporation"
+   }
+  ]
+ },
+ {
+  "id": "P63",
+  "category": "point",
+  "style": "user",
+  "q": "My employer set aside money for my deferred pay in a trust located offshore. When is that treated as already transferred to me for tax purposes?",
+  "answer": "When the assets are set aside if the trust or assets are outside the United States, or when later transferred outside the US, unless substantially all the related services are performed in that foreign jurisdiction.",
+  "sections": [
+   "s409A"
+  ],
+  "quotes": [
+   {
+    "section": "s409A",
+    "text": "at the time set aside if such assets (or such trust or other arrangement) are located outside of the United States"
+   },
+   {
+    "section": "s409A",
+    "text": "This paragraph shall not apply to assets located in a foreign jurisdiction if substantially all of the services to which the nonqualified deferred compensation relates are performed in such jurisdiction."
+   }
+  ]
+ }
+]

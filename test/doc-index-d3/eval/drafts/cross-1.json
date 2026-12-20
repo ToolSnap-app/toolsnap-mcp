@@ -1,0 +1,401 @@
+[
+ {
+  "id": "T02",
+  "category": "cross",
+  "style": "legal",
+  "q": "When computing gross income to decide whether an individual must file an income tax return, the exclusion for gain on the sale of a principal residence is disregarded. What ownership and use conditions must a residence satisfy for that gain to be excluded from gross income in the first place?",
+  "answer": "Under the filing-requirement rule, gross income is computed without regard to the principal-residence gain exclusion (and the foreign earned income exclusion). The exclusion itself applies where, during the 5-year period ending on the sale, the taxpayer owned and used the property as a principal residence for periods aggregating 2 years or more.",
+  "sections": [
+   "s6012",
+   "s121"
+  ],
+  "quotes": [
+   {
+    "section": "s6012",
+    "text": "gross income shall be computed without regard to the exclusion provided for in section 121 (relating to gain from sale of principal residence)"
+   },
+   {
+    "section": "s121",
+    "text": "Gross income shall not include gain from the sale or exchange of property if, during the 5-year period ending on the date of the sale or exchange"
+   }
+  ]
+ },
+ {
+  "id": "T03",
+  "category": "cross",
+  "style": "user",
+  "q": "I lease out a senior living community and want it to count as a health care facility for REIT purposes. What makes a place a qualified continuing care facility, and does a regular nursing home qualify?",
+  "answer": "The REIT rule lists a qualified continuing care facility among health care facilities, with its meaning taken from the below-market loan rules. That meaning: facilities designed to provide services under continuing care contracts, with substantially all residents covered by such contracts, and substantially all service facilities owned or operated by the borrower. Facilities of a type traditionally considered a nursing home are excluded.",
+  "sections": [
+   "s856",
+   "s7872"
+  ],
+  "quotes": [
+   {
+    "section": "s856",
+    "text": "qualified continuing care facility (as defined in section 7872(g)(4)), or other licensed facility which extends medical or nursing or ancillary services to patients"
+   },
+   {
+    "section": "s7872",
+    "text": "shall not include any facility which is of a type which is traditionally considered a nursing home"
+   }
+  ]
+ },
+ {
+  "id": "T04",
+  "category": "cross",
+  "style": "legal",
+  "q": "Amounts equivalent to the taxes received on tires are appropriated to the Highway Trust Fund. On whom is that tire tax imposed and at what rate is it computed?",
+  "answer": "The Highway Trust Fund receives amounts equal to the taxes collected under the tire tax provision among the listed excise taxes. That tax is imposed on taxable tires sold by the manufacturer, producer, or importer, at 9.45 cents (4.725 cents for biasply or super single tires) per 10 pounds of maximum rated load capacity above 3,500 pounds.",
+  "sections": [
+   "s9503",
+   "s4071"
+  ],
+  "quotes": [
+   {
+    "section": "s9503",
+    "text": "There are hereby appropriated to the Highway Trust Fund amounts equivalent to the taxes received in the Treasury before October 1, 2028, under the following provisions"
+   },
+   {
+    "section": "s4071",
+    "text": "There is hereby imposed on taxable tires sold by the manufacturer, producer, or importer thereof a tax at the rate of 9.45 cents"
+   }
+  ]
+ },
+ {
+  "id": "T06",
+  "category": "cross",
+  "style": "user",
+  "q": "I blend alcohol into fuel and claim the alcohol fuel mixture credit against a federal fuel excise tax. What events actually trigger that underlying tax on gasoline, diesel and kerosene?",
+  "answer": "The mixture credit is allowed against the tax on taxable fuels. That tax is imposed on removal of the fuel from a refinery or terminal, on entry into the United States for consumption, use or warehousing, and on sale to a person not registered, unless there was a prior taxable removal or entry.",
+  "sections": [
+   "s6426",
+   "s4081"
+  ],
+  "quotes": [
+   {
+    "section": "s6426",
+    "text": "against the tax imposed by section 4081 an amount equal to the sum of the credits described in subsections (b), (c), (e), and (k)"
+   },
+   {
+    "section": "s4081",
+    "text": "the sale of a taxable fuel to any person who is not registered under section 4101 unless there was a prior taxable removal or entry of such fuel"
+   }
+  ]
+ },
+ {
+  "id": "T07",
+  "category": "cross",
+  "style": "legal",
+  "q": "A tax-exempt organization may elect elective payment for the carbon oxide sequestration credit with respect to carbon capture equipment placed in service at a qualified facility. What construction-timing and minimum capture requirements must the facility meet?",
+  "answer": "The elective payment rules treat equipment at a qualified facility, as defined by reference to the sequestration credit rules, as eligible for the election. A qualified facility is an industrial or direct air capture facility whose construction begins before January 1, 2033, and which captures at least 1,000 metric tons (direct air capture), 18,750 metric tons (electricity generating facility, plus a 75 percent design capacity test), or 12,500 metric tons (other facilities) of qualified carbon oxide a year.",
+  "sections": [
+   "s6417",
+   "s45Q"
+  ],
+  "quotes": [
+   {
+    "section": "s6417",
+    "text": "placed in service carbon capture equipment at a qualified facility (as defined in section 45Q(d))"
+   },
+   {
+    "section": "s45Q",
+    "text": "captures not less than 1,000 metric tons of qualified carbon oxide during the taxable year"
+   }
+  ]
+ },
+ {
+  "id": "T10",
+  "category": "cross",
+  "style": "legal",
+  "q": "Plan administrators of each applicable retirement plan must file returns and reports on designated Roth contributions. Which kinds of plans fall within that term?",
+  "answer": "The reporting duty applies to each applicable retirement plan as defined in the Roth elective deferral rules. That covers a qualified section 401(a) trust exempt from tax, a section 403(b) annuity contract plan funded by employer contributions, and an eligible deferred compensation plan of an eligible governmental employer under section 457.",
+  "sections": [
+   "s6047",
+   "s402A"
+  ],
+  "quotes": [
+   {
+    "section": "s6047",
+    "text": "The Secretary shall require the plan administrator of each applicable retirement plan (as defined in section 402A) to make such returns and reports regarding designated Roth contributions"
+   },
+   {
+    "section": "s402A",
+    "text": "an eligible deferred compensation plan (as defined in section 457(b)) of an eligible employer described in section 457(e)(1)(A)"
+   }
+  ]
+ },
+ {
+  "id": "T11",
+  "category": "cross",
+  "style": "legal",
+  "q": "Under the farming exception to uniform capitalization, a person other than the taxpayer may deduct replanting costs if that person materially participates in the plants' cultivation. By what standard is material participation determined?",
+  "answer": "The capitalization provision says material participation is determined in a manner similar to the cross-referenced estate-tax farm valuation rules. Those rules in turn say it is determined similarly to the manner used for purposes of net earnings from self-employment under the self-employment tax provision.",
+  "sections": [
+   "s263A",
+   "s2032A"
+  ],
+  "quotes": [
+   {
+    "section": "s263A",
+    "text": "The determination of whether an individual materially participates in any activity shall be made in a manner similar to the manner in which such determination is made under section 2032A(e)(6)."
+   },
+   {
+    "section": "s2032A",
+    "text": "Material participation shall be determined in a manner similar to the manner used for purposes of paragraph (1) of section 1402(a) (relating to net earnings from self-employment)."
+   }
+  ]
+ },
+ {
+  "id": "T12",
+  "category": "cross",
+  "style": "user",
+  "q": "A church tax inquiry rule doesn't apply to jeopardy assessments of income taxes. When can the IRS make a jeopardy assessment, and does it have to wait for the normal deficiency process?",
+  "answer": "The church inquiry restrictions do not apply to jeopardy assessments of income taxes. A jeopardy assessment may be made when the Secretary believes assessment or collection of a deficiency will be jeopardized by delay; the Secretary then assesses immediately, notwithstanding the usual restriction on assessing before the Tax Court petition period, and makes notice and demand for payment.",
+  "sections": [
+   "s7611",
+   "s6861"
+  ],
+  "quotes": [
+   {
+    "section": "s7611",
+    "text": "or section 6861 (relating to jeopardy assessments of income taxes, etc.)"
+   },
+   {
+    "section": "s6861",
+    "text": "If the Secretary believes that the assessment or collection of a deficiency, as defined in section 6211, will be jeopardized by delay"
+   }
+  ]
+ },
+ {
+  "id": "T14",
+  "category": "cross",
+  "style": "legal",
+  "q": "Tax on distilled spirits removed from the distillery and not deposited in bonded storage must be assessed within the period of limitation once the Secretary learns of the removal. What is the general length and starting point of that assessment period?",
+  "answer": "The spirits rule requires assessment against the distiller within the general assessment limitations period once the Secretary obtains knowledge. That general rule gives 3 years after the return was filed (or, for tax payable by stamp, 3 years after payment of any part), unless otherwise provided.",
+  "sections": [
+   "s5006",
+   "s6501"
+  ],
+  "quotes": [
+   {
+    "section": "s5006",
+    "text": "shall, at any time within the period of limitation provided in section 6501, when knowledge of such fact is obtained by the Secretary, be assessed on the distiller"
+   },
+   {
+    "section": "s6501",
+    "text": "the amount of any tax imposed by this title shall be assessed within 3 years after the return was filed"
+   }
+  ]
+ },
+ {
+  "id": "T16",
+  "category": "cross",
+  "style": "legal",
+  "q": "A partnership can be penalized for failing to file a partnership adjustment tracking report. Which partners must file such a report, and by when?",
+  "answer": "The failure-to-file penalty reaches partnerships that fail to file the tracking report. The report is required of a partner that receives a statement and is itself a partnership or S corporation, with respect to its share of the adjustment, and is due no later than the due date for the return for the adjustment year of the audited partnership.",
+  "sections": [
+   "s6698",
+   "s6226"
+  ],
+  "quotes": [
+   {
+    "section": "s6698",
+    "text": "if any partnership required to file a return under section 6031, or a partnership adjustment tracking report under section 6226(b)(4)(A), for any taxable year"
+   },
+   {
+    "section": "s6226",
+    "text": "file with the Secretary a partnership adjustment tracking report which includes such information as the Secretary may require"
+   }
+  ]
+ },
+ {
+  "id": "T18",
+  "category": "cross",
+  "style": "user",
+  "q": "My employer's information return has to show my cash tips separately along with my occupation. Which jobs count for that, and does it depend on a past year?",
+  "answer": "The information return rule requires a separate accounting of cash tips and the occupation of the recipient as described in the qualified tips provision. That provision covers cash tips received in an occupation which customarily and regularly received tips on or before December 31, 2024, as determined by the Secretary.",
+  "sections": [
+   "s6041",
+   "s224"
+  ],
+  "quotes": [
+   {
+    "section": "s6041",
+    "text": "a separate accounting of any such amounts reasonably designated as cash tips and the occupation described in section 224(d)(1) of the person receiving such tips"
+   },
+   {
+    "section": "s224",
+    "text": "cash tips received by an individual in an occupation which customarily and regularly received tips on or before December 31, 2024"
+   }
+  ]
+ },
+ {
+  "id": "T21",
+  "category": "cross",
+  "style": "user",
+  "q": "If the IRS and I both accept a Tax Court ruling on my deficiency and nobody files an appeal, at what point does the ruling become final?",
+  "answer": "The Tax Court deficiency rules say finality is determined under the separate finality provision. Under it, the decision becomes final upon the expiration of the time allowed for filing a notice of appeal, if no such notice has been duly filed within that time.",
+  "sections": [
+   "s6214",
+   "s7481"
+  ],
+  "quotes": [
+   {
+    "section": "s6214",
+    "text": "the date on which a decision of the Tax Court becomes final shall be determined according to the provisions of section 7481"
+   },
+   {
+    "section": "s7481",
+    "text": "Upon the expiration of the time allowed for filing a notice of appeal, if no such notice has been duly filed within such time"
+   }
+  ]
+ },
+ {
+  "id": "T22",
+  "category": "cross",
+  "style": "legal",
+  "q": "In the excise tax on undistributed income of regulated investment companies, how is net capital gain computed from the company's long-term and short-term results, apart from the October 31 year-end convention?",
+  "answer": "The RIC excise tax uses the general capital gain definition, applied with a 1-year period ending October 31 treated as the taxable year. Net capital gain is the excess of net long-term capital gain over net short-term capital loss for the year.",
+  "sections": [
+   "s4982",
+   "s1222"
+  ],
+  "quotes": [
+   {
+    "section": "s4982",
+    "text": "has the meaning given such term by section 1222(11) (determined by treating the 1-year period ending on October 31 of the calendar year as the company"
+   },
+   {
+    "section": "s1222",
+    "text": "the excess of the net long-term capital gain for the taxable year over the net short-term capital loss for such year"
+   }
+  ]
+ },
+ {
+  "id": "T23",
+  "category": "cross",
+  "style": "legal",
+  "q": "For the employment requirements on tribal private activity bonds, outstanding bonds may not exceed 20 times wages paid to tribal members at the establishment. What remuneration counts as wages in that ratio?",
+  "answer": "The bond test compares outstanding bonds with aggregate wages as defined in the employment tax definitions. Wages means all remuneration for employment, including the cash value of remuneration paid in any medium other than cash, subject to the listed exclusions such as amounts above the contribution and benefit base.",
+  "sections": [
+   "s7871",
+   "s3121"
+  ],
+  "quotes": [
+   {
+    "section": "s7871",
+    "text": "aggregate wages (as defined by section 3121(a)) paid during the preceding calendar year to individuals"
+   },
+   {
+    "section": "s3121",
+    "text": "means all remuneration for employment, including the cash value of all remuneration (including benefits) paid in any medium other than cash"
+   }
+  ]
+ },
+ {
+  "id": "T24",
+  "category": "cross",
+  "style": "user",
+  "q": "If I file a Tax Court petition mainly to stall the IRS, can the court penalize me, and what is the most it can order?",
+  "answer": "The deficiency assessment rule cross-refers to damages awarded for proceedings instituted merely for delay. Where proceedings were instituted or maintained primarily for delay (or the position is frivolous or groundless), the Tax Court may require the taxpayer to pay the United States a penalty not exceeding $25,000.",
+  "sections": [
+   "s6215",
+   "s6673"
+  ],
+  "quotes": [
+   {
+    "section": "s6215",
+    "text": "For assessment of damages awarded by Tax Court for instituting proceedings merely for delay, see section 6673."
+   },
+   {
+    "section": "s6673",
+    "text": "the Tax Court, in its decision, may require the taxpayer to pay to the United States a penalty not in excess of $25,000"
+   }
+  ]
+ },
+ {
+  "id": "T27",
+  "category": "cross",
+  "style": "user",
+  "q": "If the Tax Court dismisses my petition, what deficiency amount ends up being assessed against me, and is there any case where that result does not apply?",
+  "answer": "The assessment provision notes that dismissal of a petition is treated as affirming the deficiency determined by the Secretary. A dismissal is considered the court's decision that the deficiency is the amount the Secretary determined, with an order entering that amount, except where the court cannot determine the amount from the record or the dismissal is for lack of jurisdiction.",
+  "sections": [
+   "s6215",
+   "s7459"
+  ],
+  "quotes": [
+   {
+    "section": "s6215",
+    "text": "For dismissal of petition by Tax Court as affirmation of deficiency as determined by the Secretary, see section 7459(d)."
+   },
+   {
+    "section": "s7459",
+    "text": "a decision of the Tax Court dismissing the proceeding shall be considered as its decision that the deficiency is the amount determined by the Secretary"
+   }
+  ]
+ },
+ {
+  "id": "T35",
+  "category": "cross",
+  "style": "legal",
+  "q": "A claimant for payments in lieu of refund of the gasoline tax ignores a summons issued to check the claim. May the district court enforce it, and what examination powers underlie the summons?",
+  "answer": "The summons enforcement rule covers persons summoned under the gasoline-claims examination provision. That provision gives the Secretary the examination-of-books-and-witnesses powers of the general summons authority (paragraphs (1)-(3) of section 7602(a)) as if the claimant were the person liable for tax, to ascertain the correctness of a claim or payment.",
+  "sections": [
+   "s7604",
+   "s6421"
+  ],
+  "quotes": [
+   {
+    "section": "s7604",
+    "text": "Whenever any person summoned under section 6420(e)(2), 6421(g)(2), 6427(j)(2), or 7602 neglects or refuses to obey such summons"
+   },
+   {
+    "section": "s6421",
+    "text": "the Secretary shall have the authority granted by paragraphs (1), (2), and (3) of section 7602(a) (relating to examination of books and witnesses) as if the claimant were the person liable for tax"
+   }
+  ]
+ },
+ {
+  "id": "T37",
+  "category": "cross",
+  "style": "legal",
+  "q": "How is a return prepared by the Secretary for a delinquent taxpayer treated in computing the failure-to-file addition, and in what situations may the Secretary prepare such a return?",
+  "answer": "For the addition under the first paragraph the Secretary-prepared return is disregarded, but it is treated as the taxpayer's filed return for the later additions. The Secretary may prepare a return when a person fails to make a required return on time or makes a false or fraudulent one, and the result is prima facie good and sufficient.",
+  "sections": [
+   "s6651",
+   "s6020"
+  ],
+  "quotes": [
+   {
+    "section": "s6651",
+    "text": "such return shall be treated as the return filed by the taxpayer for purposes of determining the amount of the addition under paragraphs (2) and (3) of subsection (a)"
+   },
+   {
+    "section": "s6020",
+    "text": "If any person fails to make any return required by any internal revenue law or regulation made thereunder at the time prescribed therefor"
+   }
+  ]
+ },
+ {
+  "id": "T39",
+  "category": "cross",
+  "style": "user",
+  "q": "For excluding life insurance death benefits from income, the amount payable at death is figured without regard to qualified additional benefits. Which riders count as that, and how are they treated?",
+  "answer": "The exclusion test disregards qualified additional benefits. Those are guaranteed insurability, accidental death or disability benefits, family term coverage, disability waiver benefits, and others prescribed by regulation. They are not treated as future benefits, though their charges are, and other additional benefits are not future benefits and unfunded charges are not premiums.",
+  "sections": [
+   "s101",
+   "s7702"
+  ],
+  "quotes": [
+   {
+    "section": "s101",
+    "text": "any amount payable by reason of the death of the insured (determined without regard to any qualified additional benefit) is not at any time less than the applicable percentage"
+   },
+   {
+    "section": "s7702",
+    "text": "qualified additional benefits shall not be treated as future benefits under the contract, but the charges for such benefits shall be treated as future benefits"
+   }
+  ]
+ }
+]

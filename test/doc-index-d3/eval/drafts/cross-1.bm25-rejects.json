@@ -1,0 +1,207 @@
+[
+ {
+  "id": "T02",
+  "rank": 1,
+  "B": "s121",
+  "words_shared_with_B": [
+   "residence",
+   "exclusion",
+   "ownership",
+   "principal",
+   "exclud",
+   "place"
+  ]
+ },
+ {
+  "id": "T03",
+  "rank": 1,
+  "B": "s7872",
+  "words_shared_with_B": [
+   "nurs",
+   "home",
+   "continu",
+   "care",
+   "facility",
+   "liv"
+  ]
+ },
+ {
+  "id": "T04",
+  "rank": 4,
+  "B": "s4071",
+  "words_shared_with_B": [
+   "tire",
+   "tir",
+   "rate",
+   "impos",
+   "tax"
+  ]
+ },
+ {
+  "id": "T06",
+  "rank": 8,
+  "B": "s4081",
+  "words_shared_with_B": [
+   "kerosene",
+   "diesel",
+   "gasoline",
+   "fuel",
+   "against",
+   "credit"
+  ]
+ },
+ {
+  "id": "T07",
+  "rank": 1,
+  "B": "s45Q",
+  "words_shared_with_B": [
+   "sequestration",
+   "oxide",
+   "capture",
+   "carbon",
+   "construction",
+   "equipment"
+  ]
+ },
+ {
+  "id": "T10",
+  "rank": 2,
+  "B": "s402A",
+  "words_shared_with_B": [
+   "roth",
+   "administrator",
+   "retirement",
+   "designat",
+   "contribution",
+   "plan"
+  ]
+ },
+ {
+  "id": "T11",
+  "rank": 4,
+  "B": "s2032A",
+  "words_shared_with_B": [
+   "capitalization",
+   "participation",
+   "farm",
+   "plant",
+   "material",
+   "cost"
+  ]
+ },
+ {
+  "id": "T12",
+  "rank": 2,
+  "B": "s6861",
+  "words_shared_with_B": [
+   "jeopardy",
+   "deficiency",
+   "assessment",
+   "when",
+   "income",
+   "tax"
+  ]
+ },
+ {
+  "id": "T16",
+  "rank": 2,
+  "B": "s6226",
+  "words_shared_with_B": [
+   "track",
+   "partner",
+   "file",
+   "report",
+   "partnership",
+   "adjustment"
+  ]
+ },
+ {
+  "id": "T18",
+  "rank": 5,
+  "B": "s224",
+  "words_shared_with_B": [
+   "occupation",
+   "tip",
+   "cash",
+   "employer",
+   "return",
+   "year"
+  ]
+ },
+ {
+  "id": "T21",
+  "rank": 1,
+  "B": "s7481",
+  "words_shared_with_B": [
+   "appeal",
+   "become",
+   "final",
+   "deficiency",
+   "court",
+   "fil"
+  ]
+ },
+ {
+  "id": "T23",
+  "rank": 2,
+  "B": "s3121",
+  "words_shared_with_B": [
+   "tribal",
+   "remuneration",
+   "establishment",
+   "private",
+   "wag",
+   "employment"
+  ]
+ },
+ {
+  "id": "T27",
+  "rank": 2,
+  "B": "s7459",
+  "words_shared_with_B": [
+   "dismiss",
+   "petition",
+   "deficiency",
+   "court",
+   "case",
+   "amount"
+  ]
+ },
+ {
+  "id": "T35",
+  "rank": 2,
+  "B": "s6421",
+  "words_shared_with_B": [
+   "claimant",
+   "gasoline",
+   "examination",
+   "power",
+   "lieu",
+   "refund"
+  ]
+ },
+ {
+  "id": "T37",
+  "rank": 5,
+  "B": "s6020",
+  "words_shared_with_B": [
+   "prepare",
+   "prepar",
+   "return",
+   "secretary"
+  ]
+ },
+ {
+  "id": "T39",
+  "rank": 3,
+  "B": "s7702",
+  "words_shared_with_B": [
+   "life",
+   "death",
+   "payable",
+   "exclud",
+   "insurance",
+   "additional"
+  ]
+ }
+]

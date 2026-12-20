@@ -1,0 +1,464 @@
+[
+ {
+  "id": "T41",
+  "category": "cross",
+  "style": "legal",
+  "q": "An employer's annual wage statement must show the compensation deferred under section 457. When does a participant have to include that deferred compensation in gross income?",
+  "answer": "The statement must report the total of elective deferrals and compensation deferred under section 457. Under the plan rules, deferred compensation and attributable income is includible only in the year it is paid to the participant or beneficiary (for State and local government plans), or paid or otherwise made available (for tax-exempt organization plans).",
+  "sections": [
+   "s6051",
+   "s457"
+  ],
+  "quotes": [
+   {
+    "section": "s6051",
+    "text": "the total amount of elective deferrals (within the meaning of section 402(g)(3)) and compensation deferred under section 457, including the amount of designated Roth contributions (as defined in section 402A),"
+   },
+   {
+    "section": "s457",
+    "text": "is paid to the participant or other beneficiary, in the case of a plan of an eligible employer described in subsection (e)(1)(A), and"
+   }
+  ]
+ },
+ {
+  "id": "T44",
+  "category": "cross",
+  "style": "legal",
+  "q": "For purposes of the information-reporting penalties, returns of brokers are treated as information returns. What must a broker's return show, and when is a person doing business as a broker required to make it?",
+  "answer": "Returns of brokers are listed among the returns that are information returns for penalty purposes. The broker must, when required by the Secretary, make a return showing each customer's name and address, with details of gross proceeds and other information required by forms or regulations.",
+  "sections": [
+   "s6724",
+   "s6045"
+  ],
+  "quotes": [
+   {
+    "section": "s6724",
+    "text": "section 6045(a) or (d) (relating to returns of brokers),"
+   },
+   {
+    "section": "s6045",
+    "text": "Every person doing business as a broker shall, when required by the Secretary, make a return, in accordance with such regulations as the Secretary may prescribe"
+   }
+  ]
+ },
+ {
+  "id": "T46",
+  "category": "cross",
+  "style": "legal",
+  "q": "A domestic corporation that is 25-percent foreign-owned must furnish extra information on base erosion payments if it is an applicable taxpayer. Which corporations are applicable taxpayers for this purpose?",
+  "answer": "The additional base erosion information is required only if the reporting corporation (or the relevant foreign corporation) is an applicable taxpayer. An applicable taxpayer is a corporation other than a RIC, REIT or S corporation whose average annual gross receipts for the prior 3 years are at least $500,000,000 and whose base erosion percentage is 3 percent (2 percent for certain taxpayers) or higher.",
+  "sections": [
+   "s6038A",
+   "s59A"
+  ],
+  "quotes": [
+   {
+    "section": "s6038A",
+    "text": "if the reporting corporation or the foreign corporation to whom section 6038C applies is an applicable taxpayer, the information described in this subsection shall include—"
+   },
+   {
+    "section": "s59A",
+    "text": "the average annual gross receipts of which for the 3-taxable-year period ending with the preceding taxable year are at least $500,000,000, and"
+   }
+  ]
+ },
+ {
+  "id": "T47",
+  "category": "cross",
+  "style": "legal",
+  "q": "The excise tax on excess IRA contributions does not reach a designated nondeductible contribution that stays within the nondeductible limit by reason of an election. How is the nondeductible limit computed?",
+  "answer": "A designated nondeductible contribution that does not exceed the nondeductible limit is not an excess contribution. The limit is the excess of the amount deductible without regard to the income phase-out over the amount deductible with regard to it, and it is increased by any amount the taxpayer elects not to deduct.",
+  "sections": [
+   "s4973",
+   "s408"
+  ],
+  "quotes": [
+   {
+    "section": "s4973",
+    "text": "Such term shall not include any designated nondeductible contribution (as defined in subparagraph (C) of section 408(o)(2)) which does not exceed the nondeductible limit under subparagraph (B) thereof by reason of an election under section 408(o)(5)."
+   },
+   {
+    "section": "s408",
+    "text": "If a taxpayer elects not to deduct an amount which (without regard to this clause) is allowable as a deduction under section 219 for any taxable year, the nondeductible limit for such taxable year shall be increased by such amount."
+   }
+  ]
+ },
+ {
+  "id": "T49",
+  "category": "cross",
+  "style": "legal",
+  "q": "An organization that fails to make the required disclosure for a quid pro quo contribution faces a $10 per-contribution penalty. Which payments count as a quid pro quo contribution, and are any payments excluded from that term?",
+  "answer": "The penalty is $10 for each contribution lacking the required disclosure (capped at $5,000 per event or mailing, unless reasonable cause). A quid pro quo contribution is a payment made partly as a contribution and partly in consideration for goods or services from the donee organization; it excludes payments to a religious organization where the donor receives solely an intangible religious benefit not generally sold commercially.",
+  "sections": [
+   "s6714",
+   "s6115"
+  ],
+  "quotes": [
+   {
+    "section": "s6714",
+    "text": "such organization shall pay a penalty of $10 for each contribution in respect of which the organization fails to make the required disclosure"
+   },
+   {
+    "section": "s6115",
+    "text": "means a payment made partly as a contribution and partly in consideration for goods or services provided to the payor by the donee organization."
+   }
+  ]
+ },
+ {
+  "id": "T51",
+  "category": "cross",
+  "style": "user",
+  "q": "I'm the custodian of a Coverdell education savings account and I didn't file the account reports on time. What penalty could I face, and what do those reports have to cover and who gets them?",
+  "answer": "The penalty is $50 for each failure to file the report unless the failure was due to reasonable cause. The trustee must make reports on the account to the Secretary and to the account beneficiary regarding contributions, distributions and other matters the Secretary requires, filed and furnished at the required time and manner.",
+  "sections": [
+   "s6693",
+   "s530"
+  ],
+  "quotes": [
+   {
+    "section": "s6693",
+    "text": "shall pay a penalty of $50 for each failure unless it is shown that such failure is due to reasonable cause."
+   },
+   {
+    "section": "s530",
+    "text": "The trustee of a Coverdell education savings account shall make such reports regarding such account to the Secretary and to the beneficiary of the account with respect to contributions, distributions"
+   }
+  ]
+ },
+ {
+  "id": "T52",
+  "category": "cross",
+  "style": "legal",
+  "q": "For the credit for increasing research activities, the 65 percent figure becomes 100 percent for qualified energy research paid to an institution of higher education. What kind of institution qualifies as an institution of higher education for this rule?",
+  "answer": "Payments for energy research to an institution of higher education (as well as eligible small businesses and Federal laboratories) use 100 percent instead of 65 percent. The institution is one that admits as regular students only high school graduates or equivalents, is legally authorized in its State to provide post-high-school education, offers a bachelor's or higher degree program (or equivalent credit or job-training program), and is public or nonprofit.",
+  "sections": [
+   "s41",
+   "s3304"
+  ],
+  "quotes": [
+   {
+    "section": "s41",
+    "text": "for qualified research which is energy research, subparagraph (A) shall be applied by substituting “100 percent” for “65 percent”."
+   },
+   {
+    "section": "s3304",
+    "text": "is legally authorized within such State to provide a program of education beyond high school;"
+   }
+  ]
+ },
+ {
+  "id": "T53",
+  "category": "cross",
+  "style": "legal",
+  "q": "The confidentiality rule bars officers and employees with access to returns from disclosing them. Is it also unlawful for a federal officer or employee simply to look at a return without authorization, and what state of mind does that require?",
+  "answer": "The confidentiality rule only prohibits disclosure of return information obtained through service. Separately, it is unlawful for any officer or employee of the United States (and certain other persons) to willfully inspect, except as authorized in the title, any return or return information.",
+  "sections": [
+   "s6103",
+   "s7213A"
+  ],
+  "quotes": [
+   {
+    "section": "s6103",
+    "text": "shall disclose any return or return information obtained by him in any manner in connection with his service as such an officer or an employee or otherwise or under the provisions of this section."
+   },
+   {
+    "section": "s7213A",
+    "text": "willfully to inspect, except as authorized in this title, any return or return information."
+   }
+  ]
+ },
+ {
+  "id": "T54",
+  "category": "cross",
+  "style": "user",
+  "q": "A financial institution runs a common trust fund for its clients and must file a yearly return for it. What kind of institution counts as a bank for that filing requirement?",
+  "answer": "The filing duty falls on every bank maintaining a common trust fund. A bank is a bank or trust company incorporated under U.S. or State law, a substantial part of whose business is receiving deposits and making loans or exercising fiduciary powers similar to national banks, and which is supervised and examined by State or Federal banking authority; a domestic building and loan association also qualifies.",
+  "sections": [
+   "s6032",
+   "s581"
+  ],
+  "quotes": [
+   {
+    "section": "s6032",
+    "text": "Every bank (as defined in section 581) maintaining a common trust fund shall make a return for each taxable year"
+   },
+   {
+    "section": "s581",
+    "text": "a substantial part of the business of which consists of receiving deposits and making loans and discounts, or of exercising fiduciary powers similar to those permitted to national banks"
+   }
+  ]
+ },
+ {
+  "id": "T55",
+  "category": "cross",
+  "style": "legal",
+  "q": "When a broker reports a customer's adjusted basis on a covered security and a dollar amount turns out to be wrong, when may the incorrect figure still be treated as the correct basis without any correction?",
+  "answer": "The adjusted basis is determined by treating an incorrect dollar amount as correct if correction is not required under the de minimis rules. Under the safe harbor, no correction is needed if no single amount in error differs from the correct amount by more than $100 and no amount reported for tax withheld differs by more than $25, unless the payee elects out.",
+  "sections": [
+   "s6045",
+   "s6722"
+  ],
+  "quotes": [
+   {
+    "section": "s6045",
+    "text": "the customer’s adjusted basis shall be determined by treating any incorrect dollar amount which is not required to be corrected by reason of section 6721(c)(3) or section 6722(c)(3) as the correct amount."
+   },
+   {
+    "section": "s6722",
+    "text": "no single amount in error differs from the correct amount by more than $100, and"
+   }
+  ]
+ },
+ {
+  "id": "T56",
+  "category": "cross",
+  "style": "legal",
+  "q": "Returns of direct sellers are listed among the returns that count as information returns for penalty purposes. Under the provision requiring the separate return for remuneration for services, when must a person in a trade or business make that return?",
+  "answer": "Direct-seller returns are treated as information returns. The service-recipient engaged in a trade or business must make a return when aggregate remuneration paid to a person for services in a calendar year equals or exceeds the dollar amount in effect under the general information-at-source threshold, setting out the aggregate amount, cash tips with occupation, and the recipient's name and address.",
+  "sections": [
+   "s6724",
+   "s6041A"
+  ],
+  "quotes": [
+   {
+    "section": "s6724",
+    "text": "section 6041A(a) or (b) (relating to returns of direct sellers),"
+   },
+   {
+    "section": "s6041A",
+    "text": "the aggregate of such remuneration paid to such person during such calendar year equals or exceeds the dollar amount in effect for such calendar year under section 6041(a),"
+   }
+  ]
+ },
+ {
+  "id": "T59",
+  "category": "cross",
+  "style": "legal",
+  "q": "When employer reversion assets moved to an ESOP are allocated from a suspense account, the annual addition for each allocation cannot exceed the value of the securities when credited to the suspense account. What counts as an annual addition?",
+  "answer": "The allocation is treated as an employer contribution, and its annual addition is capped at the value of the securities when credited to the suspense account. An annual addition is the sum for the year of employer contributions, employee contributions and forfeitures, with employee contributions determined without rollovers or excludable SEP contributions.",
+  "sections": [
+   "s4980",
+   "s415"
+  ],
+  "quotes": [
+   {
+    "section": "s4980",
+    "text": "the annual addition (as determined under section 415(c)) attributable to each such allocation shall not exceed the value of such securities as of the time such securities were credited to such suspense account"
+   },
+   {
+    "section": "s415",
+    "text": "For purposes of paragraph (1), the term “annual addition” means the sum of any year of—"
+   }
+  ]
+ },
+ {
+  "id": "T60",
+  "category": "cross",
+  "style": "user",
+  "q": "I bought a new car that was hit with the gas guzzler tax and started using it within a year of the first sale. How does that affect my basis in the car, and what determines the dollar amount?",
+  "answer": "Because use began within 1 year of the first sale, the basis is reduced by the amount of the gas guzzler tax imposed on the car. That tax is imposed on the manufacturer's sale of each automobile and depends on the fuel economy of the model type, from $0 at 22.5 or more up to $7,700 below 12.5.",
+  "sections": [
+   "s1016",
+   "s4064"
+  ],
+  "quotes": [
+   {
+    "section": "s1016",
+    "text": "the basis of such automobile shall be reduced by the amount of the tax imposed by section 4064 with respect to such automobile."
+   },
+   {
+    "section": "s4064",
+    "text": "There is hereby imposed on the sale by the manufacturer of each automobile a tax determined in accordance with the following table:"
+   }
+  ]
+ },
+ {
+  "id": "T63",
+  "category": "cross",
+  "style": "user",
+  "q": "When does the taxable period end for the tax on a retirement plan prohibited transaction if the IRS mails me a notice of deficiency, and how must that notice be sent to me?",
+  "answer": "The taxable period ends on the earliest of the date the notice of deficiency for the tax is mailed, the date the tax is assessed, or the date correction is completed. The notice is sent by certified or registered mail and must include notice of the taxpayer's right to contact the local taxpayer advocate office.",
+  "sections": [
+   "s4975",
+   "s6212"
+  ],
+  "quotes": [
+   {
+    "section": "s4975",
+    "text": "the date of mailing a notice of deficiency with respect to the tax imposed by subsection (a) under section 6212,"
+   },
+   {
+    "section": "s6212",
+    "text": "he is authorized to send notice of such deficiency to the taxpayer by certified mail or registered mail."
+   }
+  ]
+ },
+ {
+  "id": "T65",
+  "category": "cross",
+  "style": "legal",
+  "q": "Failure-to-furnish penalties for payee statements cover the statement a partnership gives its reviewed-year partners about their share of an audit adjustment. What must that statement show, to whom must it go, and what is the deadline for the related election?",
+  "answer": "The statement is covered as a payee statement. It is furnished to each partner for the reviewed year and to the Secretary and shows the partner's share of any adjustment to a partnership-related item. It accompanies an election made not later than 45 days after the notice of final partnership adjustment.",
+  "sections": [
+   "s6724",
+   "s6226"
+  ],
+  "quotes": [
+   {
+    "section": "s6724",
+    "text": "section 6226(a)(2) (relating to statements relating to alternative to payment of imputed underpayment by partnership) or under any other provision of this title which provides for the application of rules similar to such section,"
+   },
+   {
+    "section": "s6226",
+    "text": "furnishes to each partner of the partnership for the reviewed year and to the Secretary a statement of the partner’s share of any adjustment to a partnership-related item"
+   }
+  ]
+ },
+ {
+  "id": "T66",
+  "category": "cross",
+  "style": "user",
+  "q": "My employer puts the same percentage of the annual deductible into each worker's Archer MSA, tied to the high deductible health plan covering them. What deductible and out-of-pocket limits must a health plan meet to count as a high deductible health plan?",
+  "answer": "The comparable-contribution rule is tied to the annual deductible of the high deductible health plan. A plan qualifies if self-only deductible is between $1,500 and $2,250 (family $3,000 to $4,500) and out-of-pocket expenses do not exceed $3,000 self-only or $5,500 family.",
+  "sections": [
+   "s4980E",
+   "s220"
+  ],
+  "quotes": [
+   {
+    "section": "s4980E",
+    "text": "the same percentage of the annual deductible limit under the high deductible health plan covering the employees."
+   },
+   {
+    "section": "s220",
+    "text": "in the case of self-only coverage, which has an annual deductible which is not less than $1,500 and not more than $2,250,"
+   }
+  ]
+ },
+ {
+  "id": "T67",
+  "category": "cross",
+  "style": "legal",
+  "q": "A private foundation may get abatement of unpaid termination tax after the notification to the appropriate State officer. What does the Secretary have to notify that State officer about in that earlier notification?",
+  "answer": "Abatement requires that, after the Secretary's prescribed notification, the State officer within one year notifies the Secretary that corrective action has begun under State law. The Secretary's notification to the State officer includes notice of the mailing of a notice of deficiency of tax imposed under the termination provision or chapters 41 or 42.",
+  "sections": [
+   "s507",
+   "s6104"
+  ],
+  "quotes": [
+   {
+    "section": "s507",
+    "text": "following the notification prescribed in section 6104(c) to the appropriate State officer, such State officer within one year notifies the Secretary"
+   },
+   {
+    "section": "s6104",
+    "text": "notify the appropriate State officer of the mailing of a notice of deficiency of tax imposed under section 507 or chapter 41 or 42, and"
+   }
+  ]
+ },
+ {
+  "id": "T68",
+  "category": "cross",
+  "style": "legal",
+  "q": "The excess parachute payment rules for tax-exempt organization executive compensation exclude payments under an annuity contract of a particular kind. Which employers may buy that kind of contract, and for which employees?",
+  "answer": "The exception covers payments made under or to a section 403(b) annuity contract. Such a contract is purchased for an employee by a section 501(c)(3) tax-exempt employer, for an employee of a school by a State or political subdivision, or for a minister.",
+  "sections": [
+   "s4960",
+   "s403"
+  ],
+  "quotes": [
+   {
+    "section": "s4960",
+    "text": "made under or to an annuity contract described in section 403(b) or a plan described in section 457(b),"
+   },
+   {
+    "section": "s403",
+    "text": "for an employee by an employer described in section 501(c)(3) which is exempt from tax under section 501(a),"
+   }
+  ]
+ },
+ {
+  "id": "T70",
+  "category": "cross",
+  "style": "legal",
+  "q": "In deciding whether a person controls a foreign business entity for information reporting, constructive stock ownership rules apply. Under those rules, whose stock is an individual treated as owning through family ties?",
+  "answer": "Control uses the constructive ownership rules with modifications (such as 10 percent for 50 percent in the corporation attribution rule). Under those rules an individual is treated as owning stock owned by his spouse (other than a legally separated spouse), children, grandchildren and parents, including legally adopted children.",
+  "sections": [
+   "s6038",
+   "s318"
+  ],
+  "quotes": [
+   {
+    "section": "s6038",
+    "text": "For purposes of this paragraph, the rules prescribed by section 318(a) for determining ownership of stock shall apply; except that—"
+   },
+   {
+    "section": "s318",
+    "text": "his spouse (other than a spouse who is legally separated from the individual under a decree of divorce or separate maintenance), and"
+   }
+  ]
+ },
+ {
+  "id": "T72",
+  "category": "cross",
+  "style": "user",
+  "q": "Part of my parents' estate tax is being paid in installments, and a slice of it bears only 2 percent interest. How is that slice computed, and what rate applies to the part of the amount above $1,000,000 in the calculation?",
+  "answer": "The 2-percent portion is the lesser of the extended tax or the tentative tax on the sum of $1,000,000 (inflation adjusted) and the applicable exclusion amount, minus the applicable credit amount. In the estate tax rate schedule, an amount over $1,000,000 is taxed at $345,800 plus 40 percent of the excess.",
+  "sections": [
+   "s6601",
+   "s2001"
+  ],
+  "quotes": [
+   {
+    "section": "s6601",
+    "text": "the amount of the tentative tax which would be determined under the rate schedule set forth in section 2001(c) if the amount with respect to which such tentative tax is to be computed were the sum of $1,000,000 and the applicable exclusion amount"
+   },
+   {
+    "section": "s2001",
+    "text": "Over $1,000,000$345,800, plus 40 percent of the excess of such amount over $1,000,000."
+   }
+  ]
+ },
+ {
+  "id": "T77",
+  "category": "cross",
+  "style": "legal",
+  "q": "In capitalizing interest on self-produced property, the production period excludes the aging period for beer. Which beverages count as beer for this exemption?",
+  "answer": "The production period does not include the aging period for beer. Beer covers beer, ale, porter, stout and similar fermented beverages (including sake) containing one-half of 1 percent or more alcohol by volume, brewed from malt or a substitute.",
+  "sections": [
+   "s263A",
+   "s5052"
+  ],
+  "quotes": [
+   {
+    "section": "s263A",
+    "text": "For purposes of this subsection, the production period shall not include the aging period for—"
+   },
+   {
+    "section": "s5052",
+    "text": "means beer, ale, porter, stout, and other similar fermented beverages (including sake or similar products) of any name or description containing one-half of 1 percent or more of alcohol by volume"
+   }
+  ]
+ },
+ {
+  "id": "T80",
+  "category": "cross",
+  "style": "legal",
+  "q": "Gambling winnings withholding at the third lowest rate does not apply to a payment to a foreign corporation that is already subject to the separate foreign-corporation withholding. At what rate and on what items is that other withholding imposed?",
+  "answer": "The winnings withholding is excluded for payments to foreign corporations already subject to the foreign-corporation withholding provision. That provision requires withholding at source of 30 percent, in the same manner and on the same items of income as the nonresident alien withholding rules.",
+  "sections": [
+   "s3402",
+   "s1442"
+  ],
+  "quotes": [
+   {
+    "section": "s3402",
+    "text": "the tax imposed under paragraph (1) shall not apply to any such payment subject to tax under section 1441(a) (relating to withholding on nonresident aliens) or tax under section 1442(a) (relating to withholding on foreign corporations)."
+   },
+   {
+    "section": "s1442",
+    "text": "there shall be deducted and withheld at the source in the same manner and on the same items of income as is provided in section 1441 a tax equal to 30 percent thereof."
+   }
+  ]
+ }
+]

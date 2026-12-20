@@ -1,0 +1,881 @@
+[
+ {
+  "id": "G01",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which provisions of the Code refer to section 78 (the gross-up for deemed paid foreign tax credit)? List the sections.",
+  "answer": "Sections whose text cross-refers to section 78.",
+  "gold": [
+   "s250",
+   "s904",
+   "s908",
+   "s965",
+   "s1291"
+  ],
+  "dropped": [
+   "s901"
+  ]
+ },
+ {
+  "id": "G02",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which sections of the Code refer to section 3405 (special rules for pensions, annuities, and certain other deferred income)? List the sections.",
+  "answer": "Sections whose text cross-refers to section 3405.",
+  "gold": [
+   "s401",
+   "s3402",
+   "s5891",
+   "s6047",
+   "s6652"
+  ],
+  "dropped": [
+   "s402"
+  ]
+ },
+ {
+  "id": "G03",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which provisions of the Code refer to section 6532, the periods of limitation on suits? List the sections.",
+  "answer": "Sections whose text cross-refers to section 6532.",
+  "gold": [
+   "s2058",
+   "s6015",
+   "s6330",
+   "s6512",
+   "s6515",
+   "s7405",
+   "s7426",
+   "s7479"
+  ],
+  "dropped": [
+   "s6514"
+  ]
+ },
+ {
+  "id": "G04",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which sections of the Code refer to the tax on self-dealing imposed by section 4941? List the sections.",
+  "answer": "Sections whose text cross-refers to section 4941.",
+  "gold": [
+   "s508",
+   "s4946",
+   "s4947",
+   "s4962",
+   "s4963",
+   "s6213",
+   "s7422",
+   "s7454"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G05",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which provisions of the Code refer to the definition of personal holding company in section 542? List the sections.",
+  "answer": "Sections whose text cross-refers to section 542.",
+  "gold": [
+   "s41",
+   "s170",
+   "s316",
+   "s447",
+   "s465",
+   "s532",
+   "s541",
+   "s544",
+   "s562",
+   "s856",
+   "s992",
+   "s1362",
+   "s1504",
+   "s6662"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G06",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which sections of the Code refer to section 269A (personal service corporations formed or availed of to avoid or evade income tax)? List the sections.",
+  "answer": "Sections whose text cross-refers to section 269A.",
+  "gold": [
+   "s263A",
+   "s267",
+   "s280H",
+   "s441",
+   "s465",
+   "s469"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G07",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which provisions of the Code refer to section 877, the expatriation-to-avoid-tax rule? List the sections.",
+  "answer": "Sections whose text cross-refers to section 877.",
+  "gold": [
+   "s121",
+   "s865",
+   "s871",
+   "s877A",
+   "s894",
+   "s2107",
+   "s2501",
+   "s3405",
+   "s6039G",
+   "s7701"
+  ],
+  "dropped": [
+   "s2"
+  ]
+ },
+ {
+  "id": "G08",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which sections of the Code refer to section 1391, the empowerment zone designation procedure? List the sections.",
+  "answer": "Sections whose text cross-refers to section 1391.",
+  "gold": [
+   "s45D",
+   "s142",
+   "s1392",
+   "s1393",
+   "s1394",
+   "s1397B"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G09",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which provisions of the Code refer to section 959 (exclusion from gross income of previously taxed earnings and profits)? List the sections.",
+  "answer": "Sections whose text cross-refers to section 959.",
+  "gold": [
+   "s851",
+   "s951",
+   "s956",
+   "s960",
+   "s961",
+   "s962",
+   "s965",
+   "s986",
+   "s1248",
+   "s1291",
+   "s1293",
+   "s1298"
+  ],
+  "dropped": [
+   "s304",
+   "s951A"
+  ]
+ },
+ {
+  "id": "G10",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which sections of the Code refer to section 2501, the imposition of the gift tax? List the sections.",
+  "answer": "Sections whose text cross-refers to section 2501.",
+  "gold": [
+   "s305",
+   "s351",
+   "s356",
+   "s2056A",
+   "s2502",
+   "s2505",
+   "s2511",
+   "s2661"
+  ],
+  "dropped": [
+   "s877"
+  ]
+ },
+ {
+  "id": "G11",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which provisions of the Code refer to section 6225 (partnership adjustment by the Secretary)? List the sections.",
+  "answer": "Sections whose text cross-refers to section 6225.",
+  "gold": [
+   "s6031",
+   "s6201",
+   "s6226",
+   "s6227",
+   "s6232",
+   "s6235",
+   "s6241"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G12",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which sections of the Code refer to section 453, the installment method? List the sections.",
+  "answer": "Sections whose text cross-refers to section 453.",
+  "gold": [
+   "s163",
+   "s381",
+   "s451",
+   "s453A",
+   "s453B",
+   "s469",
+   "s691",
+   "s1259",
+   "s1374",
+   "s3406"
+  ],
+  "dropped": [
+   "s26"
+  ]
+ },
+ {
+  "id": "G13",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which provisions of the Code refer to section 6159 (agreements for payment of tax liability in installments)? List the sections.",
+  "answer": "Sections whose text cross-refers to section 6159.",
+  "gold": [
+   "s6103",
+   "s6323",
+   "s6330",
+   "s6331",
+   "s6343",
+   "s6601",
+   "s6651",
+   "s6702",
+   "s7122",
+   "s7345"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G14",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which sections of the Code refer to section 3306, the definitions for the Federal Unemployment Tax Act? List the sections.",
+  "answer": "Sections whose text cross-refers to section 3306.",
+  "gold": [
+   "s45N",
+   "s45S",
+   "s51",
+   "s3301",
+   "s3304",
+   "s3305",
+   "s3309",
+   "s3510",
+   "s6157"
+  ],
+  "dropped": [
+   "s3512"
+  ]
+ },
+ {
+  "id": "G15",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which provisions of the Code refer to section 1033 (involuntary conversions)? List the sections.",
+  "answer": "Sections whose text cross-refers to section 1033.",
+  "gold": [
+   "s36",
+   "s121",
+   "s143",
+   "s381",
+   "s451",
+   "s453",
+   "s857",
+   "s1031",
+   "s1223",
+   "s1250",
+   "s1351",
+   "s2032A",
+   "s6212",
+   "s6504",
+   "s7508A"
+  ],
+  "dropped": [
+   "s470",
+   "s501",
+   "s1245"
+  ]
+ },
+ {
+  "id": "G16",
+  "category": "global",
+  "kind": "refers_to",
+  "style": "legal",
+  "q": "Which sections of the Code refer to the definition of a passive foreign investment company in section 1297? List the sections.",
+  "answer": "Sections whose text cross-refers to section 1297.",
+  "gold": [
+   "s1",
+   "s163",
+   "s245A",
+   "s267",
+   "s532",
+   "s672",
+   "s904",
+   "s951B",
+   "s965",
+   "s1260",
+   "s1298",
+   "s6241"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G17",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Where in the Code is the term 'qualified gratuitous transfer' used, other than in section 664 where it is defined? List the sections.",
+  "answer": "Sections other than s664 that use the term 'qualified gratuitous transfer'.",
+  "gold": [
+   "s401",
+   "s404",
+   "s415",
+   "s674",
+   "s2055",
+   "s2056",
+   "s4947",
+   "s4978",
+   "s4979A"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G18",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Which sections other than section 4980B use the term 'continuation coverage'? List the sections.",
+  "answer": "Sections other than s4980B containing 'continuation coverage'.",
+  "gold": [
+   "s35",
+   "s139I",
+   "s220",
+   "s223",
+   "s6432",
+   "s6720C"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G19",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Where in the Code is the term 'private activity bond' used outside section 141? List the sections.",
+  "answer": "Sections other than s141 containing 'private activity bond'.",
+  "gold": [
+   "s25",
+   "s48E",
+   "s56",
+   "s57",
+   "s103",
+   "s142",
+   "s143",
+   "s145",
+   "s146",
+   "s147",
+   "s148",
+   "s149",
+   "s150",
+   "s265",
+   "s1394",
+   "s7871"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G20",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Which sections other than section 401 use the term 'key employee'? List the sections.",
+  "answer": "Sections other than s401 containing 'key employee'.",
+  "gold": [
+   "s72",
+   "s79",
+   "s125",
+   "s409A",
+   "s415",
+   "s416",
+   "s419A",
+   "s420",
+   "s4976"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G21",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Where in the Code is the term 'designated Roth contribution' used outside section 402A? List the sections.",
+  "answer": "Sections other than s402A containing 'designated Roth contribution'.",
+  "gold": [
+   "s402",
+   "s414",
+   "s457",
+   "s3121",
+   "s4960",
+   "s6047",
+   "s6051"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G22",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Which sections other than section 401 use the term 'elective deferral' as a defined or cross-referenced concept? List the sections.",
+  "answer": "Sections other than s401 using 'elective deferral' as a retirement-plan term.",
+  "gold": [
+   "s25B",
+   "s45E",
+   "s45AA",
+   "s72",
+   "s402",
+   "s402A",
+   "s403",
+   "s404",
+   "s408",
+   "s414",
+   "s415",
+   "s501",
+   "s6051",
+   "s6433"
+  ],
+  "dropped": [
+   "s852",
+   "s4982"
+  ]
+ },
+ {
+  "id": "G23",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Where in the Code is the term 'disqualified person' used outside section 4946? List the sections.",
+  "answer": "Sections other than s4946 containing 'disqualified person'.",
+  "gold": [
+   "s25F",
+   "s409",
+   "s507",
+   "s509",
+   "s856",
+   "s4941",
+   "s4942",
+   "s4943",
+   "s4948",
+   "s4951",
+   "s4958",
+   "s4975",
+   "s4979A",
+   "s6033"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G24",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Which sections other than section 469 use the term 'regular tax liability'? List the sections.",
+  "answer": "Sections other than s469 containing 'regular tax liability'.",
+  "gold": [
+   "s26",
+   "s30C",
+   "s38",
+   "s53",
+   "s55",
+   "s59A",
+   "s965",
+   "s1062"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G25",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Where in the Code is the term 'tax credit employee stock ownership plan' used outside section 409? List the sections.",
+  "answer": "Sections other than s409 containing 'tax credit employee stock ownership plan'.",
+  "gold": [
+   "s401",
+   "s404",
+   "s410",
+   "s411",
+   "s4980"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G26",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Which sections other than section 224 use the term 'social security number'? List the sections.",
+  "answer": "Sections other than s224 containing 'social security number'.",
+  "gold": [
+   "s24",
+   "s25A",
+   "s32",
+   "s108",
+   "s151",
+   "s225",
+   "s530A",
+   "s3402",
+   "s6051",
+   "s6213",
+   "s6428",
+   "s6428A",
+   "s6428B",
+   "s6434"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G27",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Where in the Code is the term 'inventory items' used outside section 751? List the sections.",
+  "answer": "Sections other than s751 containing 'inventory items'.",
+  "gold": [
+   "s724",
+   "s731",
+   "s732",
+   "s735",
+   "s741"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G28",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Which sections other than section 165 use the term 'qualified individual' (not merely as part of 'disqualified individual')? List the sections.",
+  "answer": "Sections other than s165 using 'qualified individual' as its own term.",
+  "gold": [
+   "s22",
+   "s51",
+   "s72",
+   "s151",
+   "s179D",
+   "s451",
+   "s911"
+  ],
+  "dropped": [
+   "s280G",
+   "s4940",
+   "s4985"
+  ]
+ },
+ {
+  "id": "G29",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Where in the Code is the term 'reversionary interest' used outside section 2037? List the sections.",
+  "answer": "Sections other than s2037 containing 'reversionary interest'.",
+  "gold": [
+   "s673",
+   "s674",
+   "s676",
+   "s677",
+   "s2042",
+   "s7520",
+   "s7701"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G30",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Which sections other than section 402 use the term 'eligible retirement plan'? List the sections.",
+  "answer": "Sections other than s402 containing 'eligible retirement plan'.",
+  "gold": [
+   "s72",
+   "s401",
+   "s403",
+   "s408",
+   "s408A",
+   "s413",
+   "s457",
+   "s3405",
+   "s6343",
+   "s6433"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G31",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Where in the Code is the term 'threshold amount' used outside section 199A? List the sections.",
+  "answer": "Sections other than s199A containing 'threshold amount'.",
+  "gold": [
+   "s24",
+   "s25E",
+   "s30D",
+   "s32",
+   "s164",
+   "s461",
+   "s1411",
+   "s6111"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G32",
+  "category": "global",
+  "kind": "uses_term",
+  "style": "legal",
+  "q": "Which sections other than section 1017 use the term 'depreciable property'? List the sections.",
+  "answer": "Sections other than s1017 containing 'depreciable property'.",
+  "gold": [
+   "s59A",
+   "s108",
+   "s173",
+   "s175",
+   "s198",
+   "s453",
+   "s613",
+   "s617",
+   "s1033",
+   "s1239",
+   "s1245"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G33",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections have a heading that speaks of a failure to file something (a return, information, a notice, or a report)? List the sections.",
+  "answer": "Sections whose headings contain 'failure to file'.",
+  "gold": [
+   "s6651",
+   "s6652",
+   "s6677",
+   "s6679",
+   "s6686",
+   "s6689",
+   "s6692",
+   "s6698",
+   "s6699",
+   "s6721",
+   "s7203"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G34",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections set out minimum funding standards for pension plans, or tax the failure to meet them, according to their headings? List the sections.",
+  "answer": "Sections whose headings contain 'minimum funding standards'.",
+  "gold": [
+   "s412",
+   "s430",
+   "s431",
+   "s433",
+   "s4971"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G35",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections have a heading that refers to an investment company (regulated, small business, or passive foreign)? List the sections.",
+  "answer": "Sections whose headings contain 'investment company'.",
+  "gold": [
+   "s851",
+   "s854",
+   "s855",
+   "s1242",
+   "s1243",
+   "s1297"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G36",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections have headings dealing with distilled spirits or articles on bonded premises? List the sections.",
+  "answer": "Sections whose headings contain 'bonded premises'.",
+  "gold": [
+   "s5212",
+   "s5213",
+   "s5214",
+   "s5215",
+   "s5612"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G37",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections provide for declaratory judgments, per headings beginning 'Declaratory judgments relating to'? List the sections.",
+  "answer": "Sections headed 'Declaratory judgments relating to ...'.",
+  "gold": [
+   "s7428",
+   "s7476",
+   "s7477",
+   "s7478",
+   "s7479"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G38",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections have headings concerning reportable transactions (disclosure, lists, penalties, injunctions)? List the sections.",
+  "answer": "Sections whose headings contain 'reportable transactions'.",
+  "gold": [
+   "s6111",
+   "s6112",
+   "s6662A",
+   "s6707",
+   "s6708",
+   "s7408"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G39",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections have headings that begin by naming the basis of property (cost, inventory, decedent, gifts, liquidations, partnership contributions)? List the sections.",
+  "answer": "Sections whose headings contain 'basis of property'.",
+  "gold": [
+   "s334",
+   "s723",
+   "s1012",
+   "s1013",
+   "s1014",
+   "s1015"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G40",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections have headings combining a penalty with a forfeiture (all in the alcohol and liquor provisions)? List the sections.",
+  "answer": "Sections headed 'Penalty and forfeiture ...'.",
+  "gold": [
+   "s5607",
+   "s5608",
+   "s5661",
+   "s5671",
+   "s5683",
+   "s5685"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G41",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections have headings about long-term care (insurance contracts, benefits, premium statements)? List the sections.",
+  "answer": "Sections whose headings contain 'long-term care'.",
+  "gold": [
+   "s4980C",
+   "s6050Q",
+   "s6050U",
+   "s6050Z",
+   "s7702B"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G42",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections have headings covering the imposition and rate of tax together (estate tax, spirits, wine, beer, tobacco)? List the sections.",
+  "answer": "Sections headed 'Imposition and rate of tax' (or similar).",
+  "gold": [
+   "s2001",
+   "s5001",
+   "s5041",
+   "s5051",
+   "s5731"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G43",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections have headings dealing with returns and other documents (signing, time, place, period, computations, reproduction)? List the sections.",
+  "answer": "Sections whose headings contain 'returns and other documents' or 'returns or other documents'.",
+  "gold": [
+   "s6061",
+   "s6071",
+   "s6091",
+   "s6101",
+   "s6102",
+   "s7513"
+  ],
+  "dropped": []
+ },
+ {
+  "id": "G44",
+  "category": "global",
+  "kind": "heading_group",
+  "style": "legal",
+  "q": "Which sections have headings about dividends received (the dividends received deduction and related rules)? List the sections.",
+  "answer": "Sections whose headings contain 'dividends received'.",
+  "gold": [
+   "s243",
+   "s245",
+   "s245A",
+   "s246",
+   "s246A",
+   "s854"
+  ],
+  "dropped": []
+ }
+]

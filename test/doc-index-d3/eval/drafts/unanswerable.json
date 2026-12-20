@@ -1,0 +1,644 @@
+[
+ {
+  "id": "U01",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Which line of Form 1040 must a taxpayer use to report tax-exempt interest from private activity bonds?",
+  "answer": "The Internal Revenue Code does not answer this: Line numbers on forms are set by IRS forms and instructions, not the statute.",
+  "absent_terms": [
+   "Form 1040",
+   "line 2a",
+   "Schedule B"
+  ]
+ },
+ {
+  "id": "U02",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the mailing address for filing Form 1120 for a corporation located in Ohio?",
+  "answer": "The Internal Revenue Code does not answer this: Filing addresses are published by the IRS in form instructions.",
+  "absent_terms": [
+   "Form 1120",
+   "Ohio",
+   "mailing address"
+  ]
+ },
+ {
+  "id": "U03",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the standard mileage rate for business use of an automobile for the 2026 tax year?",
+  "answer": "The Internal Revenue Code does not answer this: The rate is announced annually by the IRS in a notice; the statute does not state it.",
+  "absent_terms": [
+   "standard mileage rate",
+   "cents per mile",
+   "Notice 2026"
+  ]
+ },
+ {
+  "id": "U04",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Under California law, is the sale of a principal residence excluded from the Franchise Tax Board's income computation to the same extent as under federal law?",
+  "answer": "The Internal Revenue Code does not answer this: State tax rules are outside the Code.",
+  "absent_terms": [
+   "California",
+   "Franchise Tax Board",
+   "Revenue and Taxation Code"
+  ]
+ },
+ {
+  "id": "U05",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "How does the Canada Revenue Agency tax capital gains realized by a non-resident on Canadian real property?",
+  "answer": "The Internal Revenue Code does not answer this: Foreign tax law is not in the Code.",
+  "absent_terms": [
+   "Canada Revenue Agency",
+   "Income Tax Act (Canada)",
+   "taxable Canadian property"
+  ]
+ },
+ {
+  "id": "U06",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What did the Supreme Court hold in Loper Bright Enterprises v. Raimondo about deference to Treasury interpretations of the tax statutes?",
+  "answer": "The Internal Revenue Code does not answer this: Court decisions are not part of the statutory text.",
+  "absent_terms": [
+   "Loper Bright",
+   "Chevron",
+   "Raimondo"
+  ]
+ },
+ {
+  "id": "U07",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the monthly primary insurance amount formula for Social Security retirement benefits and its bend points for 2026?",
+  "answer": "The Internal Revenue Code does not answer this: Social Security benefit formulas are in Title 42, not Title 26.",
+  "absent_terms": [
+   "primary insurance amount",
+   "bend point",
+   "Old-Age, Survivors"
+  ]
+ },
+ {
+  "id": "U08",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the maximum Medicare Part B premium for a high-income beneficiary in 2026?",
+  "answer": "The Internal Revenue Code does not answer this: Medicare premiums are in Title 42 and CMS announcements.",
+  "absent_terms": [
+   "Part B premium",
+   "IRMAA",
+   "Centers for Medicare"
+  ]
+ },
+ {
+  "id": "U09",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the Working Families Resilience Credit and what income cap applies to it?",
+  "answer": "The Internal Revenue Code does not answer this: No such credit exists; this is an invented program.",
+  "absent_terms": [
+   "Working Families Resilience Credit",
+   "Resilience Credit"
+  ]
+ },
+ {
+  "id": "U10",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Under the Rural Broadband Depreciation Accelerator program, how many years may a provider write off fiber conduit?",
+  "answer": "The Internal Revenue Code does not answer this: No such program is in the Code.",
+  "absent_terms": [
+   "Rural Broadband Depreciation Accelerator",
+   "fiber conduit"
+  ]
+ },
+ {
+  "id": "U11",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the United Kingdom HMRC rate of corporation tax on small profits and how does it interact with a US corporation's foreign tax credit?",
+  "answer": "The Internal Revenue Code does not answer this: UK tax rates are not in the Code.",
+  "absent_terms": [
+   "HMRC",
+   "United Kingdom corporation tax",
+   "small profits rate"
+  ]
+ },
+ {
+  "id": "U12",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Which IRS revenue procedure describes the user-fee amount for requesting a private letter ruling this year?",
+  "answer": "The Internal Revenue Code does not answer this: User fees are set by IRS revenue procedures, not the statute.",
+  "absent_terms": [
+   "Rev. Proc.",
+   "user fee schedule",
+   "private letter ruling fee"
+  ]
+ },
+ {
+  "id": "U13",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the IRS Free File income threshold for the current filing season?",
+  "answer": "The Internal Revenue Code does not answer this: Free File thresholds are an IRS program matter.",
+  "absent_terms": [
+   "Free File",
+   "Direct File",
+   "adjusted gross income threshold for Free File"
+  ]
+ },
+ {
+  "id": "U14",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What are the inflation-adjusted income brackets for the 24 percent rate for married individuals filing jointly in 2026?",
+  "answer": "The Internal Revenue Code does not answer this: Dollar brackets are published by the IRS; the statute gives a base and an adjustment method only.",
+  "absent_terms": [
+   "Rev. Proc. 2025",
+   "24 percent bracket",
+   "$394,600"
+  ]
+ },
+ {
+  "id": "U15",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Which Treasury Regulation section explains the substantial authority standard in detail with examples of authorities?",
+  "answer": "The Internal Revenue Code does not answer this: Regulations are outside the statutory text.",
+  "absent_terms": [
+   "Treas. Reg.",
+   "1.6662-4(d)",
+   "Internal Revenue Manual"
+  ]
+ },
+ {
+  "id": "U16",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the IRS offer in compromise acceptance rate, and how long does the IRS typically take to process an offer?",
+  "answer": "The Internal Revenue Code does not answer this: Processing statistics are administrative practice.",
+  "absent_terms": [
+   "acceptance rate",
+   "processing time",
+   "Form 656"
+  ]
+ },
+ {
+  "id": "U17",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "How does New York City's unincorporated business tax treat partnership guaranteed payments?",
+  "answer": "The Internal Revenue Code does not answer this: Local tax rules are outside the Code.",
+  "absent_terms": [
+   "New York City",
+   "unincorporated business tax",
+   "Department of Finance"
+  ]
+ },
+ {
+  "id": "U18",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the Tax Court's holding in Commissioner v. Soliman on a home office for a person who works at several sites?",
+  "answer": "The Internal Revenue Code does not answer this: Case law is not in the statute.",
+  "absent_terms": [
+   "Soliman",
+   "Commissioner v.",
+   "Tax Court holding"
+  ]
+ },
+ {
+  "id": "U19",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Under the German Einkommensteuergesetz, how is a pension from a US employer taxed for a German resident?",
+  "answer": "The Internal Revenue Code does not answer this: Foreign law is not in the Code.",
+  "absent_terms": [
+   "Einkommensteuergesetz",
+   "Germany",
+   "German resident"
+  ]
+ },
+ {
+  "id": "U20",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the deadline for the Colorado state estimated tax payments by an individual?",
+  "answer": "The Internal Revenue Code does not answer this: State deadlines are in state law.",
+  "absent_terms": [
+   "Colorado",
+   "Department of Revenue",
+   "state estimated tax"
+  ]
+ },
+ {
+  "id": "U21",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What form number does a bank use to report foreign accounts to FinCEN and what is its due date?",
+  "answer": "The Internal Revenue Code does not answer this: FinCEN reports are under Title 31, not Title 26.",
+  "absent_terms": [
+   "FBAR",
+   "FinCEN Form 114",
+   "Bank Secrecy"
+  ]
+ },
+ {
+  "id": "U22",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What are the Supplemental Nutrition Assistance Program income limits for a household of four?",
+  "answer": "The Internal Revenue Code does not answer this: SNAP is governed by Title 7, not the Code.",
+  "absent_terms": [
+   "Supplemental Nutrition Assistance",
+   "SNAP",
+   "food stamp"
+  ]
+ },
+ {
+  "id": "U23",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What penalties apply under the Fair Labor Standards Act to an employer that fails to pay overtime?",
+  "answer": "The Internal Revenue Code does not answer this: Labor law is in Title 29.",
+  "absent_terms": [
+   "Fair Labor Standards",
+   "overtime pay",
+   "minimum wage violation"
+  ]
+ },
+ {
+  "id": "U24",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Under the Green Hydrogen Jobs Escrow Account rules, when must a producer deposit its wage-compliance bond?",
+  "answer": "The Internal Revenue Code does not answer this: Invented program with no statutory basis.",
+  "absent_terms": [
+   "Green Hydrogen Jobs Escrow",
+   "wage-compliance bond"
+  ]
+ },
+ {
+  "id": "U25",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Which IRS publication explains the tax treatment of gambling winnings in plain language?",
+  "answer": "The Internal Revenue Code does not answer this: IRS publications are not part of the Code.",
+  "absent_terms": [
+   "Publication 529",
+   "Publication 525",
+   "IRS Publication"
+  ]
+ },
+ {
+  "id": "U26",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "What is the standard deduction going to be next year, exactly in dollars?",
+  "answer": "The Internal Revenue Code does not answer this: Annual inflation-adjusted amounts are published by the IRS, not stated as fixed dollars in the statute.",
+  "absent_terms": [
+   "Rev. Proc. 2026",
+   "standard deduction for 2027",
+   "$16,100"
+  ]
+ },
+ {
+  "id": "U27",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "Where do I mail my paper tax return if I live in Texas?",
+  "answer": "The Internal Revenue Code does not answer this: Mailing addresses are in IRS form instructions.",
+  "absent_terms": [
+   "Texas",
+   "mailing address",
+   "Austin"
+  ]
+ },
+ {
+  "id": "U28",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "How much does my state take from my paycheck for income tax in Illinois?",
+  "answer": "The Internal Revenue Code does not answer this: State income tax is governed by state law.",
+  "absent_terms": [
+   "Illinois",
+   "state withholding",
+   "Department of Revenue"
+  ]
+ },
+ {
+  "id": "U29",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "Which box on my W-2 shows my dependent care benefits?",
+  "answer": "The Internal Revenue Code does not answer this: W-2 box numbering is in IRS forms and instructions.",
+  "absent_terms": [
+   "Box 10",
+   "Form W-2 box",
+   "W-2c"
+  ]
+ },
+ {
+  "id": "U30",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "How long will the IRS take to send my refund after I e-file?",
+  "answer": "The Internal Revenue Code does not answer this: Processing times are administrative practice.",
+  "absent_terms": [
+   "21 days",
+   "Where's My Refund",
+   "refund status"
+  ]
+ },
+ {
+  "id": "U31",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "Can I use the IRS online account to see my payment plan balance, and how do I log in?",
+  "answer": "The Internal Revenue Code does not answer this: Online tools and login processes are not in the statute.",
+  "absent_terms": [
+   "online account",
+   "ID.me",
+   "login"
+  ]
+ },
+ {
+  "id": "U32",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "What is my Social Security check going to be if I retire at 67 after earning 80,000 a year?",
+  "answer": "The Internal Revenue Code does not answer this: Benefit formulas are in Title 42.",
+  "absent_terms": [
+   "primary insurance amount",
+   "full retirement age",
+   "Social Security Administration"
+  ]
+ },
+ {
+  "id": "U33",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "How do I pay property tax on my house in Florida, and when is it due?",
+  "answer": "The Internal Revenue Code does not answer this: Local property tax is outside the federal Code.",
+  "absent_terms": [
+   "Florida",
+   "property appraiser",
+   "homestead exemption"
+  ]
+ },
+ {
+  "id": "U34",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "What is the tax rate in Canada for a freelancer earning 60,000 Canadian dollars?",
+  "answer": "The Internal Revenue Code does not answer this: Foreign tax law is not in the Code.",
+  "absent_terms": [
+   "Canada",
+   "Canadian dollars",
+   "provincial"
+  ]
+ },
+ {
+  "id": "U35",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "Did the court rule that influencers have to pay self-employment tax on free products they got sent?",
+  "answer": "The Internal Revenue Code does not answer this: Specific cases are not in the statute.",
+  "absent_terms": [
+   "influencer",
+   "free products",
+   "court ruled"
+  ]
+ },
+ {
+  "id": "U36",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "Is there a tax break called the Gig Worker Fuel Rebate and how do I claim it?",
+  "answer": "The Internal Revenue Code does not answer this: This named program does not exist in the Code.",
+  "absent_terms": [
+   "Gig Worker Fuel Rebate",
+   "fuel rebate"
+  ]
+ },
+ {
+  "id": "U37",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "What phone number do I call to talk to a real person at the IRS about my notice?",
+  "answer": "The Internal Revenue Code does not answer this: Contact numbers are not in the statute.",
+  "absent_terms": [
+   "phone number",
+   "800-829-1040",
+   "toll-free"
+  ]
+ },
+ {
+  "id": "U38",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "How much is the sales tax on a new car in my state?",
+  "answer": "The Internal Revenue Code does not answer this: Sales tax is state and local law.",
+  "absent_terms": [
+   "sales tax rate",
+   "state sales tax",
+   "motor vehicle dealer"
+  ]
+ },
+ {
+  "id": "U39",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "What do I enter on line 16 of Schedule C for my interest expense?",
+  "answer": "The Internal Revenue Code does not answer this: Schedule lines are specified in forms and instructions.",
+  "absent_terms": [
+   "Schedule C",
+   "line 16",
+   "Form 1040 instructions"
+  ]
+ },
+ {
+  "id": "U40",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Which Internal Revenue Manual section instructs revenue agents on how to select partnership returns for audit under the Large Partnership Compliance program?",
+  "answer": "The Internal Revenue Code does not answer this: audit selection procedures are in the Internal Revenue Manual and IRS programs, not the statute.",
+  "absent_terms": [
+   "Internal Revenue Manual",
+   "Large Partnership Compliance",
+   "revenue agent selection"
+  ]
+ },
+ {
+  "id": "U41",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Under Ontario's Corporations Tax Act, how is the small business deduction shared among associated corporations?",
+  "answer": "The Internal Revenue Code does not answer this: Provincial foreign law is not in the Code.",
+  "absent_terms": [
+   "Ontario Ministry of Finance",
+   "Corporations Tax Act (Ontario)",
+   "small business deduction"
+  ]
+ },
+ {
+  "id": "U42",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What did the Tax Court hold in Cohan v. Commissioner about estimating deductible expenses when records are lost?",
+  "answer": "The Internal Revenue Code does not answer this: Case law is not in the statute.",
+  "absent_terms": [
+   "Cohan v. Commissioner",
+   "Cohan rule",
+   "39 F.2d 540"
+  ]
+ },
+ {
+  "id": "U43",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What does IRS Publication 463 say about the per diem rate for meals in Chicago?",
+  "answer": "The Internal Revenue Code does not answer this: Publication content and per diem rates are not in the Code.",
+  "absent_terms": [
+   "Publication 463",
+   "Publication 1542",
+   "per diem rates for Chicago"
+  ]
+ },
+ {
+  "id": "U44",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the Nebraska Department of Revenue's Form 1040N filing deadline for farmers?",
+  "answer": "The Internal Revenue Code does not answer this: State forms and deadlines are outside the Code.",
+  "absent_terms": [
+   "Nebraska Department of Revenue",
+   "Form 1040N",
+   "Nebraska"
+  ]
+ },
+ {
+  "id": "U45",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What are the 2026 income phase-out dollar amounts for the Roth IRA contribution for a single filer, as adjusted by Revenue Procedure 2025-32?",
+  "answer": "The Internal Revenue Code does not answer this: Annual adjusted dollar figures are in IRS guidance, not the statute.",
+  "absent_terms": [
+   "Revenue Procedure 2025-32",
+   "Notice 2025-67",
+   "$153,000"
+  ]
+ },
+ {
+  "id": "U46",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Under Australia's Fringe Benefits Tax Assessment Act 1986, how are employer car benefits valued?",
+  "answer": "The Internal Revenue Code does not answer this: Foreign law is not in the Code.",
+  "absent_terms": [
+   "Fringe Benefits Tax Assessment Act",
+   "Australian Taxation Office",
+   "FBT year"
+  ]
+ },
+ {
+  "id": "U47",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "Under the Municipal Solar Canopy Stipend, what depreciation recovery period applies to a parking-lot canopy?",
+  "answer": "The Internal Revenue Code does not answer this: Invented program.",
+  "absent_terms": [
+   "Municipal Solar Canopy Stipend",
+   "Solar Canopy"
+  ]
+ },
+ {
+  "id": "U48",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What did the Supreme Court decide in Moore v. United States about taxation of undistributed foreign corporate earnings under the Constitution?",
+  "answer": "The Internal Revenue Code does not answer this: Court decisions are not the statutory text.",
+  "absent_terms": [
+   "Moore v. United States",
+   "Sixteenth Amendment realization",
+   "Charlton"
+  ]
+ },
+ {
+  "id": "U49",
+  "category": "unanswerable",
+  "style": "legal",
+  "q": "What is the Pennsylvania Department of Revenue's rule for the local earned income tax under Act 32?",
+  "answer": "The Internal Revenue Code does not answer this: State and local law is outside the Code.",
+  "absent_terms": [
+   "Pennsylvania Department of Revenue",
+   "Act 32",
+   "earned income tax collector"
+  ]
+ },
+ {
+  "id": "U50",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "Is there a special tax credit called the Backyard Beekeeper Credit, and how big is it?",
+  "answer": "The Internal Revenue Code does not answer this: No such credit exists; it is invented.",
+  "absent_terms": [
+   "Backyard Beekeeper Credit",
+   "beekeeper"
+  ]
+ },
+ {
+  "id": "U51",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "What did the judge decide in the Boyle case about missing a filing deadline because my accountant forgot?",
+  "answer": "The Internal Revenue Code does not answer this: Court cases are not in the statute.",
+  "absent_terms": [
+   "Boyle",
+   "reasonable cause accountant reliance ruling",
+   "469 U.S. 241"
+  ]
+ },
+ {
+  "id": "U52",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "What does the Wisconsin Department of Revenue say about my homestead credit if I rent a room out?",
+  "answer": "The Internal Revenue Code does not answer this: State rules are outside the Code.",
+  "absent_terms": [
+   "Wisconsin Department of Revenue",
+   "Schedule H",
+   "Wisconsin homestead credit"
+  ]
+ },
+ {
+  "id": "U53",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "How does Mexico's SAT tax my rental income from a beach condo in Cancun?",
+  "answer": "The Internal Revenue Code does not answer this: Foreign tax law is not in the Code.",
+  "absent_terms": [
+   "Servicio de Administracion Tributaria",
+   "SAT Mexico",
+   "Cancun"
+  ]
+ },
+ {
+  "id": "U54",
+  "category": "unanswerable",
+  "style": "user",
+  "q": "What does IRS Publication 590-A say my IRA contribution limit is for next year in dollars?",
+  "answer": "The Internal Revenue Code does not answer this: Publication content and annual indexed dollars are outside the Code.",
+  "absent_terms": [
+   "Publication 590-A",
+   "$7,500",
+   "IRA limit next year"
+  ]
+ }
+]

@@ -1,12 +1,12 @@
 import type { McpTool } from "../mcp/types.js";
 import type { Env } from "../index.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv } from "./safe-fetch.js";
+import { loadInput, limitsOf, fileText } from "./input.js";
 
 const FETCH_TIMEOUT_MS = 10_000;
-const MAX_CSV_BYTES = 5_000_000; // 5 MB — free tier
+// Byte caps (5 MB free, 100 MB xl) come from env.limits: see input.ts.
 
 const XL_FETCH_TIMEOUT_MS = 60_000;
-const XL_MAX_CSV_BYTES = 100_000_000; // 100 MB — paid tier, streamed (never buffered whole)
 const XL_DEFAULT_LIMIT = 100;
 const XL_HARD_MAX_LIMIT = 1_000;
 
@@ -390,13 +390,12 @@ async function runCsvQuery(
   opts: CsvQueryEngineOptions,
   filesEnv?: FilesEnv
 ): Promise<string> {
-  const hasUrl = typeof args.url === "string" && (args.url as string).length > 0;
-  const hasCSV = opts.allowInline && typeof args.csv === "string" && (args.csv as string).length > 0;
-
-  if (!hasUrl && !hasCSV) {
-    throw new Error(opts.allowInline ? "Provide either `url` or `csv`." : "`url` is required.");
-  }
-  if (hasUrl && hasCSV) throw new Error("Provide either `url` or `csv`, not both.");
+  // URL-only tiers (csv_query_xl) take no inline text and no local path.
+  const input = await loadInput(args as Record<string, unknown>, filesEnv, {
+    inline: "csv",
+    allowInline: opts.allowInline,
+    allowPath: opts.allowInline,
+  });
 
   const rawLimit = args.limit !== undefined ? Number(args.limit) : opts.defaultLimit;
   const limit = Math.min(Math.max(1, Math.floor(rawLimit)), opts.hardMaxLimit);
@@ -434,12 +433,12 @@ async function runCsvQuery(
     return false;
   };
 
-  if (hasCSV) {
-    const raw = args.csv as string;
+  if (input.kind !== "url") {
+    const raw = input.kind === "inline" ? input.text : fileText(input);
     consumeAll(parser.push(raw));
     consumeAll(parser.end());
   } else {
-    const url = args.url as string;
+    const url = input.url;
     const forwardHeaders = parseForwardHeaders(args.headers);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), opts.fetchTimeoutMs);
@@ -534,7 +533,7 @@ export const csvQueryTool: McpTool = {
       {
         toolName: "csv_query",
         allowInline: true,
-        maxBytes: MAX_CSV_BYTES,
+        maxBytes: limitsOf(env).csvUrlBytes,
         fetchTimeoutMs: FETCH_TIMEOUT_MS,
         defaultLimit: 500,
         hardMaxLimit: 5000,
@@ -573,7 +572,7 @@ export const csvQueryXlTool: McpTool = {
       {
         toolName: "csv_query_xl",
         allowInline: false,
-        maxBytes: XL_MAX_CSV_BYTES,
+        maxBytes: limitsOf(env).csvXlUrlBytes,
         fetchTimeoutMs: XL_FETCH_TIMEOUT_MS,
         defaultLimit: XL_DEFAULT_LIMIT,
         hardMaxLimit: XL_HARD_MAX_LIMIT,

@@ -1,5 +1,6 @@
 import type { McpTool } from "../mcp/types.js";
-import { safeFetch, httpStatusError, httpUrlArgError } from "./safe-fetch.js";
+import { safeFetch, httpStatusError } from "./safe-fetch.js";
+import { loadInput, limitsOf, fileText } from "./input.js";
 
 /**
  * html_table_extract (Fase 18.1) — <table> → JSON/CSV.
@@ -12,7 +13,7 @@ import { safeFetch, httpStatusError, httpUrlArgError } from "./safe-fetch.js";
  */
 
 const FETCH_TIMEOUT_MS = 10_000;
-const READ_LIMIT = 3 * 1024 * 1024; // 3 MB
+// URL read cap (3 MB) comes from env.limits.htmlTableUrlBytes: see input.ts.
 const DEFAULT_MAX_ROWS = 500;
 const HARD_MAX_ROWS = 5_000;
 
@@ -144,7 +145,7 @@ function dedupeHeaders(headers: string[]): string[] {
   });
 }
 
-async function fetchHtmlLimited(url: string): Promise<string> {
+async function fetchHtmlLimited(url: string, readLimit: number): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   let response: Response;
@@ -165,8 +166,8 @@ async function fetchHtmlLimited(url: string): Promise<string> {
     throw httpStatusError(response);
   }
   const buf = await response.arrayBuffer();
-  if (buf.byteLength > READ_LIMIT) {
-    throw new Error(`Page too large: ${buf.byteLength} bytes (max ${READ_LIMIT}).`);
+  if (buf.byteLength > readLimit) {
+    throw new Error(`Page too large: ${buf.byteLength} bytes (max ${readLimit}).`);
   }
   return new TextDecoder("utf-8", { fatal: false }).decode(buf);
 }
@@ -195,93 +196,95 @@ export const htmlTableExtractTool: McpTool = {
       },
     },
   },
-  async run(args) {
-    const hasUrl = typeof args.url === "string" && (args.url as string).length > 0;
-    const hasHtml = typeof args.html === "string" && (args.html as string).length > 0;
-    if (!hasUrl && !hasHtml) throw new Error("Provide either `url` or `html`.");
-    if (hasUrl && hasHtml) throw new Error("Provide either `url` or `html`, not both.");
-
-    let rawHtml: string;
-    if (hasUrl) {
-      const url = args.url as string;
-      if (!url.startsWith("http://") && !url.startsWith("https://")) {
-        throw httpUrlArgError(url);
-      }
-      rawHtml = await fetchHtmlLimited(url);
-    } else {
-      rawHtml = args.html as string;
-    }
-
-    const tableBlocks = findTopLevelTables(rawHtml);
-    if (tableBlocks.length === 0) {
-      throw new Error("No <table> elements found.");
-    }
-
-    const rawMaxRows = args.maxRows !== undefined ? Number(args.maxRows) : DEFAULT_MAX_ROWS;
-    const maxRows = Math.min(Math.max(1, Math.floor(rawMaxRows)), HARD_MAX_ROWS);
-
-    const parsed = tableBlocks.map((block) => parseTableBlock(block));
-
-    let selected: ParsedTable[];
-    let indices: number[];
-    if (args.table_index !== undefined) {
-      const idx = Math.floor(Number(args.table_index));
-      if (!Number.isFinite(idx) || idx < 0 || idx >= parsed.length) {
-        throw new Error(
-          `table_index out of range: got ${args.table_index}, page has ${parsed.length} table(s) (0-${parsed.length - 1}).`
-        );
-      }
-      selected = [parsed[idx]];
-      indices = [idx];
-    } else {
-      selected = parsed;
-      indices = parsed.map((_, i) => i);
-    }
-
-    const format = args.format === "csv" ? "csv" : "json";
-    if (format === "csv" && selected.length > 1) {
-      throw new Error(
-        `format=csv requires table_index (page has ${parsed.length} tables). Pass table_index to select one.`
-      );
-    }
-
-    const tables = selected.map((t, i) => {
-      const totalRows = t.rows.length;
-      const rows = t.rows.slice(0, maxRows);
-      return {
-        table_index: indices[i],
-        headers: t.headers,
-        total_rows: totalRows,
-        returned_rows: rows.length,
-        truncated: totalRows > maxRows,
-        rows,
-      };
-    });
-
-    if (format === "csv") {
-      const t = tables[0];
-      const lines = [t.headers.map(escapeCSVCell).join(",")];
-      for (const row of t.rows) lines.push(row.map(escapeCSVCell).join(","));
-      const csv = lines.join("\n");
-      return t.truncated ? `${csv}\n# [Showing ${t.returned_rows} of ${t.total_rows} rows]` : csv;
-    }
-
-    return JSON.stringify(
-      {
-        total_tables: parsed.length,
-        tables: tables.map(({ table_index, headers, total_rows, returned_rows, truncated, rows }) => ({
-          table_index,
-          headers,
-          total_rows,
-          returned_rows,
-          ...(truncated ? { truncated: true } : {}),
-          rows: rows.map((cells) =>
-            Object.fromEntries(headers.map((h, i) => [h || `col_${i + 1}`, cells[i] ?? ""]))
-          ),
-        })),
-      },
-      null,
-      2
-    );
+  run(args) {
+    return runHtmlTableExtract(args, undefined);
+  },
+  runWithEnv(args, env) {
+    return runHtmlTableExtract(args, env);
   },
 };
+
+async function runHtmlTableExtract(args: Record<string, unknown>, env: unknown): Promise<string> {
+  const input = await loadInput(args, env, { inline: "html", checkUrlScheme: true });
+
+  let rawHtml: string;
+  if (input.kind === "url") {
+    rawHtml = await fetchHtmlLimited(input.url, limitsOf(env).htmlTableUrlBytes);
+  } else if (input.kind === "file") {
+    rawHtml = fileText(input);
+  } else {
+    rawHtml = input.text;
+  }
+
+  const tableBlocks = findTopLevelTables(rawHtml);
+  if (tableBlocks.length === 0) {
+    throw new Error("No <table> elements found.");
+  }
+
+  const rawMaxRows = args.maxRows !== undefined ? Number(args.maxRows) : DEFAULT_MAX_ROWS;
+  const maxRows = Math.min(Math.max(1, Math.floor(rawMaxRows)), HARD_MAX_ROWS);
+
+  const parsed = tableBlocks.map((block) => parseTableBlock(block));
+
+  let selected: ParsedTable[];
+  let indices: number[];
+  if (args.table_index !== undefined) {
+    const idx = Math.floor(Number(args.table_index));
+    if (!Number.isFinite(idx) || idx < 0 || idx >= parsed.length) {
+      throw new Error(
+        `table_index out of range: got ${args.table_index}, page has ${parsed.length} table(s) (0-${parsed.length - 1}).`
+      );
+    }
+    selected = [parsed[idx]];
+    indices = [idx];
+  } else {
+    selected = parsed;
+    indices = parsed.map((_, i) => i);
+  }
+
+  const format = args.format === "csv" ? "csv" : "json";
+  if (format === "csv" && selected.length > 1) {
+    throw new Error(
+      `format=csv requires table_index (page has ${parsed.length} tables). Pass table_index to select one.`
+    );
+  }
+
+  const tables = selected.map((t, i) => {
+    const totalRows = t.rows.length;
+    const rows = t.rows.slice(0, maxRows);
+    return {
+      table_index: indices[i],
+      headers: t.headers,
+      total_rows: totalRows,
+      returned_rows: rows.length,
+      truncated: totalRows > maxRows,
+      rows,
+    };
+  });
+
+  if (format === "csv") {
+    const t = tables[0];
+    const lines = [t.headers.map(escapeCSVCell).join(",")];
+    for (const row of t.rows) lines.push(row.map(escapeCSVCell).join(","));
+    const csv = lines.join("\n");
+    return t.truncated ? `${csv}\n# [Showing ${t.returned_rows} of ${t.total_rows} rows]` : csv;
+  }
+
+  return JSON.stringify(
+    {
+      total_tables: parsed.length,
+      tables: tables.map(({ table_index, headers, total_rows, returned_rows, truncated, rows }) => ({
+        table_index,
+        headers,
+        total_rows,
+        returned_rows,
+        ...(truncated ? { truncated: true } : {}),
+        rows: rows.map((cells) =>
+          Object.fromEntries(headers.map((h, i) => [h || `col_${i + 1}`, cells[i] ?? ""]))
+        ),
+      })),
+    },
+    null,
+    2
+  );
+}

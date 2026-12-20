@@ -1,6 +1,7 @@
 import type { McpTool } from "../mcp/types.js";
 import type { Env } from "../index.js";
-import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv, httpUrlArgError } from "./safe-fetch.js";
+import { loadInput, fileText } from "./input.js";
+import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv } from "./safe-fetch.js";
 
 const DEFAULT_MAX_CHARS = 12_000;
 const HARD_MAX_CHARS = 50_000;
@@ -205,25 +206,15 @@ export const htmlToMarkdownTool: McpTool = {
     throw new Error("html_to_markdown is env-aware and must be called via runWithEnv");
   },
   async runWithEnv(args, env) {
-    const hasUrl = typeof args.url === "string" && args.url.length > 0;
-    const hasHtml = typeof args.html === "string" && args.html.length > 0;
-
-    if (!hasUrl && !hasHtml) {
-      throw new Error("Provide either `url` or `html`.");
-    }
-    if (hasUrl && hasHtml) {
-      throw new Error("Provide either `url` or `html`, not both.");
-    }
+    const input = await loadInput(args, env, { inline: "html", checkUrlScheme: true });
 
     let rawHtml: string;
-    if (hasUrl) {
-      const url = args.url as string;
-      if (!url.startsWith("http://") && !url.startsWith("https://")) {
-        throw httpUrlArgError(url);
-      }
-      rawHtml = await fetchHtml(url, parseForwardHeaders(args.headers), env as Env);
+    if (input.kind === "url") {
+      rawHtml = await fetchHtml(input.url, parseForwardHeaders(args.headers), env as Env);
+    } else if (input.kind === "file") {
+      rawHtml = fileText(input);
     } else {
-      rawHtml = args.html as string;
+      rawHtml = input.text;
     }
 
     const rawMax =

@@ -3,16 +3,20 @@ import type { Env } from "../index.js";
 import { FAMILIES, NOTES } from "./catalog.js";
 import { annotationsFor } from "./annotations.js";
 import { requiresPayment, getToolPrice } from "../x402/middleware.js";
-import { isHiddenTool } from "../ai/config.js";
+import { isHiddenTool, AI_TOOL_NAMES } from "../ai/config.js";
 
 const HANDLED_AT_SERVER =
   "tool_catalog is env-aware and handled by the server dispatcher (runWithEnv); it must not be run directly.";
 
-type ToolPriceShape = "free" | { payPerCall: string; prepaid: string };
+type ToolPriceShape = "free" | { payPerCall: string; prepaid: string } | { balanceOnly: string; note: string };
 
 function priceFor(name: string, env: Env): ToolPriceShape {
   if (!requiresPayment(name)) return "free";
   const p = getToolPrice(name, env);
+  // The AI document tools are paid from a balance only (review of PR #180, decision 12).
+  if (AI_TOOL_NAMES.has(name)) {
+    return { balanceOnly: `$${p.prepaidStr}`, note: "Balance only: API key, OAuth or prepaid deposit; per-call x402 is not accepted." };
+  }
   return { payPerCall: `$${p.payPerCallStr}`, prepaid: `$${p.prepaidStr}` };
 }
 

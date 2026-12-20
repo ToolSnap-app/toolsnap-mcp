@@ -19,7 +19,10 @@
  *        ADMIN_API_KEY=<random, local only>
  *        ANTHROPIC_API_KEY=<dev key>
  *        TYPESAFE_API_KEY=<dev key>
- *   2. npx wrangler dev --env-file <that file> --port 8787 > dev.log
+ *      (add AI_FIND_JUDGE=haiku to evaluate the Haiku judge instead of Jev)
+ *   2. the spend tables in the LOCAL D1 (without them the AI tools fail closed):
+ *        npx wrangler d1 execute toolsnap-prepaid --local --persist-to <state> --file migrations/0020_ai_spend.sql
+ *      then: npx wrangler dev test/ai-eval/worker-entry.ts --env-file <that file> --persist-to <state> --port 8787 > dev.log
  *   3. EVAL_ADMIN_KEY=<same random> EVAL_DEV_LOG=dev.log EVAL_CACHE=<dir> npx tsx test/ai-eval/run.ts
  *
  * Output: summary on stdout and the full rows in $EVAL_CACHE/ai-eval-results.json.

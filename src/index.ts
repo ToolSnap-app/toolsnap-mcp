@@ -1,6 +1,6 @@
 import { handleMcpRequest } from "./mcp/server.js";
 import { tools, listTools } from "./tools/index.js";
-import { aiToolsEnabled } from "./ai/config.js";
+import { aiToolsEnabled, AI_TOOL_NAMES } from "./ai/config.js";
 
 /** SKILL.md privacy addendum, only while the AI tools are on (see FAMILIES.ai.dataHandling). */
 const AI_SKILL_PRIVACY =
@@ -497,6 +497,7 @@ function buildSkillMd(env: Env): string {
       // Dynamic pricers quote from default args here — the real price depends
       // on the caller's own args, so label it "from" to keep the "inspect
       // before you run" promise honest.
+      if (AI_TOOL_NAMES.has(name)) return `\`${name}\` ($${Number(p.prepaidStr)} from a balance only)`;
       return name in DYNAMIC_PRICERS
         ? `\`${name}\` (from $${Number(p.payPerCallStr)}, varies with your args)`
         : `\`${name}\` ($${Number(p.payPerCallStr)})`;
@@ -817,6 +818,10 @@ const handler = {
           const paid = requiresPayment(name);
           if (!paid) return { name, title, description, annotations, tier: "free" };
           const p = getToolPrice(name, env);
+          // AI document tools: balance only, so only the balance price (decision 12).
+          if (AI_TOOL_NAMES.has(name)) {
+            return { name, title, description, annotations, tier: "paid", rails: "balance_only", prepaid_price_usdc: Number(p.prepaidStr), first_call_free: false };
+          }
           return {
             name,
             title,

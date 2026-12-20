@@ -13,6 +13,8 @@ export interface AiEnv {
   AI_TOOLS_ENABLED?: string;
   /** Daily COGS circuit breaker in USD (default 5), like FAL_DAILY_BUDGET_USD. */
   AI_DAILY_BUDGET_USD?: string;
+  /** Passage judge of doc_find and doc_ask: "jev" (default) or "haiku" (src/ai/judge.ts). */
+  AI_FIND_JUDGE?: string;
   ANTHROPIC_API_KEY?: string;
   TYPESAFE_API_KEY?: string;
 }
@@ -71,6 +73,8 @@ export const ASK_RESERVE = 3;
 /** Output caps of the model calls (they bound the worst-case COGS). */
 export const ASK_MAX_TOKENS = 1_024;
 export const EXTRACT_MAX_TOKENS = 1_024;
+/** The Haiku judge returns one small score object per passage (20 at most). */
+export const JUDGE_MAX_TOKENS = 1_024;
 
 /** Provider prices in USD per token (Haiku 5.5 up to 100k prompt tokens; Jev input only, output free). */
 export const HAIKU_IN_USD = 0.1 / 1e6;

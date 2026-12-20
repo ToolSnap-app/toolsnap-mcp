@@ -24,6 +24,7 @@ import {
   ASK_PASSAGES,
   CITATION_OVERHEAD,
   EXTRACT_MAX_TOKENS,
+  JUDGE_MAX_TOKENS,
   HAIKU_IN_USD,
   HAIKU_OUT_USD,
   JEV_CANDIDATES,
@@ -50,6 +51,21 @@ export function jevCogsUsd(topicChars: number, docChars: number | null): number 
   return passages * perCall * JEV_IN_USD;
 }
 
+/**
+ * The passage judge can be Jev or Haiku (AI_FIND_JUDGE). The pricer sees only
+ * the call's arguments, not the env, so it bounds COGS with the dearer of the
+ * two; both keep the price at the floor.
+ */
+export function haikuJudgeCogsUsd(topicChars: number, docChars: number | null): number {
+  const passages = docChars === null ? JEV_CANDIDATES : Math.min(JEV_CANDIDATES, Math.ceil(docChars / (PASSAGE_CHARS / 2)) + 1);
+  const input = passages * (Math.min(PASSAGE_CHARS, docChars ?? PASSAGE_CHARS) + 30) + topicChars + PROMPT_OVERHEAD_TOKENS;
+  return input * HAIKU_IN_USD + JUDGE_MAX_TOKENS * HAIKU_OUT_USD;
+}
+
+export function judgeCogsUsd(topicChars: number, docChars: number | null): number {
+  return Math.max(jevCogsUsd(topicChars, docChars), haikuJudgeCogsUsd(topicChars, docChars));
+}
+
 /** doc_ask's Haiku call: at most ASK_PASSAGES passages with citations, the question, the answer cap. */
 export function askHaikuCogsUsd(questionChars: number): number {
   const input = Math.min(MAX_INPUT_TOKENS, ASK_PASSAGES * PASSAGE_CHARS * CITATION_OVERHEAD + questionChars + PROMPT_OVERHEAD_TOKENS);
@@ -66,12 +82,12 @@ const usdToMicro = (usd: number): bigint => BigInt(Math.ceil(usd * 1_000_000));
 
 export function docFindCogsUsd(args: Record<string, unknown>): number {
   const a = parseFindArgs(args);
-  return jevCogsUsd(a.about.length, knownChars(a.source));
+  return judgeCogsUsd(a.about.length, knownChars(a.source));
 }
 
 export function docAskCogsUsd(args: Record<string, unknown>): number {
   const a = parseAskArgs(args);
-  return jevCogsUsd(a.question.length, knownChars(a.source)) + askHaikuCogsUsd(a.question.length);
+  return judgeCogsUsd(a.question.length, knownChars(a.source)) + askHaikuCogsUsd(a.question.length);
 }
 
 export function docExtractCogsUsd(args: Record<string, unknown>): number {

@@ -51,15 +51,19 @@ import type { SettlementResult } from "../x402/middleware.js";
  * reserved key, stripped before anything reaches fal.ai) right before
  * callTool, for every payment rail. video_generate persists this into its
  * media_jobs row so a LATER async failure (discovered by media_job, in a
- * completely different request) can refund the correct payer. A no-op for
- * every other tool.
+ * completely different request) can refund the correct payer. The AI
+ * document tools read it too (per-payer failure limit). A no-op for every
+ * other tool. The key is set AFTER the caller's args, so a caller cannot
+ * forge it.
  */
 function withVideoPaymentContext(
   toolName: string,
   toolArgs: Record<string, unknown>,
   ctx: VideoPaymentContext
 ): Record<string, unknown> {
-  if (toolName !== "video_generate") return toolArgs;
+  // Fase 4 (review of PR #180, decision 10): the AI document tools read the
+  // payer from the same reserved key to count uncharged failures per payer.
+  if (toolName !== "video_generate" && !AI_TOOL_NAMES.has(toolName)) return toolArgs;
   return { ...toolArgs, [VIDEO_PAYMENT_CONTEXT_KEY]: ctx };
 }
 

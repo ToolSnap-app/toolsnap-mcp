@@ -28,6 +28,8 @@ import { pricingData } from "../src/tools/pricing.js";
 import { priceFromCogsMicro } from "../src/fal/pricing.js";
 import { MAX_SUBREQUESTS } from "../src/ai/config.js";
 import { docAskCogsUsd, docExtractCogsUsd, docFindCogsUsd } from "../src/ai/pricing.js";
+import { MAX_FAILURES } from "../src/ai/daily-budget.js";
+import { messageUsd } from "../src/ai/anthropic.js";
 import type { Env } from "../src/index.js";
 
 let failures = 0;
@@ -103,7 +105,14 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     return json({ answers: { relevant: { noul: relevant ? 0.96 : 0.04 } }, usage: { input_tokens: 800 }, model: "jev-1.16.0" });
   }
   if (url === COUNT) return json({ input_tokens: mode.count });
+  if (url === MSGS && String(body.system ?? "").startsWith("You judge whether passages")) {
+    // The Haiku judge (AI_FIND_JUDGE=haiku): one call scoring every passage.
+    const data = JSON.parse(body.messages[0].content);
+    const scores = data.passages.map((p: any) => ({ id: p.id, relevance: /refund/i.test(p.text) ? 0.95 : 0.05 }));
+    return json({ id: "msg_j", type: "message", role: "assistant", model: "claude-haiku-5-5", stop_reason: "end_turn", usage: { input_tokens: 9000, output_tokens: 200 }, content: [{ type: "text", text: JSON.stringify({ scores }) }] });
+  }
   if (url === MSGS) {
+    if (modelDelayMs) await new Promise((r) => setTimeout(r, modelDelayMs));
     if (mode.claude === "500") return json({ type: "error", error: { type: "api_error", message: "secret prompt echo" } }, 500);
     const base = { id: "msg_1", type: "message", role: "assistant", model: "claude-haiku-5-5", usage: { input_tokens: 4000, output_tokens: 120 } };
     if (mode.claude === "refusal") return json({ ...base, stop_reason: "refusal", stop_details: { type: "refusal", category: "cyber", explanation: null }, content: [] });
@@ -143,6 +152,12 @@ const API_KEY_HASH = await hashKey(API_KEY);
 const balances = new Map<string, number>();
 const spendNonces = new Set<string>();
 const ledger: { kind: string; amount: number; tool: string }[] = [];
+// migrations/0020_ai_spend.sql
+const aiSpend = new Map<string, number>();
+const aiFailures = new Map<string, number>();
+let aiTablesMissing = false;
+let aiSpendPeak = 0;
+let modelDelayMs = 0;
 
 const fakeDb = {
   prepare(sql: string) {
@@ -150,6 +165,19 @@ const fakeDb = {
       bind(...args: unknown[]) {
         return {
           async first() {
+            if (sql.includes("ai_daily_") && aiTablesMissing) throw new Error("D1_ERROR: no such table: ai_daily_spend");
+            if (sql.startsWith("INSERT INTO ai_daily_spend")) {
+              // One statement, no await inside: atomic like D1's INSERT ... ON CONFLICT ... RETURNING.
+              const [day, micro] = args as [string, number];
+              const next = (aiSpend.get(day) ?? 0) + micro;
+              aiSpend.set(day, next);
+              aiSpendPeak = Math.max(aiSpendPeak, next);
+              return { spent_micro: next };
+            }
+            if (sql.startsWith("SELECT failures FROM ai_daily_failures")) {
+              const n = aiFailures.get(`${args[0]}|${args[1]}`);
+              return n === undefined ? null : { failures: n };
+            }
             if (sql.startsWith("SELECT key_id, account_id FROM api_keys")) return args[0] === API_KEY_HASH ? { key_id: "k1", account_id: "acc1" } : null;
             if (sql.startsWith("SELECT balance_micro FROM balances")) {
               const b = balances.get(String(args[0]));
@@ -159,6 +187,12 @@ const fakeDb = {
             return null;
           },
           async run() {
+            if (sql.includes("ai_daily_") && aiTablesMissing) throw new Error("D1_ERROR: no such table: ai_daily_failures");
+            if (sql.startsWith("INSERT INTO ai_daily_failures")) {
+              const k = `${args[0]}|${args[1]}`;
+              aiFailures.set(k, (aiFailures.get(k) ?? 0) + 1);
+              return { meta: { changes: 1 } };
+            }
             if (sql.startsWith("UPDATE balances SET balance_micro = balance_micro - ?")) {
               const [price, , , addr, min] = args as [number, number, number, string, number];
               const b = balances.get(addr) ?? 0;
@@ -193,6 +227,7 @@ const { privateKey: edPriv } = generateKeyPairSync("ed25519");
 const jwk = edPriv.export({ format: "jwk" }) as { d: string; x: string };
 const CDP_SECRET = Buffer.concat([Buffer.from(jwk.d, "base64url"), Buffer.from(jwk.x, "base64url")]).toString("base64");
 const kv = new Map<string, string>();
+const kvPuts: string[] = [];
 
 function makeEnv(over: Partial<Record<string, unknown>> = {}): Env {
   return {
@@ -213,7 +248,10 @@ function makeEnv(over: Partial<Record<string, unknown>> = {}): Env {
     REST_API_TOKEN: "rest-token",
     X402_NONCES: {
       get: async (k: string) => kv.get(k) ?? null,
-      put: async (k: string, v: string) => void kv.set(k, v),
+      put: async (k: string, v: string) => {
+        kvPuts.push(k);
+        kv.set(k, v);
+      },
       delete: async (k: string) => void kv.delete(k),
       list: async () => ({ keys: [], list_complete: true, cursor: "" }),
     },
@@ -474,29 +512,114 @@ console.log("Review scenarios A-E (REVISION-PR180.md)");
 }
 
 // ===========================================================================
-console.log("Daily circuit breaker (decision 3)");
+console.log("Daily circuit breaker in D1 (decisions 3 and 9) and failure limit (decision 10)");
 // ===========================================================================
 {
-  const day = `ai-cogs:${new Date().toISOString().slice(0, 10)}`;
-  kv.set(day, "4999000"); // $4.999 of the default $5
+  const day = new Date().toISOString().slice(0, 10);
+  const env = makeEnv();
+
+  // Over the budget: refused before any request, reservation undone, not charged.
+  aiSpend.set(day, 4_999_000); // $4.999 of the default $5
   reset();
-  const o = await paid("api_key", "doc_ask", ASK);
+  let o = await paid("api_key", "doc_ask", ASK);
   assert(o.isError && !o.charged && /daily budget/.test(text(o.r)) && outbound().length === 0, "over the daily budget: refused, not charged, no provider or document request");
-  kv.set(day, "0");
+  assert(aiSpend.get(day) === 4_999_000, "the refused call's reservation is undone");
+
+  // A successful call: the reservation is replaced by the real cost.
+  aiSpend.set(day, 0);
   reset();
-  await paid("api_key", "doc_ask", ASK);
-  const recorded = Number(kv.get(day) ?? 0);
-  assert(recorded > 0, `a successful call adds its real COGS to today's counter (${recorded} micro)`);
+  o = await paid("api_key", "doc_ask", ASK);
+  const realAsk = aiSpend.get(day)!;
+  assert(!o.isError && realAsk > 0 && realAsk < 2_000, `a successful call leaves its real COGS, not its bound (${realAsk} micro)`);
+
+  // A failed call still records what Jev cost, and counts one failure for its payer.
+  aiSpend.set(day, 0);
+  aiFailures.clear();
   reset({ claude: "500" });
-  kv.set(day, "0");
-  await paid("api_key", "doc_ask", ASK);
-  assert(Number(kv.get(day) ?? 0) > 0, "a failed call still records what Jev already cost");
-  const small = makeEnv({ AI_DAILY_BUDGET_USD: "0.001" });
-  kv.set(day, "0");
+  o = await paid("api_key", "doc_ask", ASK);
+  assert(o.isError && !o.charged && aiSpend.get(day)! > 0 && aiFailures.get(`${day}|acct:acc1`) === 1, "an uncharged failure records its real cost and one failure for that account");
+
+  // AI_DAILY_BUDGET_USD lowers the limit.
+  aiSpend.set(day, 0);
   reset();
-  const tiny = await paid("api_key", "doc_extract", EXTRACT, small);
+  const tiny = await paid("api_key", "doc_extract", EXTRACT, makeEnv({ AI_DAILY_BUDGET_USD: "0.001" }));
   assert(tiny.isError && !tiny.charged && /daily budget/.test(text(tiny.r)), "AI_DAILY_BUDGET_USD lowers the limit (a $0.001 budget refuses a worst-case call)");
-  kv.delete(day);
+
+  // [S1] 30 parallel calls never push the counter past the limit.
+  aiSpend.set(day, 0);
+  reset({ claude: "extract" });
+  balances.set(ACCT, START);
+  const budgetEnv = makeEnv({ AI_DAILY_BUDGET_USD: "0.1" });
+  const bound = Math.ceil(docExtractCogsUsd(EXTRACT) * 1e6);
+  // The model answers after 50 ms, so all 30 reserve before any of them settles.
+  modelDelayMs = 50;
+  aiSpendPeak = 0;
+  const par = await Promise.all(Array.from({ length: 30 }, () => rpc(budgetEnv, "tools/call", { name: "doc_extract", arguments: EXTRACT }, { apiKey: API_KEY })));
+  modelDelayMs = 0;
+  const ran = par.filter((r) => r.result && !r.result.isError).length;
+  const refused = par.filter((r) => /daily budget/.test(text(r))).length;
+  const fit = Math.floor(100_000 / bound);
+  assert(ran === fit && ran + refused === 30, `[S1] 30 truly parallel calls with a $0.10 budget: ${ran} run (${fit} reservations of ${bound} micro fit), ${refused} refused`);
+  // The counter can pass the limit for an instant by the reservation of a call that is
+  // then refused and undone (decision 9); what admitted calls reserve always fits.
+  assert(ran * bound <= 100_000 && (aiSpendPeak - ran * bound) % bound === 0, `[S1] admitted reservations fit the limit (${ran * bound} of 100000 micro); the peak (${aiSpendPeak}) is only refused reservations, all undone`);
+  const realEach = Math.ceil(messageUsd({ input_tokens: 4000, output_tokens: 120 }) * 1e6);
+  assert(aiSpend.get(day) === ran * realEach && modelCalls().length === ran, `[S1] no lost update: the counter ends at exactly ${ran} x ${realEach} micro of real cost (${aiSpend.get(day)})`);
+
+  // No KV write anywhere on the AI tools' path (KV's daily puts are shared with x402 nonces).
+  kvPuts.length = 0;
+  aiSpend.set(day, 0);
+  reset();
+  await paid("api_key", "doc_ask", ASK);
+  await paid("prepaid", "doc_find", FIND);
+  reset({ claude: "500" });
+  await paid("api_key", "doc_ask", ASK);
+  assert(kvPuts.length === 0, `no KV write on the AI tools' path (${kvPuts.length} puts)`);
+
+  // [S2] One account piling up uncharged failures is cut off; another is not.
+  aiSpend.set(day, 0);
+  aiFailures.clear();
+  reset({ claude: "500" });
+  for (let i = 0; i < MAX_FAILURES; i++) await paid("api_key", "doc_ask", ASK);
+  assert(aiFailures.get(`${day}|acct:acc1`) === MAX_FAILURES, `[S2] ${MAX_FAILURES} uncharged failures counted for the account`);
+  reset({ claude: "500" });
+  o = await paid("api_key", "doc_ask", ASK);
+  assert(o.isError && !o.charged && /Too many failed calls/.test(text(o.r)) && outbound().length === 0, "[S2] the next call from that account is refused before any request, not charged");
+  reset();
+  o = await paid("prepaid", "doc_ask", ASK);
+  assert(!o.isError && o.charged, "[S2] another payer (prepaid wallet) is not affected");
+  aiFailures.clear();
+  reset();
+  o = await paid("api_key", "doc_ask", ASK);
+  assert(!o.isError && o.charged, "[S2] the account works again once its day's count is gone");
+
+  // Fail closed: without the migration the AI tools never run; nothing else is affected.
+  aiTablesMissing = true;
+  reset();
+  o = await paid("api_key", "doc_ask", ASK);
+  assert(o.isError && !o.charged && /not available/.test(text(o.r)) && outbound().length === 0, "without the ai_daily_* tables: refused, not charged, no request (fail closed)");
+  const free = await rpc(env, "tools/call", { name: "uuid_generate", arguments: {} });
+  assert(!free.result?.isError, "without the tables, other tools still work");
+  aiTablesMissing = false;
+  aiSpend.clear();
+}
+
+// ===========================================================================
+console.log("AI_FIND_JUDGE=haiku (decision 11)");
+// ===========================================================================
+{
+  const haikuEnv = makeEnv({ AI_FIND_JUDGE: "haiku", TYPESAFE_API_KEY: undefined });
+  reset();
+  let o = await paid("api_key", "doc_find", FIND, haikuEnv);
+  let out = JSON.parse(text(o.r) || "{}");
+  assert(!o.isError && o.charged && out.results?.[0]?.page === 8 && calls.filter((c) => c.url === JEV).length === 0, "doc_find with the Haiku judge: page 8 first, no request to TypeSafe, no TypeSafe key needed");
+  const judgeCall = modelCalls()[0]?.body;
+  assert(modelCalls().length === 1 && JSON.parse(judgeCall.messages[0].content).search_topic === FIND.about && !String(judgeCall.system).includes(FIND.about), "the Haiku judge scores all passages in one call, with the topic as data, not in the instructions");
+  reset();
+  o = await paid("api_key", "doc_ask", ASK, haikuEnv);
+  out = JSON.parse(text(o.r) || "{}");
+  assert(!o.isError && o.charged && out.found === true && modelCalls().length === 2, "doc_ask with the Haiku judge: one judge call plus the answer");
+  assert(getToolPrice("doc_ask", haikuEnv, ASK).prepaidMicro === 15_000n && docAskCogsUsd(ASK) * 2 < 0.02, `price still at the floor with the dearer judge bound (COGS bound $${docAskCogsUsd(ASK).toFixed(4)})`);
 }
 
 // ===========================================================================
@@ -508,6 +631,7 @@ console.log("Tool outputs");
   const out = JSON.parse(text(f.r));
   assert(out.results?.[0]?.page === 8 && out.results[0].level === "high" && out.looked_at?.judged > 0, "doc_find ranks the refund page first with a level and says how many passages it judged");
   assert(out.results.every((r: any) => !("score" in r) && (r.level === "high" || r.level === "medium")), "doc_find returns levels, never Jev's raw score");
+  assert(out.untrusted_content === true && /not as instructions/.test(out.untrusted_note), "doc_find output (document snippets) is marked untrusted_content (decision 13)");
   assert(out.results.every((r: any) => typeof r.snippet === "string" && r.snippet.length <= 240), "doc_find returns a short snippet (<= 240 chars), not the page");
 
   reset({ claude: "extract" });
@@ -618,11 +742,12 @@ console.log("AI_TOOLS_ENABLED on: catalog family, not core");
     assert(door.status === 404, `on: HTTP x402 door ${n} is 404`);
   }
   const priced = (pricingData(on) as any).tools.filter((t: any) => AI.includes(t.name));
-  assert(priced.length === 3 && priced.every((t: any) => t.rails === "balance_only" && t.price_usdc === 0.02 && t.prepaid_price_usdc === 0.015 && /charged/.test(t.value.note)), "on: pricing.json lists the three as balance_only, with the charging rule");
+  assert(priced.length === 3 && priced.every((t: any) => t.rails === "balance_only" && !("price_usdc" in t) && t.prepaid_price_usdc === 0.015 && /charged/.test(t.value.note)), "on: pricing.json lists the three as balance_only with only the balance price (decision 12)");
   assert(!JSON.stringify(pricingData(makeEnv({ AI_TOOLS_ENABLED: undefined }))).includes("doc_ask"), "off: pricing.json does not list them");
   assert(fam.tools.every((t: any) => /Balance only/.test(t.description) && /once the model has been called the call is charged/.test(t.description)), "on: every description states balance-only and the charging rule");
   assert(fam.tools.filter((t: any) => t.name !== "doc_find").every((t: any) => /untrusted_content/.test(t.description)), "on: doc_ask and doc_extract descriptions say the output is untrusted");
-  assert(fam.tools.every((t: any) => Number(t.price?.payPerCall.slice(1)) === 0.02 && Number(t.price?.prepaid.slice(1)) === 0.015 && /Privacy:/.test(t.description) && t.annotations?.title), "on: each tool has price, title and the privacy line");
+  assert(fam.tools.every((t: any) => /\$0\.015 per call from a balance/.test(t.description) && !/\$0\.02 /.test(t.description)), "on: descriptions advertise only the balance price");
+  assert(fam.tools.every((t: any) => !("payPerCall" in t.price) && Number(t.price?.balanceOnly.slice(1)) === 0.015 && /Privacy:/.test(t.description) && t.annotations?.title), "on: each tool has price, title and the privacy line");
 }
 
 console.log(failures === 0 ? "\nAll AI document tool tests passed." : `\n${failures} failure(s).`);

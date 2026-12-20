@@ -240,11 +240,12 @@ export { PRICING_DATA };
 const AI_PRICING_ENTRIES = ["doc_find", "doc_ask", "doc_extract"].map((name) => ({
   name,
   tier: "paid",
-  ...dynamicQuote(name),
+  // Only the balance price: there is no per-call rail for these tools (decision 12).
+  prepaid_price_usdc: dynamicQuote(name).prepaid_price_usdc,
   first_call_free: false,
   rails: "balance_only",
   value: {
-    note: `AI document tool (Jev${name === "doc_find" ? "" : " + Claude Haiku"}). Paid from a balance only: an API key, OAuth or prepaid balance; per-call x402 is not accepted. Not charged if it fails before the model is called; once the model has been called the call is charged, even if truncated or refused. See tool_catalog(family='ai') for data handling.`,
+    note: `AI document tool (a relevance judge${name === "doc_find" ? "" : " + Claude Haiku"}). Paid from a balance only: an API key, OAuth or prepaid balance; per-call x402 is not accepted. Not charged if it fails before the model is called; once the model has been called the call is charged, even if truncated or refused. See tool_catalog(family='ai') for data handling.`,
   },
 }));
 

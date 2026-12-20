@@ -9,20 +9,20 @@
 // to either. A judge failure throws (not charged).
 
 import type { TextBlock } from "@anthropic-ai/sdk/resources/messages/messages";
-import { AiToolError, HAIKU_MODEL, JUDGE_MAX_TOKENS, type AiEnv } from "./config.js";
+import { AiToolError, HAIKU_MODEL, JUDGE_MAX_TOKENS, aiJudge, type AiEnv, type JudgeKind } from "./config.js";
 import type { Budget } from "./budget.js";
 import type { Passage } from "./doc-input.js";
 import { judge as jevJudge, type JevScore } from "./jev.js";
 import { messagesCreate } from "./anthropic.js";
 
-export type JudgeKind = "jev" | "haiku";
+export type { JudgeKind };
 
 export interface AiJudgeEnv extends AiEnv {
   AI_FIND_JUDGE?: string;
 }
 
 export function judgeKind(env: unknown): JudgeKind {
-  return (env as AiJudgeEnv | null | undefined)?.AI_FIND_JUDGE === "haiku" ? "haiku" : "jev";
+  return aiJudge(env);
 }
 
 export interface JudgeResult {

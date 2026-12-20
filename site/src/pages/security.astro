@@ -2,6 +2,7 @@
 import DocsLayout from '../layouts/DocsLayout.astro';
 import DocSection from '../components/DocSection.astro';
 import Callout from '../components/Callout.astro';
+import ai from '../data/ai.json';
 
 const title = 'Security & Data Handling, ToolSnap MCP';
 const description = 'How ToolSnap MCP handles your data: ephemeral processing, what we log (and refuse to), retention limits, and how to keep sensitive files entirely under your own control.';
@@ -12,7 +13,7 @@ const toc = [
   { id: 'storage', label: 'What we store' },
   { id: 'byo-storage', label: 'Bring your own storage' },
   { id: 'auth-headers', label: 'Forwarded auth headers' },
-  { id: 'no-ai', label: 'No AI in the middle' },
+  { id: 'no-ai', label: ai.enabled ? 'Where AI is used' : 'No AI in the middle' },
   { id: 'disclosure', label: 'Responsible disclosure' },
 ];
 ---
@@ -82,9 +83,12 @@ const toc = [
     <p><code class="inline">link_check</code> is the one exception: it takes up to 20 URLs across potentially different hosts in a single call, so a single credential could not be scoped safely to just one of them. Call fetch_extract or fetch_html per-URL with <code class="inline">headers</code> instead if a specific link needs auth.</p>
   </DocSection>
 
-  <DocSection title="No AI in the middle" id="no-ai" num="6">
+  <DocSection title={ai.enabled ? 'Where AI is used' : 'No AI in the middle'} id="no-ai" num="6">
     <p>The data tools are deterministic, server-side parsers, not language models. Your CSV or JSON never gets sent to any AI provider. There is no LLM in that pipeline to leak into, hallucinate about, or retain a copy of your data in a training set.</p>
-    <p>Two explicit exceptions, both opt-in and both obvious from the tool name: <code class="inline">remove_background</code> sends the image you give it to fal.ai for background removal, and <code class="inline">keyword_research</code> sends the keywords you give it to DataForSEO. Nothing else in the catalog talks to a third-party AI provider.</p>
+    <p>{ai.enabled ? "Explicit exceptions, all opt-in and all obvious from the tool name" : "Two explicit exceptions, both opt-in and both obvious from the tool name"}: <code class="inline">remove_background</code> sends the image you give it to fal.ai for background removal, and <code class="inline">keyword_research</code> sends the keywords you give it to DataForSEO.{ai.enabled ? '' : ' Nothing else in the catalog talks to a third-party AI provider.'}</p>
+    {ai.enabled && (
+      <p>The AI document tools are another exception, and they say so in their descriptions: <code class="inline">doc_find</code>, <code class="inline">doc_ask</code> and <code class="inline">doc_extract</code> send parts of the document you give them (the passages they check, or the whole document for doc_extract, up to 90,000 tokens) and your topic, question or field list to Anthropic (Claude Haiku){ai.typesafe ? ', and doc_find and doc_ask also to TypeSafe (Jev, the relevance judge)' : ''}, only when you call them. We do not store the document, the question or the answer. Anthropic deletes API inputs and outputs within 30 days and does not train on them{ai.typesafe ? '; TypeSafe does not train on inputs or outputs without consent' : ''}.</p>
+    )}
   </DocSection>
 
   <DocSection title="Responsible disclosure" id="disclosure" num="7">

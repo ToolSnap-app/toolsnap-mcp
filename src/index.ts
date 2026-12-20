@@ -1,10 +1,7 @@
 import { handleMcpRequest } from "./mcp/server.js";
 import { tools, listTools } from "./tools/index.js";
-import { aiToolsEnabled, AI_TOOL_NAMES } from "./ai/config.js";
+import { aiToolsEnabled, AI_TOOL_NAMES, aiJudge, resolveAiText, AI_SKILL_PRIVACY } from "./ai/config.js";
 
-/** SKILL.md privacy addendum, only while the AI tools are on (see FAMILIES.ai.dataHandling). */
-const AI_SKILL_PRIVACY =
-  "\nThe AI document tools (doc_find, doc_ask, doc_extract) are the other exception: they send\npassages of the document to TypeSafe (Jev) and Anthropic (Claude Haiku) to answer.\nToolSnap stores none of it; see tool_catalog(family='ai') for the full data_handling note.";
 import { requiresPayment, getToolPrice, firstCallFreeEligible, DYNAMIC_PRICERS } from "./x402/middleware.js";
 import { pricingData } from "./tools/pricing.js";
 import { getDashboardData } from "./analytics/queries.js";
@@ -589,7 +586,7 @@ metadata (tool name, latency, pseudonymous payer). Exceptions are declared, not 
 screenshot_url/remove_background outputs are stored in R2 at a public URL (that IS the
 deliverable); anything you explicitly send to POST /upload or upload_file is stored for
 ≤24h then auto-deleted (or sooner, once a tool consumes it) — inline args and your own
-hosted URLs are more private than either, since nothing is ever written to storage.${aiToolsEnabled(env) ? AI_SKILL_PRIVACY : ""}
+hosted URLs are more private than either, since nothing is ever written to storage.${aiToolsEnabled(env) ? resolveAiText(AI_SKILL_PRIVACY, aiJudge(env)) : ""}
 
 ## Habits
 

@@ -27,7 +27,8 @@ const paidTools = toolsData.tools
     name: t.name,
     desc: PAID_TOOL_BLURBS[t.name] ?? t.description,
     // Balance-only tools (the AI document tools) have no per-call x402 price.
-    pay: t.balance_only ? 'credits only' : `$${t.price_usdc}`,
+    // "balance only": card credits or a USDC prepaid deposit both work, per-call x402 does not.
+    pay: t.balance_only ? 'balance only' : `$${t.price_usdc}`,
     credit: `$${t.prepaid_price_usdc}`,
   }));
 

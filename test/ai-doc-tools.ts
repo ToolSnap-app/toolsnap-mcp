@@ -26,7 +26,7 @@ import { hashKey } from "../src/fiat/keys.js";
 import { buildWellKnownX402, buildOpenApi } from "../src/x402/discovery.js";
 import { pricingData } from "../src/tools/pricing.js";
 import { priceFromCogsMicro } from "../src/fal/pricing.js";
-import { MAX_SUBREQUESTS } from "../src/ai/config.js";
+import { MAX_SUBREQUESTS, hasAiMark, resolveAiText, AI_SKILL_PRIVACY } from "../src/ai/config.js";
 import { docAskCogsUsd, docExtractCogsUsd, docFindCogsUsd } from "../src/ai/pricing.js";
 import { MAX_FAILURES } from "../src/ai/daily-budget.js";
 import { messageUsd } from "../src/ai/anthropic.js";
@@ -648,6 +648,7 @@ console.log("AI_FIND_JUDGE=haiku (decision 11)");
   o = await paid("api_key", "doc_ask", ASK, haikuEnv);
   out = JSON.parse(text(o.r) || "{}");
   assert(!o.isError && o.charged && out.found === true && modelCalls().length === 2, "doc_ask with the Haiku judge: one judge call plus the answer");
+  assert(calls.filter((c) => c.url === JEV).length === 0, "doc_ask with the Haiku judge: no request to TypeSafe (review of PR #184)");
   assert(getToolPrice("doc_ask", haikuEnv, ASK).prepaidMicro === 15_000n && docAskCogsUsd(ASK) * 2 < 0.02, `price still at the floor with the dearer judge bound (COGS bound $${docAskCogsUsd(ASK).toFixed(4)})`);
 }
 
@@ -777,6 +778,31 @@ console.log("AI_TOOLS_ENABLED on: catalog family, not core");
   assert(fam.tools.filter((t: any) => t.name !== "doc_find").every((t: any) => /untrusted_content/.test(t.description)), "on: doc_ask and doc_extract descriptions say the output is untrusted");
   assert(fam.tools.every((t: any) => /\$0\.015 per call from a balance/.test(t.description) && !/\$0\.02 /.test(t.description)), "on: descriptions advertise only the balance price");
   assert(fam.tools.every((t: any) => !("payPerCall" in t.price) && Number(t.price?.balanceOnly.slice(1)) === 0.015 && /Privacy:/.test(t.description) && t.annotations?.title), "on: each tool has price, title and the privacy line");
+}
+
+// ===========================================================================
+console.log("Privacy texts follow AI_FIND_JUDGE on every surface (review of PR #184, finding 1)");
+// ===========================================================================
+{
+  for (const judge of ["jev", "haiku"] as const) {
+    const env = makeEnv({ AI_FIND_JUDGE: judge });
+    const jev = judge === "jev";
+    const listed = listTools("full", env).filter((t) => ["doc_find", "doc_ask", "doc_extract"].includes(t.name));
+    const fam = JSON.parse(text(await rpc(env, "tools/call", { name: "tool_catalog", arguments: { family: "ai" } })));
+    const overview = text(await rpc(env, "tools/call", { name: "tool_catalog", arguments: {} }));
+    const one = text(await rpc(env, "tools/call", { name: "tool_catalog", arguments: { tool: "doc_find" } }));
+    const skill = resolveAiText(AI_SKILL_PRIVACY, judge); // what buildSkillMd (src/index.ts) appends while the tools are on
+    const surfaces = [JSON.stringify(listed), JSON.stringify(fam), overview, one, skill];
+    assert(surfaces.every((s) => !hasAiMark(s)), `${judge}: no unresolved {{ai:…}} mark in tools/list, tool_catalog (overview, family, tool) or SKILL.md`);
+    const byName = (list: { name: string; description: string }[], n: string) => list.find((t) => t.name === n)!.description;
+    for (const list of [listed, fam.tools]) {
+      assert(/TypeSafe/.test(byName(list, "doc_find")) === jev && /TypeSafe/.test(byName(list, "doc_ask")) === jev, `${judge}: doc_find and doc_ask name TypeSafe ${jev ? "" : "not "}at all`);
+      assert(/Anthropic/.test(byName(list, "doc_find")) === !jev, `${judge}: doc_find names Anthropic ${jev ? "not" : "as its judge"}`);
+      assert(/Anthropic/.test(byName(list, "doc_ask")) && /Anthropic/.test(byName(list, "doc_extract")) && !/TypeSafe/.test(byName(list, "doc_extract")), `${judge}: doc_ask and doc_extract name Anthropic; doc_extract never TypeSafe`);
+    }
+    assert(/TypeSafe/.test(fam.data_handling) === jev && /Anthropic/.test(fam.data_handling) && /TypeSafe|Jev/.test(fam.one_liner) === jev, `${judge}: family data_handling and one-liner name TypeSafe only with Jev`);
+    assert(/TypeSafe/.test(skill) === jev && /Anthropic \(Claude Haiku\)/.test(skill), `${judge}: SKILL.md names TypeSafe only with Jev`);
+  }
 }
 
 console.log(failures === 0 ? "\nAll AI document tool tests passed." : `\n${failures} failure(s).`);

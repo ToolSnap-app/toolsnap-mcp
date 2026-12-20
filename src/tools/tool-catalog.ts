@@ -3,7 +3,7 @@ import type { Env } from "../index.js";
 import { FAMILIES, NOTES } from "./catalog.js";
 import { annotationsFor } from "./annotations.js";
 import { requiresPayment, getToolPrice } from "../x402/middleware.js";
-import { isHiddenTool, AI_TOOL_NAMES } from "../ai/config.js";
+import { isHiddenTool, AI_TOOL_NAMES, aiJudge, resolveAiText } from "../ai/config.js";
 
 const HANDLED_AT_SERVER =
   "tool_catalog is env-aware and handled by the server dispatcher (runWithEnv); it must not be run directly.";
@@ -29,7 +29,7 @@ function buildFamiliesLayer(env: Env, allTools: McpTool[]): string {
     .map(([id, fam]) => ({
     id,
     label: fam.label,
-    one_liner: fam.oneLiner,
+    one_liner: resolveAiText(fam.oneLiner, aiJudge(env)),
     tool_count: fam.tools.filter((n) => byName.has(n)).length,
   }));
 
@@ -59,7 +59,7 @@ function toolDetail(tool: McpTool, env: Env) {
   return {
     name: tool.name,
     price: priceFor(tool.name, env),
-    description: tool.description,
+    description: resolveAiText(tool.description, aiJudge(env)),
     // Hints of the tool itself (readOnlyHint etc.), so a caller going through
     // use_tool can judge the inner tool rather than the dispatcher's worst case.
     ...(annotations ? { annotations } : {}),
@@ -90,8 +90,8 @@ function buildFamilyLayer(familyId: string, env: Env, allTools: McpTool[]): stri
     {
       family: familyId,
       label: family.label,
-      one_liner: family.oneLiner,
-      ...(family.dataHandling ? { data_handling: family.dataHandling } : {}),
+      one_liner: resolveAiText(family.oneLiner, aiJudge(env)),
+      ...(family.dataHandling ? { data_handling: resolveAiText(family.dataHandling, aiJudge(env)) } : {}),
       tools,
     },
     null,

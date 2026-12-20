@@ -1,12 +1,15 @@
 ---
 import DocsLayout from '../layouts/DocsLayout.astro';
+import ai from '../data/ai.json';
+// The AI document tools add Anthropic (and TypeSafe with the Jev judge) as processors only while they are on.
+const updated = ai.enabled ? '2026-12-20' : '2026-07-14';
 ---
 
 <DocsLayout
   title="Privacy Policy, ToolSnap MCP"
   description="Privacy Policy for ToolSnap MCP, operated by Icosaedro Music &amp; Human Development LLC."
   heroTitle="Privacy Policy"
-  lead="Last updated 2026-07-14."
+  lead={`Last updated ${updated}.`}
 >
   <div class="legal">
     <p>Data controller: <strong>Icosaedro Music &amp; Human Development LLC</strong>, 2201 Menaul Blvd NE Ste A, Albuquerque, NM 87107, USA.</p>
@@ -24,7 +27,7 @@ import DocsLayout from '../layouts/DocsLayout.astro';
     <p>We process the data described above to operate the service (delivering tool results, billing usage) and to prevent abuse (rate limiting, fraud detection). We do not use it for any other purpose.</p>
 
     <h2>Subprocessors</h2>
-    <p>Cloudflare (compute, storage, edge network) and Polar (Merchant of Record for card payments) process data on our behalf for every request. Tools that call an external provider on your behalf, only when you call them, additionally use fal.ai, DataForSEO, or ScreenshotOne/Microlink.</p>
+    <p>Cloudflare (compute, storage, edge network) and Polar (Merchant of Record for card payments) process data on our behalf for every request. Tools that call an external provider on your behalf, only when you call them, additionally use fal.ai, DataForSEO, or ScreenshotOne/Microlink{ai.enabled ? `, and Anthropic (Claude Haiku) for the AI document tools doc_find, doc_ask and doc_extract${ai.typesafe ? ', plus TypeSafe (Jev) as the relevance judge of doc_find and doc_ask' : ''}` : ''}.</p>
 
     <h2>Your rights</h2>
     <p>We do not sell personal data. Payment card data is handled entirely by Polar and never touches our servers. To request a copy or deletion of your account data, contact us below.</p>

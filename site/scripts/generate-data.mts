@@ -13,16 +13,24 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import { RECIPES } from "../../src/recipes.js";
-import { buildSiteData, workerVar } from "./site-data.mjs";
+import { aiProviders, buildSiteData, envValue, workerVar } from "./site-data.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = join(__dirname, "..", "src", "data");
 mkdirSync(OUT_DIR, { recursive: true });
 
-const aiSwitch = process.env.AI_TOOLS_ENABLED ?? workerVar(join(__dirname, "..", "..", "wrangler.jsonc"), "AI_TOOLS_ENABLED");
-const { tools, families } = buildSiteData({ AI_TOOLS_ENABLED: aiSwitch });
+const WRANGLER = join(__dirname, "..", "..", "wrangler.jsonc");
+const aiSwitch = envValue(process.env.AI_TOOLS_ENABLED) ?? workerVar(WRANGLER, "AI_TOOLS_ENABLED");
+const aiJudgeVar = envValue(process.env.AI_FIND_JUDGE) ?? workerVar(WRANGLER, "AI_FIND_JUDGE");
+const buildEnv = { AI_TOOLS_ENABLED: aiSwitch, AI_FIND_JUDGE: aiJudgeVar };
+const { tools, families } = buildSiteData(buildEnv);
 
 writeFileSync(join(OUT_DIR, "tools.json"), JSON.stringify(tools, null, 2));
+
+// For the legal pages (privacy, terms, security): which AI providers the
+// deployed configuration actually uses, so they name Anthropic (and TypeSafe
+// only with the Jev judge) exactly when the AI tools are on.
+writeFileSync(join(OUT_DIR, "ai.json"), JSON.stringify(aiProviders(buildEnv), null, 2));
 
 writeFileSync(join(OUT_DIR, "families.json"), JSON.stringify(families, null, 2));
 

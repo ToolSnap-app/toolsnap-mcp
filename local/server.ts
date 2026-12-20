@@ -1,0 +1,197 @@
+// The companion's MCP server: JSON-RPC over lines, offline only for now.
+// It lists and runs only the tools that run on the user's machine: the five
+// file tools (now with `path`) and doc_outline / doc_search / doc_read.
+
+import { fileURLToPath } from "node:url";
+import type { McpTool } from "../src/mcp/types.js";
+import { pdfTextExtractTool } from "../src/tools/pdf-text-extract.js";
+import { csvQueryTool } from "../src/tools/csv-query.js";
+import { jsonQueryTool } from "../src/tools/json-query.js";
+import { htmlToMarkdownTool } from "../src/tools/html-to-markdown.js";
+import { htmlTableExtractTool } from "../src/tools/html-table-extract.js";
+import { docTools } from "../src/tools/doc-tools.js";
+import { annotationsFor, titleFor } from "../src/tools/annotations.js";
+import { PATH_SCHEMA_PROPERTY, PATH_TOOLS, type InputEnv } from "../src/tools/input.js";
+import { RootsGuard, makeReader } from "./reader.js";
+import { writeOutput } from "./output.js";
+import { VERSION } from "./version.js";
+
+/** Files at or below this size are read whole (PDF, JSON, HTML). CSV streams with no cap. */
+export const LOCAL_FILE_BYTES = 200_000_000;
+
+const FILE_TOOLS: McpTool[] = [pdfTextExtractTool, csvQueryTool, jsonQueryTool, htmlToMarkdownTool, htmlTableExtractTool];
+
+const OUTPUT_PROPS = {
+  output_path: {
+    type: "string",
+    description: "Write the result to this file (inside the shared folders) and return only a receipt: path, bytes, sha256, first lines.",
+  },
+  overwrite: { type: "boolean", description: "With output_path: replace an existing file. Default false." },
+} as const;
+
+export interface LocalTool {
+  name: string;
+  tool: McpTool;
+}
+
+/** Tools that run locally, in listing order. Decided here, not by the model. */
+export function localTools(): McpTool[] {
+  return [...FILE_TOOLS, ...docTools];
+}
+
+function definition(t: McpTool) {
+  const props: Record<string, unknown> = { ...t.inputSchema.properties };
+  if ((PATH_TOOLS as readonly string[]).includes(t.name)) props.path = PATH_SCHEMA_PROPERTY;
+  Object.assign(props, OUTPUT_PROPS);
+  const title = t.title ?? titleFor(t.name);
+  const annotations = t.annotations ?? annotationsFor(t.name);
+  return {
+    name: t.name,
+    ...(title ? { title } : {}),
+    description: t.description,
+    inputSchema: { ...t.inputSchema, properties: props },
+    ...(annotations ? { annotations } : {}),
+  };
+}
+
+export interface ServerOptions {
+  send(line: string): void;
+  /** --root values. */
+  roots?: string[];
+  cwd?: string;
+  offline: boolean;
+  /** How long a tool call waits for the client's roots (ms). */
+  rootsWaitMs?: number;
+}
+
+const reply = (id: unknown, result: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result });
+const fail = (id: unknown, code: number, message: string) => JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
+const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+
+export function createServer(opts: ServerOptions) {
+  const guard = new RootsGuard((opts.roots ?? []).map((r) => r), opts.cwd ?? process.cwd());
+  const reader = makeReader(guard);
+  const env: InputEnv = { localReader: reader, limits: { localFileBytes: LOCAL_FILE_BYTES } };
+  const byName = new Map(localTools().map((t) => [t.name, t]));
+  const defs = localTools().map(definition);
+
+  let clientHasRoots = false;
+  let rootsReady: Promise<void> = Promise.resolve();
+  let resolveRoots: (() => void) | null = null;
+  const pending = new Map<string | number, (msg: Record<string, unknown>) => void>();
+  let nextId = 1;
+
+  function requestRoots(): void {
+    const id = `roots-${nextId++}`;
+    rootsReady = new Promise<void>((resolve) => {
+      resolveRoots = resolve;
+    });
+    pending.set(id, (msg) => {
+      const list = (msg.result as { roots?: { uri?: string }[] } | undefined)?.roots ?? [];
+      const dirs: string[] = [];
+      for (const r of list) {
+        if (typeof r.uri === "string" && r.uri.startsWith("file:")) {
+          try {
+            dirs.push(fileURLToPath(r.uri));
+          } catch {
+            // ignore a malformed root
+          }
+        }
+      }
+      guard.setAnnounced(dirs);
+      resolveRoots?.();
+    });
+    opts.send(JSON.stringify({ jsonrpc: "2.0", id, method: "roots/list" }));
+  }
+
+  async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+    const tool = byName.get(name);
+    if (!tool) return text(`Tool not found: ${name}. This companion runs offline and only has: ${[...byName.keys()].join(", ")}.`, true);
+
+    if (clientHasRoots) {
+      await Promise.race([rootsReady, new Promise((r) => setTimeout(r, opts.rootsWaitMs ?? 3000))]);
+    }
+    const { output_path, overwrite, ...rest } = args;
+    try {
+      const result = tool.runWithEnv ? await tool.runWithEnv(rest, env) : await tool.run(rest);
+      if (typeof output_path === "string" && output_path) {
+        return text(await writeOutput(guard, output_path, result, overwrite === true));
+      }
+      return text(result);
+    } catch (err) {
+      return text(err instanceof Error ? err.message : String(err), true);
+    }
+  }
+
+  async function handle(msg: Record<string, unknown>): Promise<void> {
+    const id = msg.id;
+    const method = msg.method as string;
+    const params = (msg.params ?? {}) as Record<string, unknown>;
+    if (id === undefined) {
+      if (method === "notifications/initialized" && clientHasRoots) requestRoots();
+      if (method === "notifications/roots/list_changed" && clientHasRoots) requestRoots();
+      return;
+    }
+    switch (method) {
+      case "initialize": {
+        const caps = (params.capabilities ?? {}) as Record<string, unknown>;
+        clientHasRoots = !!caps.roots;
+        const version = typeof params.protocolVersion === "string" && params.protocolVersion ? params.protocolVersion : "2025-06-18";
+        opts.send(
+          reply(id, {
+            protocolVersion: version,
+            capabilities: { tools: {} },
+            serverInfo: { name: "toolsnap", version: VERSION },
+            instructions:
+              "ToolSnap local companion (offline). Reads files inside the folders your client shares. Use doc_outline, then doc_search, then doc_read on large documents instead of loading them; pass output_path to write a result to a file.",
+          }),
+        );
+        return;
+      }
+      case "ping":
+        opts.send(reply(id, {}));
+        return;
+      case "tools/list":
+        opts.send(reply(id, { tools: defs }));
+        return;
+      case "tools/call": {
+        const name = typeof params.name === "string" ? params.name : "";
+        const args = (params.arguments ?? {}) as Record<string, unknown>;
+        opts.send(reply(id, await callTool(name, args)));
+        return;
+      }
+      default:
+        opts.send(fail(id, -32601, "Method not found"));
+    }
+  }
+
+  let queue: Promise<void> = Promise.resolve();
+  return {
+    guard,
+    /** Feed one input line. Requests run one at a time; responses to our own requests run at once. */
+    receive(line: string): Promise<void> {
+      const body = line.trim();
+      if (!body) return queue;
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(body);
+      } catch {
+        opts.send(fail(null, -32700, "Parse error"));
+        return queue;
+      }
+      if (msg.method === undefined && msg.id !== undefined) {
+        const cb = pending.get(msg.id as string | number);
+        if (cb) {
+          pending.delete(msg.id as string | number);
+          cb(msg);
+        }
+        return queue;
+      }
+      queue = queue.then(() => handle(msg)).catch((err) => {
+        process.stderr.write(`[toolsnap] ${err instanceof Error ? err.message : String(err)}\n`);
+      });
+      return queue;
+    },
+    idle: () => queue,
+  };
+}

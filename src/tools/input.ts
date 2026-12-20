@@ -19,6 +19,16 @@ import { httpUrlArgError } from "./safe-fetch.js";
 /** Reads a local file for the companion. Must enforce maxBytes itself. */
 export interface LocalReader {
   read(path: string, opts: { maxBytes: number }): Promise<Uint8Array>;
+  /**
+   * Optional: the file as a byte stream, for tools that read by chunks
+   * (csv_query) and so have no size cap. Never loads the file whole.
+   */
+  stream?(path: string): Promise<ReadableStream<Uint8Array>>;
+  /**
+   * Optional: the readable files under a folder (recursive, no hidden
+   * entries), for doc_search. A file path lists itself.
+   */
+  list?(path: string, opts: { maxFiles: number }): Promise<{ files: { path: string; bytes: number }[]; truncated: boolean; isDir: boolean }>;
 }
 
 export interface InputLimits {
@@ -105,7 +115,15 @@ export interface InputSpec {
    * for them so their messages do not change.
    */
   checkUrlScheme?: boolean;
+  /**
+   * The tool reads files by chunks: with a reader that can `stream`, `path`
+   * comes back as `{kind: "stream"}` instead of a whole-file buffer.
+   */
+  stream?: boolean;
 }
+
+/** A local file handed over as a stream (only when `spec.stream` is set). */
+export type StreamedInput = { kind: "stream"; path: string; stream: ReadableStream<Uint8Array> };
 
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 
@@ -114,7 +132,17 @@ const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length 
  * URLs are returned unfetched: each tool fetches them as it always has.
  * Error messages for url/inline are the ones the tools used before.
  */
-export async function loadInput(args: Record<string, unknown>, env: unknown, spec: InputSpec): Promise<LoadedInput> {
+export async function loadInput(
+  args: Record<string, unknown>,
+  env: unknown,
+  spec: InputSpec & { stream: true },
+): Promise<LoadedInput | StreamedInput>;
+export async function loadInput(args: Record<string, unknown>, env: unknown, spec: InputSpec): Promise<LoadedInput>;
+export async function loadInput(
+  args: Record<string, unknown>,
+  env: unknown,
+  spec: InputSpec,
+): Promise<LoadedInput | StreamedInput> {
   const allowInline = spec.allowInline !== false;
   const allowPath = spec.allowPath !== false;
   const reader = (env as InputEnv | undefined)?.localReader;
@@ -132,6 +160,7 @@ export async function loadInput(args: Record<string, unknown>, env: unknown, spe
       );
     }
     const path = args.path as string;
+    if (spec.stream && reader.stream) return { kind: "stream", path, stream: await reader.stream(path) };
     const bytes = await reader.read(path, { maxBytes: limitsOf(env).localFileBytes });
     return { kind: "file", path, bytes };
   }

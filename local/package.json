@@ -1,0 +1,23 @@
+{
+  "name": "toolsnap",
+  "version": "0.1.0",
+  "description": "ToolSnap local companion: an MCP server over stdio that runs file tools on your machine.",
+  "type": "module",
+  "bin": {
+    "toolsnap": "dist/toolsnap.mjs"
+  },
+  "files": [
+    "dist/toolsnap.mjs",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ToolSnap-app/toolsnap-mcp.git",
+    "directory": "local"
+  },
+  "homepage": "https://mcp.toolsnap.app"
+}

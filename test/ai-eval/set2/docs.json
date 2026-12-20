@@ -1,0 +1,8 @@
+[
+ {"id":"airmf","url":"https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf","kind":"pdf","lang":"en","size":"long","what":"NIST AI Risk Management Framework 1.0 (NIST AI 100-1)"},
+ {"id":"sp80063b","url":"https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-63b.pdf","kind":"pdf","lang":"en","size":"long","what":"NIST SP 800-63B Digital Identity Guidelines: Authentication and Lifecycle Management"},
+ {"id":"bitcoin","url":"https://bitcoin.org/bitcoin.pdf","kind":"pdf","lang":"en","size":"short","what":"Bitcoin: A Peer-to-Peer Electronic Cash System (Nakamoto, 2008)"},
+ {"id":"attention","url":"https://arxiv.org/pdf/1706.03762","kind":"pdf","lang":"en","size":"short","what":"Attention Is All You Need (Vaswani et al., 2017)"},
+ {"id":"rfc6455","url":"https://www.rfc-editor.org/rfc/rfc6455.html","kind":"html","lang":"en","size":"long","what":"RFC 6455, The WebSocket Protocol (pagina HTML)"},
+ {"id":"constitucion","url":"https://www.boe.es/buscar/pdf/1978/BOE-A-1978-31229-consolidado.pdf","kind":"pdf","lang":"es","size":"medium","what":"Constitucion Espanola de 1978, texto consolidado (BOE)"}
+]

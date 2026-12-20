@@ -1,0 +1,2214 @@
+{
+ "seed": 20261220,
+ "quotas": {
+  "total": 120,
+  "find": 60,
+  "ask": 40,
+  "extract": 20,
+  "no_answer": 12,
+  "no_answer_find": 6,
+  "no_answer_ask": 6,
+  "spanish": 12
+ },
+ "split_counts": {
+  "find/test": 36,
+  "all/test": 72,
+  "find/calibration": 24,
+  "all/calibration": 48,
+  "no_answer/calibration": 3,
+  "ask/test": 24,
+  "ask/calibration": 16,
+  "no_answer/test": 9,
+  "extract/test": 12,
+  "extract/calibration": 8,
+  "spanish/test": 8,
+  "spanish/calibration": 4
+ },
+ "cases": [
+  {
+   "id": "airmf-f01",
+   "q": "Why do people tend to trust machine outputs more than human judgment?",
+   "pages": [
+    9
+   ],
+   "key": "AI systems are often perceived as being more objective than humans",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "airmf",
+   "split": "test"
+  },
+  {
+   "id": "airmf-f02",
+   "q": "When must work on a system be halted because harm is already happening?",
+   "pages": [
+    13
+   ],
+   "key": "development and deployment should cease in a safe manner until risks can be sufficiently managed",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "airmf",
+   "split": "test"
+  },
+  {
+   "id": "airmf-f03",
+   "q": "Can making a model easier to understand cost some predictive performance?",
+   "pages": [
+    17
+   ],
+   "key": "tradeoff between predictive accuracy and interpretability",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "airmf",
+   "split": "test"
+  },
+  {
+   "id": "airmf-f04",
+   "q": "Which attacks on machine learning systems, such as tampering with training data or stealing models, does the document worry about?",
+   "pages": [
+    20,
+    44
+   ],
+   "key": "adversarial examples, data poisoning, and the exfiltration of models",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "airmf",
+   "split": "calibration"
+  },
+  {
+   "id": "airmf-f05",
+   "q": "How can an organization work out the distance between its present practices and the practices it wants to reach?",
+   "pages": [
+    38
+   ],
+   "key": "Comparing Current and Target Profiles likely reveals gaps",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "airmf",
+   "split": "calibration"
+  },
+  {
+   "id": "airmf-f06",
+   "q": "Does the framework dictate how much risk is acceptable to an organization?",
+   "pages": [
+    12
+   ],
+   "key": "it does not prescribe risk tolerance",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "airmf",
+   "split": "calibration"
+  },
+  {
+   "id": "airmf-f07",
+   "q": "Where does it mention the power consumption and ecological footprint of building AI models?",
+   "pages": [
+    13,
+    35,
+    44
+   ],
+   "key": "Computational costs for developing AI systems and their impact on the environment",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "airmf",
+   "split": "test"
+  },
+  {
+   "id": "airmf-f08",
+   "q": "When is the next formal review of the framework with community input expected?",
+   "pages": [
+    3
+   ],
+   "key": "a review with formal input from the AI community is expected to take place no later than 2028",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "airmf",
+   "split": "calibration"
+  },
+  {
+   "id": "airmf-f09",
+   "q": "Can pairing a person with an algorithm lead to more prejudiced decisions than either alone?",
+   "pages": [
+    45
+   ],
+   "key": "can amplify human biases, leading to more biased decisions than the AI or human alone",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "airmf",
+   "split": "test"
+  },
+  {
+   "id": "airmf-f10",
+   "q": "What penalties or sanctions apply to organizations that fail to follow the framework?",
+   "pages": [],
+   "key": "",
+   "lang": "en",
+   "no_answer": true,
+   "tool": "find",
+   "doc": "airmf",
+   "split": "calibration"
+  },
+  {
+   "id": "airmf-a01",
+   "q": "How does the framework define risk?",
+   "answer": "Risk is the composite measure of an event's probability of occurring and the magnitude or degree of its consequences.",
+   "must": [
+    "probabilit|likelihood",
+    "magnitude|consequence|impact"
+   ],
+   "pages": [
+    9
+   ],
+   "key": "composite measure of an event’s probability of occurring and the magnitude",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "airmf",
+   "split": "test"
+  },
+  {
+   "id": "airmf-a02",
+   "q": "After putting governance in place, which function would most users start with, and where do they go next?",
+   "answer": "Most users would start with MAP and then continue to MEASURE or MANAGE.",
+   "must": [
+    "\\bmap\\b",
+    "measure|manage"
+   ],
+   "pages": [
+    26
+   ],
+   "key": "most users of the AI RMF would start with the MAP function",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "airmf",
+   "split": "calibration"
+  },
+  {
+   "id": "airmf-a03",
+   "q": "What are the three major categories of AI bias that NIST identifies?",
+   "answer": "Systemic, computational and statistical, and human-cognitive bias.",
+   "must": [
+    "systemic",
+    "computational|statistical",
+    "human"
+   ],
+   "pages": [
+    23
+   ],
+   "key": "systemic, computational and statistical, and human-cognitive",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "airmf",
+   "split": "test"
+  },
+  {
+   "id": "airmf-a04",
+   "q": "How do transparency, explainability and interpretability differ in the kind of question each one answers?",
+   "answer": "Transparency answers what happened, explainability answers how a decision was made, and interpretability answers why it was made and what it means to the user.",
+   "must": [
+    "what happened",
+    "\\bhow\\b",
+    "\\bwhy\\b"
+   ],
+   "pages": [
+    22
+   ],
+   "key": "Transparency can answer the question of “what happened” in the system",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "airmf",
+   "split": "test"
+  },
+  {
+   "id": "airmf-a05",
+   "q": "What response options can be chosen for AI risks that are considered high priority?",
+   "answer": "Mitigating, transferring, avoiding, or accepting the risk.",
+   "must": [
+    "transfer",
+    "avoid",
+    "accept"
+   ],
+   "pages": [
+    37
+   ],
+   "key": "Risk response options can include mitigating, transferring, avoiding, or accepting",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "airmf",
+   "split": "calibration"
+  },
+  {
+   "id": "airmf-a06",
+   "q": "What is residual risk, and why does documenting it matter?",
+   "answer": "Residual risk is the risk remaining after risk treatment; it directly affects end users and affected communities, so documenting it informs them of potential negative impacts.",
+   "must": [
+    "remain",
+    "after"
+   ],
+   "pages": [
+    13
+   ],
+   "key": "risk remaining after risk treatment",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "airmf",
+   "split": "calibration"
+  },
+  {
+   "id": "airmf-a07",
+   "q": "What maximum false positive rate does the framework require for a high-risk AI system?",
+   "answer": null,
+   "must": [],
+   "pages": [],
+   "key": "",
+   "lang": "en",
+   "no_answer": true,
+   "tool": "ask",
+   "doc": "airmf",
+   "split": "test"
+  },
+  {
+   "id": "airmf-x01",
+   "schema": {
+    "publication_date": "string",
+    "nist_director": "string",
+    "review_deadline_year": "number",
+    "playbook_feedback_email": "string",
+    "framework_is_voluntary": "boolean"
+   },
+   "gold": {
+    "publication_date": "January 2023",
+    "nist_director": "Laurie E. Locascio",
+    "review_deadline_year": 2028,
+    "playbook_feedback_email": "AIframework@nist.gov",
+    "framework_is_voluntary": true
+   },
+   "alts": {
+    "publication_date": [
+     "2023-01",
+     "Jan 2023",
+     "January, 2023"
+    ],
+    "nist_director": [
+     "Laurie Locascio"
+    ],
+    "playbook_feedback_email": [
+     "aiframework@nist.gov"
+    ]
+   },
+   "note": "Front matter pages 2-3 and executive summary page 7.",
+   "tool": "extract",
+   "doc": "airmf",
+   "split": "test"
+  },
+  {
+   "id": "airmf-x02",
+   "schema": {
+    "core_function_count": "number",
+    "trustworthy_characteristic_count": "number",
+    "foundation_characteristic": "string",
+    "cross_cutting_function": "string",
+    "certification_body": "string?"
+   },
+   "gold": {
+    "core_function_count": 4,
+    "trustworthy_characteristic_count": 7,
+    "foundation_characteristic": "Valid and Reliable",
+    "cross_cutting_function": "GOVERN",
+    "certification_body": null
+   },
+   "alts": {
+    "foundation_characteristic": [
+     "Valid & Reliable",
+     "valid and reliable"
+    ],
+    "cross_cutting_function": [
+     "Govern"
+    ]
+   },
+   "note": "certification_body is not in the document.",
+   "tool": "extract",
+   "doc": "airmf",
+   "split": "calibration"
+  },
+  {
+   "id": "airmf-x03",
+   "schema": {
+    "workshops_held": "number",
+    "framework_drafts": "number",
+    "enabling_law": "string",
+    "public_law_number": "string",
+    "public_comments_received": "number?"
+   },
+   "gold": {
+    "workshops_held": 3,
+    "framework_drafts": 2,
+    "enabling_law": "National Artificial Intelligence Initiative Act of 2020",
+    "public_law_number": "P.L. 116-283",
+    "public_comments_received": null
+   },
+   "alts": {
+    "enabling_law": [
+     "National AI Initiative Act of 2020"
+    ],
+    "public_law_number": [
+     "116-283",
+     "Public Law 116-283"
+    ]
+   },
+   "note": "Development process, pages 7-8; public_comments_received is not in the document.",
+   "tool": "extract",
+   "doc": "airmf",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-f01",
+   "q": "How long can someone stay logged in at the weakest assurance tier before they must prove their identity again?",
+   "pages": [
+    17,
+    22
+   ],
+   "key": "reauthentication of the subscriber SHOULD be repeated at least once per 30 days",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-f02",
+   "q": "What reasons are given for only partly trusting fingerprint or face matching as a login factor?",
+   "pages": [
+    37
+   ],
+   "key": "The biometric False Match Rate (FMR) does not provide confidence in the authentication",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-f03",
+   "q": "What is the suggested minimum number of rounds for a slow password-hashing function?",
+   "pages": [
+    26
+   ],
+   "key": "the iteration count SHOULD be as large as verification server performance will allow, typically at least 10,000",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "sp80063b",
+   "split": "calibration"
+  },
+  {
+   "id": "sp80063b-f04",
+   "q": "Which warning signs, like a swapped handset, should be checked before sending a code over the phone network?",
+   "pages": [
+    30
+   ],
+   "key": "risk indicators such as device swap, SIM change, number porting",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-f05",
+   "q": "How long does a recovery code mailed to a home address stay usable?",
+   "pages": [
+    46
+   ],
+   "key": "Those sent to a postal address of record SHALL be valid for a maximum of 7 days",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-f06",
+   "q": "What flags should the browser cookie holding a login session carry to limit exposure?",
+   "pages": [
+    49
+   ],
+   "key": "SHALL be tagged to be accessible only on secure (HTTPS) sessions",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "sp80063b",
+   "split": "calibration"
+  },
+  {
+   "id": "sp80063b-f07",
+   "q": "Why can a code typed in by the user be relayed by a fake website?",
+   "pages": [
+    40
+   ],
+   "key": "SHALL NOT be considered verifier impersonation-resistant because the manual entry does not bind",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "sp80063b",
+   "split": "calibration"
+  },
+  {
+   "id": "sp80063b-f08",
+   "q": "Can a lost or stolen token be put on hold and later switched back on?",
+   "pages": [
+    47
+   ],
+   "key": "The suspension SHALL be reversible if the subscriber successfully authenticates",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-f09",
+   "q": "Why is blocking symbols in passwords to prevent database injection unnecessary?",
+   "pages": [
+    79
+   ],
+   "key": "a properly hashed password would not be sent intact to a database in any case",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-f10",
+   "q": "What minimum RSA modulus size does the document require for authenticator keys?",
+   "pages": [],
+   "key": "",
+   "lang": "en",
+   "no_answer": true,
+   "tool": "find",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-a01",
+   "q": "What is the minimum length for a password that the subscriber chooses?",
+   "answer": "At least 8 characters.",
+   "must": [
+    "\\b8\\b|eight"
+   ],
+   "pages": [
+    24,
+    80
+   ],
+   "key": "Memorized secrets SHALL be at least 8 characters in length if chosen by the subscriber",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "sp80063b",
+   "split": "calibration"
+  },
+  {
+   "id": "sp80063b-a02",
+   "q": "How many bits of entropy must look-up secrets have at a minimum?",
+   "answer": "At least 20 bits of entropy.",
+   "must": [
+    "\\b20\\b|twenty"
+   ],
+   "pages": [
+    27
+   ],
+   "key": "Look-up secrets SHALL have at least 20 bits of entropy",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-a03",
+   "q": "How many consecutive failed attempts may a biometric system allow, with or without presentation attack detection?",
+   "answer": "No more than 5, or 10 if presentation attack detection is implemented.",
+   "must": [
+    "\\b5\\b|five",
+    "\\b10\\b|ten"
+   ],
+   "pages": [
+    38
+   ],
+   "key": "no more than 5 consecutive failed authentication attempts",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-a04",
+   "q": "At the second assurance level, how often must the subscriber reauthenticate during a long session and after how much inactivity?",
+   "answer": "At least once every 12 hours, and after 30 minutes or more of inactivity.",
+   "must": [
+    "12\\s*hours?|twelve",
+    "30\\s*minutes?|thirty"
+   ],
+   "pages": [
+    19,
+    22
+   ],
+   "key": "Reauthentication of the subscriber SHALL be repeated following any period of inactivity lasting 30 minutes or longer",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "sp80063b",
+   "split": "calibration"
+  },
+  {
+   "id": "sp80063b-a05",
+   "q": "How much entropy must the secret used to bind a session contain at a minimum?",
+   "answer": "At least 64 bits of entropy.",
+   "must": [
+    "\\b64\\b|sixty[- ]?four"
+   ],
+   "pages": [
+    48
+   ],
+   "key": "contain at least 64 bits of entropy",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-a06",
+   "q": "Within what time must an out-of-band authentication be completed before it is considered invalid?",
+   "answer": "Within 10 minutes.",
+   "must": [
+    "10\\s*minutes?|ten\\s*minutes?"
+   ],
+   "pages": [
+    29
+   ],
+   "key": "SHALL be considered invalid if not completed within 10 minutes",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-a07",
+   "q": "For how many years must a credential service provider keep authentication records?",
+   "answer": null,
+   "must": [],
+   "pages": [],
+   "key": "",
+   "lang": "en",
+   "no_answer": true,
+   "tool": "ask",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-x01",
+   "schema": {
+    "aal1_reauth_days": {
+     "type": "number",
+     "description": "days between reauthentication at the first assurance level"
+    },
+    "aal2_inactivity_minutes": {
+     "type": "number",
+     "description": "inactivity before reauthentication at the second level"
+    },
+    "aal3_inactivity_minutes": {
+     "type": "number",
+     "description": "inactivity before reauthentication at the third level"
+    },
+    "aal3_session_max_hours": {
+     "type": "number",
+     "description": "maximum hours of an extended session at the third level"
+    },
+    "aal3_reauth_uses_both_factors": {
+     "type": "boolean",
+     "description": "whether reauthentication at the third level must use both factors"
+    }
+   },
+   "gold": {
+    "aal1_reauth_days": 30,
+    "aal2_inactivity_minutes": 30,
+    "aal3_inactivity_minutes": 15,
+    "aal3_session_max_hours": 12,
+    "aal3_reauth_uses_both_factors": true
+   },
+   "alts": {},
+   "note": "pages 17, 19, 21, 22",
+   "tool": "extract",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-x02",
+   "schema": {
+    "min_user_secret_length": {
+     "type": "number",
+     "description": "minimum characters of a subscriber-chosen memorized secret"
+    },
+    "min_random_secret_length": {
+     "type": "number",
+     "description": "minimum characters of a memorized secret chosen randomly by the CSP"
+    },
+    "salt_min_bits": "number",
+    "pbkdf2_min_iterations": {
+     "type": "number",
+     "description": "typical minimum PBKDF2 iteration count"
+    },
+    "periodic_change_required": {
+     "type": "boolean",
+     "description": "whether verifiers should force periodic password changes"
+    }
+   },
+   "gold": {
+    "min_user_secret_length": 8,
+    "min_random_secret_length": 6,
+    "salt_min_bits": 32,
+    "pbkdf2_min_iterations": 10000,
+    "periodic_change_required": false
+   },
+   "alts": {},
+   "note": "pages 24, 25, 26",
+   "tool": "extract",
+   "doc": "sp80063b",
+   "split": "calibration"
+  },
+  {
+   "id": "sp80063b-x03",
+   "schema": {
+    "max_false_match_rate": {
+     "type": "string",
+     "description": "required biometric false match rate"
+    },
+    "pad_min_resistance_percent": {
+     "type": "number",
+     "description": "minimum resistance to presentation attacks per attack type"
+    },
+    "max_failed_attempts_without_pad": "number",
+    "max_failed_attempts_with_pad": "number",
+    "min_delay_seconds": {
+     "type": "number",
+     "description": "minimum delay once the failure limit is reached"
+    },
+    "biometric_allowed_alone": {
+     "type": "boolean",
+     "description": "whether a biometric may be used as the only factor"
+    }
+   },
+   "gold": {
+    "max_false_match_rate": "1 in 1000",
+    "pad_min_resistance_percent": 90,
+    "max_failed_attempts_without_pad": 5,
+    "max_failed_attempts_with_pad": 10,
+    "min_delay_seconds": 30,
+    "biometric_allowed_alone": false
+   },
+   "alts": {
+    "max_false_match_rate": [
+     "1 in 1,000",
+     "1/1000",
+     "one in 1000",
+     "one in a thousand"
+    ]
+   },
+   "note": "page 38",
+   "tool": "extract",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "sp80063b-x04",
+   "schema": {
+    "oob_expiry_minutes": {
+     "type": "number",
+     "description": "minutes after which an out-of-band authentication is invalid"
+    },
+    "challenge_nonce_min_bits": "number",
+    "key_strength_bits": {
+     "type": "number",
+     "description": "minimum security strength of keys as of the publication date"
+    },
+    "pstn_status": {
+     "type": "string",
+     "description": "status given to the public switched telephone network for out-of-band verification"
+    },
+    "max_consecutive_failed_attempts": {
+     "type": "number",
+     "description": "default limit of consecutive failed attempts on one account"
+    },
+    "max_password_length": {
+     "type": "number?",
+     "description": "maximum password length verifiers must accept"
+    }
+   },
+   "gold": {
+    "oob_expiry_minutes": 10,
+    "challenge_nonce_min_bits": 64,
+    "key_strength_bits": 112,
+    "pstn_status": "RESTRICTED",
+    "max_consecutive_failed_attempts": 100,
+    "max_password_length": null
+   },
+   "alts": {
+    "pstn_status": [
+     "restricted"
+    ]
+   },
+   "note": "pages 29, 30, 34, 36; max_password_length is not stated in the document",
+   "tool": "extract",
+   "doc": "sp80063b",
+   "split": "test"
+  },
+  {
+   "id": "bitcoin-f01",
+   "q": "Where does it explain how old spent transactions can be thrown away to save storage without invalidating the chain?",
+   "pages": [
+    4
+   ],
+   "key": "spent transactions before it can be discarded to save disk space",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "bitcoin",
+   "split": "calibration"
+  },
+  {
+   "id": "bitcoin-f02",
+   "q": "Why is counting one vote per network address a bad way to reach majority agreement?",
+   "pages": [
+    3
+   ],
+   "key": "one-IP-address-one-vote",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "bitcoin",
+   "split": "calibration"
+  },
+  {
+   "id": "bitcoin-f03",
+   "q": "How does the system keep the pace of new blocks steady as computers get faster?",
+   "pages": [
+    3
+   ],
+   "key": "determined by a moving average targeting an average number of blocks per hour",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "bitcoin",
+   "split": "test"
+  },
+  {
+   "id": "bitcoin-f04",
+   "q": "Where is it described how new money first gets into circulation when no central issuer exists?",
+   "pages": [
+    4
+   ],
+   "key": "provides a way to initially distribute coins into circulation",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "bitcoin",
+   "split": "calibration"
+  },
+  {
+   "id": "bitcoin-f05",
+   "q": "Can someone check that a payment was accepted without storing the whole ledger or running a full node?",
+   "pages": [
+    5
+   ],
+   "key": "verify payments without running a full network node",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "bitcoin",
+   "split": "test"
+  },
+  {
+   "id": "bitcoin-f06",
+   "q": "Which passages say that participants may disconnect and later come back to the network?",
+   "pages": [
+    1,
+    8
+   ],
+   "key": "leave and rejoin the network at will",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "bitcoin",
+   "split": "calibration"
+  },
+  {
+   "id": "bitcoin-f07",
+   "q": "What advice is given about keys to stop transactions from being tied to the same person?",
+   "pages": [
+    6
+   ],
+   "key": "a new key pair should be used for each transaction",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "bitcoin",
+   "split": "test"
+  },
+  {
+   "id": "bitcoin-f08",
+   "q": "What happens when two miners publish different next blocks at nearly the same moment?",
+   "pages": [
+    3
+   ],
+   "key": "they work on the first one they received",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "bitcoin",
+   "split": "calibration"
+  },
+  {
+   "id": "bitcoin-f09",
+   "q": "What statistical model is assumed for how much work a cheating sender could have done while the receiver waits?",
+   "pages": [
+    7
+   ],
+   "key": "Poisson distribution with expected value",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "bitcoin",
+   "split": "calibration"
+  },
+  {
+   "id": "bitcoin-f10",
+   "q": "What cap does the paper place on block size to keep the network scalable?",
+   "pages": [],
+   "key": "",
+   "lang": "en",
+   "no_answer": true,
+   "tool": "find",
+   "doc": "bitcoin",
+   "split": "test"
+  },
+  {
+   "id": "bitcoin-a01",
+   "q": "Which hash function does the paper name as an example for the proof-of-work?",
+   "answer": "SHA-256",
+   "must": [
+    "SHA-?256"
+   ],
+   "pages": [
+    3
+   ],
+   "key": "such as with SHA-256",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "bitcoin",
+   "split": "test"
+  },
+  {
+   "id": "bitcoin-a02",
+   "q": "How large would block headers be, and how much storage per year do they take if a block is produced every 10 minutes?",
+   "answer": "About 80 bytes each, which comes to about 4.2 MB per year.",
+   "must": [
+    "80\\s*bytes",
+    "4\\.2\\s*MB"
+   ],
+   "pages": [
+    4
+   ],
+   "key": "80 bytes * 6 * 24 * 365 = 4.2MB per year",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "bitcoin",
+   "split": "test"
+  },
+  {
+   "id": "bitcoin-a03",
+   "q": "What becomes of the difference when a transaction's outputs add up to less than its inputs?",
+   "answer": "It is a transaction fee added to the incentive value of the block containing the transaction.",
+   "must": [
+    "fee",
+    "incentive|block"
+   ],
+   "pages": [
+    4
+   ],
+   "key": "the difference is a transaction fee",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "bitcoin",
+   "split": "calibration"
+  },
+  {
+   "id": "bitcoin-a04",
+   "q": "If an attacker controls 30% of the computing power, how many blocks must the recipient wait so the attacker's success chance falls below 0.1%?",
+   "answer": "24 blocks (z=24 for q=0.30).",
+   "must": [
+    "\\b24\\b|twenty[- ]?four"
+   ],
+   "pages": [
+    8
+   ],
+   "key": "q=0.30 z=24",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "bitcoin",
+   "split": "calibration"
+  },
+  {
+   "id": "bitcoin-a05",
+   "q": "Why should the receiver give the sender a freshly generated public key shortly before signing?",
+   "answer": "So the sender cannot prepare a chain of blocks ahead of time and execute the transaction only once he is far enough ahead.",
+   "must": [
+    "ahead of time|in advance|beforehand|prepar",
+    "chain|blocks?"
+   ],
+   "pages": [
+    7
+   ],
+   "key": "prevents the sender from preparing a chain of blocks ahead of time",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "bitcoin",
+   "split": "test"
+  },
+  {
+   "id": "bitcoin-a06",
+   "q": "How many coins does a block creator receive as the reward for each new block?",
+   "answer": null,
+   "must": [],
+   "pages": [],
+   "key": "",
+   "lang": "en",
+   "no_answer": true,
+   "tool": "ask",
+   "doc": "bitcoin",
+   "split": "test"
+  },
+  {
+   "id": "bitcoin-x01",
+   "schema": {
+    "author": "string",
+    "hash_function": "string",
+    "block_interval_minutes": {
+     "type": "number",
+     "description": "assumed minutes between blocks in the storage estimate"
+    },
+    "header_size_bytes": {
+     "type": "number",
+     "description": "size of a block header with no transactions"
+    },
+    "header_storage_mb_per_year": "number"
+   },
+   "gold": {
+    "author": "Satoshi Nakamoto",
+    "hash_function": "SHA-256",
+    "block_interval_minutes": 10,
+    "header_size_bytes": 80,
+    "header_storage_mb_per_year": 4.2
+   },
+   "alts": {
+    "author": [
+     "Nakamoto",
+     "Satoshi"
+    ],
+    "hash_function": [
+     "SHA256",
+     "SHA 256"
+    ]
+   },
+   "note": "pages 1, 3, 4",
+   "tool": "extract",
+   "doc": "bitcoin",
+   "split": "test"
+  },
+  {
+   "id": "bitcoin-x02",
+   "schema": {
+    "blocks_needed_q015": {
+     "type": "number",
+     "description": "blocks z for attacker share q=0.15 so that P<0.001"
+    },
+    "blocks_needed_q045": {
+     "type": "number",
+     "description": "blocks z for attacker share q=0.45 so that P<0.001"
+    },
+    "probability_q01_z10": {
+     "type": "number",
+     "description": "attacker success probability for q=0.1 and z=10"
+    },
+    "catch_up_analogy": {
+     "type": "string",
+     "description": "name of the classic problem the catch-up probability is compared to"
+    },
+    "max_block_size_bytes": {
+     "type": "number?",
+     "description": "maximum block size in bytes"
+    }
+   },
+   "gold": {
+    "blocks_needed_q015": 8,
+    "blocks_needed_q045": 340,
+    "probability_q01_z10": 0.0000012,
+    "catch_up_analogy": "Gambler's Ruin",
+    "max_block_size_bytes": null
+   },
+   "alts": {
+    "catch_up_analogy": [
+     "Gamblers Ruin",
+     "Gambler's Ruin problem",
+     "gambler's ruin"
+    ]
+   },
+   "note": "pages 6, 8; max_block_size_bytes is absent from the document",
+   "tool": "extract",
+   "doc": "bitcoin",
+   "split": "calibration"
+  },
+  {
+   "id": "bitcoin-x03",
+   "schema": {
+    "contact_email": "string",
+    "website": "string",
+    "hashcash_author": "string",
+    "reference_count": {
+     "type": "number",
+     "description": "number of entries in the reference list"
+    },
+    "uses_merkle_tree": {
+     "type": "boolean",
+     "description": "whether transactions are hashed in a Merkle tree"
+    }
+   },
+   "gold": {
+    "contact_email": "satoshin@gmx.com",
+    "website": "www.bitcoin.org",
+    "hashcash_author": "Adam Back",
+    "reference_count": 8,
+    "uses_merkle_tree": true
+   },
+   "alts": {
+    "website": [
+     "bitcoin.org",
+     "http://www.bitcoin.org"
+    ],
+    "hashcash_author": [
+     "A. Back",
+     "Back"
+    ]
+   },
+   "note": "pages 1, 3, 4, 9",
+   "tool": "extract",
+   "doc": "bitcoin",
+   "split": "calibration"
+  },
+  {
+   "id": "attention-f01",
+   "q": "Why are the query-key products shrunk by a constant before the softmax?",
+   "pages": [
+    4
+   ],
+   "key": "pushing the softmax function into regions where it has extremely small gradients",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "attention",
+   "split": "calibration"
+  },
+  {
+   "id": "attention-f02",
+   "q": "What is the benefit of running several attention functions side by side instead of just one?",
+   "pages": [
+    2,
+    5,
+    9
+   ],
+   "key": "allows the model to jointly attend to information from different representation subspaces",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "attention",
+   "split": "calibration"
+  },
+  {
+   "id": "attention-f03",
+   "q": "How does the decoder avoid peeking at tokens that come later in the output?",
+   "pages": [
+    3,
+    5
+   ],
+   "key": "prevent positions from attending to subsequent positions",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "attention",
+   "split": "test"
+  },
+  {
+   "id": "attention-f04",
+   "q": "How does a model with no recurrence know the order of the words?",
+   "pages": [
+    6
+   ],
+   "key": "we must inject some information about the relative or absolute position of the tokens",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "attention",
+   "split": "test"
+  },
+  {
+   "id": "attention-f05",
+   "q": "How long did it take to train the larger model, and on what hardware?",
+   "pages": [
+    1,
+    7,
+    8
+   ],
+   "key": "Training took 3.5 days on 8 P100 GPUs",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "attention",
+   "split": "test"
+  },
+  {
+   "id": "attention-f06",
+   "q": "Which training trick deliberately makes the model less certain in its predictions yet still helps translation scores?",
+   "pages": [
+    8
+   ],
+   "key": "This hurts perplexity, as the model learns to be more unsure",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "attention",
+   "split": "calibration"
+  },
+  {
+   "id": "attention-f07",
+   "q": "What corpus and subword vocabulary were used for the French translation experiments?",
+   "pages": [
+    7
+   ],
+   "key": "split tokens into a 32000 word-piece vocabulary",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "attention",
+   "split": "calibration"
+  },
+  {
+   "id": "attention-f08",
+   "q": "What plans do the authors have for handling pictures, sound and video?",
+   "pages": [
+    10
+   ],
+   "key": "input and output modalities other than text",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "attention",
+   "split": "test"
+  },
+  {
+   "id": "attention-f09",
+   "q": "Are there heads that seem to resolve what a pronoun refers to?",
+   "pages": [
+    14
+   ],
+   "key": "apparently involved in anaphora resolution",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "attention",
+   "split": "test"
+  },
+  {
+   "id": "attention-f10",
+   "q": "How much electricity or carbon emissions did training these models cause?",
+   "pages": [],
+   "key": "",
+   "lang": "en",
+   "no_answer": true,
+   "tool": "find",
+   "doc": "attention",
+   "split": "test"
+  },
+  {
+   "id": "attention-a01",
+   "q": "How many identical layers make up the encoder stack?",
+   "answer": "Six (N = 6) identical layers.",
+   "must": [
+    "\\b(6|six)\\b"
+   ],
+   "pages": [
+    3
+   ],
+   "key": "The encoder is composed of a stack of N = 6 identical layers",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "attention",
+   "split": "test"
+  },
+  {
+   "id": "attention-a02",
+   "q": "Which optimizer was used for training, and how many warmup steps did the learning rate schedule have?",
+   "answer": "The Adam optimizer, with 4000 warmup steps.",
+   "must": [
+    "adam",
+    "4,?000|4 ?k|four thousand"
+   ],
+   "pages": [
+    7
+   ],
+   "key": "We used warmup_steps = 4000",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "attention",
+   "split": "calibration"
+  },
+  {
+   "id": "attention-a03",
+   "q": "What BLEU score did the big model reach on the English-to-German translation task?",
+   "answer": "28.4 BLEU.",
+   "must": [
+    "28\\.4"
+   ],
+   "pages": [
+    1,
+    8
+   ],
+   "key": "establishing a new state-of-the-art BLEU score of 28.4",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "attention",
+   "split": "calibration"
+  },
+  {
+   "id": "attention-a04",
+   "q": "Why did the authors prefer fixed sine and cosine position signals over learned position embeddings?",
+   "answer": "The sinusoidal version may let the model extrapolate to sequence lengths longer than those seen in training; the two performed nearly identically.",
+   "must": [
+    "extrapolat|longer"
+   ],
+   "pages": [
+    6
+   ],
+   "key": "it may allow the model to extrapolate to sequence lengths longer",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "attention",
+   "split": "test"
+  },
+  {
+   "id": "attention-a05",
+   "q": "What F1 score did the Transformer get on the WSJ test section when trained in the semi-supervised setting?",
+   "answer": "92.7 F1.",
+   "must": [
+    "92\\.7"
+   ],
+   "pages": [
+    10
+   ],
+   "key": "Transformer (4 layers) semi-supervised 92.7",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "attention",
+   "split": "test"
+  },
+  {
+   "id": "attention-a06",
+   "q": "How many attention heads did the constituency parsing model use?",
+   "answer": null,
+   "must": [],
+   "pages": [],
+   "key": "",
+   "lang": "en",
+   "no_answer": true,
+   "tool": "ask",
+   "doc": "attention",
+   "split": "calibration"
+  },
+  {
+   "id": "attention-x01",
+   "schema": {
+    "optimizer": "string",
+    "warmup_steps": "number",
+    "label_smoothing": "number",
+    "gpu_type": "string",
+    "base_training_hours": "number"
+   },
+   "gold": {
+    "optimizer": "Adam",
+    "warmup_steps": 4000,
+    "label_smoothing": 0.1,
+    "gpu_type": "P100",
+    "base_training_hours": 12
+   },
+   "alts": {
+    "optimizer": [
+     "Adam optimizer"
+    ],
+    "gpu_type": [
+     "NVIDIA P100",
+     "NVIDIA P100 GPU",
+     "P100 GPU"
+    ]
+   },
+   "note": "Training regime, pages 7-8.",
+   "tool": "extract",
+   "doc": "attention",
+   "split": "calibration"
+  },
+  {
+   "id": "attention-x02",
+   "schema": {
+    "encoder_layers": "number",
+    "model_dimension": "number",
+    "attention_heads": "number",
+    "ffn_activation": "string",
+    "random_seed": "number?"
+   },
+   "gold": {
+    "encoder_layers": 6,
+    "model_dimension": 512,
+    "attention_heads": 8,
+    "ffn_activation": "ReLU",
+    "random_seed": null
+   },
+   "alts": {
+    "ffn_activation": [
+     "ReLU activation",
+     "rectified linear unit"
+    ]
+   },
+   "note": "Base model; random_seed is not in the document.",
+   "tool": "extract",
+   "doc": "attention",
+   "split": "test"
+  },
+  {
+   "id": "attention-x03",
+   "schema": {
+    "wsj_only_f1": "number",
+    "semi_supervised_f1": "number",
+    "beam_size": "number",
+    "wsj_only_vocab_size": "number",
+    "parser_attention_heads": "number?"
+   },
+   "gold": {
+    "wsj_only_f1": 91.3,
+    "semi_supervised_f1": 92.7,
+    "beam_size": 21,
+    "wsj_only_vocab_size": 16000,
+    "parser_attention_heads": null
+   },
+   "alts": {},
+   "note": "Parsing results; parser_attention_heads is not in the document.",
+   "tool": "extract",
+   "doc": "attention",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-f01",
+   "q": "What fixed string gets appended to the random nonce before hashing when proving the handshake was received?",
+   "pages": [
+    6,
+    7,
+    16,
+    20
+   ],
+   "key": "258EAFA5",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-f02",
+   "q": "Is there a size ceiling for ping and close style messages, and can they be broken into pieces?",
+   "pages": [
+    27,
+    28
+   ],
+   "key": "MUST NOT be fragmented",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "rfc6455",
+   "split": "calibration"
+  },
+  {
+   "id": "rfc6455-f03",
+   "q": "How should a client behave when it keeps retrying after the link dropped unexpectedly, so it does not flood the service?",
+   "pages": [
+    34
+   ],
+   "key": "truncated binary exponential backoff",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "rfc6455",
+   "split": "calibration"
+  },
+  {
+   "id": "rfc6455-f04",
+   "q": "How could an attacker corrupt the stored copies kept by intermediate caches by upgrading an ordinary HTTP connection?",
+   "pages": [
+    39,
+    40
+   ],
+   "key": "poisoning the cache",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "rfc6455",
+   "split": "calibration"
+  },
+  {
+   "id": "rfc6455-f05",
+   "q": "Which termination code tells the peer that its message was too large to handle?",
+   "pages": [
+    35,
+    48
+   ],
+   "key": "too big for it to process",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-f06",
+   "q": "Which port is used by default for encrypted connections when the address does not give one?",
+   "pages": [
+    9,
+    11
+   ],
+   "key": "the default for \"wss\" is port 443",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-f07",
+   "q": "Who should tear down the underlying TCP connection first, and what if both peers send their closing message simultaneously?",
+   "pages": [
+    28,
+    31
+   ],
+   "key": "SHOULD be closed first by the server",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-f08",
+   "q": "What naming convention is recommended so that two application-level protocols built on top do not clash?",
+   "pages": [
+    10
+   ],
+   "key": "chat.example.com",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-f09",
+   "q": "How does a server turn down a handshake from a client that speaks a protocol revision it does not understand, and how can the client recover?",
+   "pages": [
+    19,
+    21,
+    22,
+    44
+   ],
+   "key": "426 Upgrade Required",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-f10",
+   "q": "How often should an endpoint send keepalive pings to the other side?",
+   "pages": [],
+   "key": "",
+   "lang": "en",
+   "no_answer": true,
+   "tool": "find",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-a01",
+   "q": "How long must the base64-decoded handshake key sent by the client be?",
+   "answer": "16 bytes.",
+   "must": [
+    "\\b16\\b|sixteen"
+   ],
+   "pages": [
+    15,
+    18,
+    19
+   ],
+   "key": "when decoded, is 16 bytes",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "rfc6455",
+   "split": "calibration"
+  },
+  {
+   "id": "rfc6455-a02",
+   "q": "What must a client do if it receives a frame from the server that is masked?",
+   "answer": "It must close the connection (it may use status code 1002, protocol error).",
+   "must": [
+    "clos(e|es|ing)"
+   ],
+   "pages": [
+    22
+   ],
+   "key": "A client MUST close a connection if it detects a masked",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-a03",
+   "q": "How must a client choose the masking key for each frame?",
+   "answer": "Randomly, from a strong source of entropy, picking a fresh unpredictable 32-bit key for every frame.",
+   "must": [
+    "random|unpredictable|entropy",
+    "fresh|new|each frame|every frame|32"
+   ],
+   "pages": [
+    25,
+    39
+   ],
+   "key": "MUST pick a fresh masking",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-a04",
+   "q": "What does an endpoint have to do when a Ping frame arrives?",
+   "answer": "It must send a Pong frame in response carrying identical application data (unless it already received a Close frame).",
+   "must": [
+    "pong",
+    "identical|same|copy|echo|matching"
+   ],
+   "pages": [
+    29
+   ],
+   "key": "MUST send a Pong frame in",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "rfc6455",
+   "split": "calibration"
+  },
+  {
+   "id": "rfc6455-a05",
+   "q": "What close code does the application see when the transport is lost without any Close frame having been received?",
+   "answer": "1006, abnormal closure.",
+   "must": [
+    "1006"
+   ],
+   "pages": [
+    32,
+    35
+   ],
+   "key": "is considered to be 1006",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "rfc6455",
+   "split": "calibration"
+  },
+  {
+   "id": "rfc6455-a06",
+   "q": "Why is data sent from the server to the client not masked?",
+   "answer": "The attack masking defends against needs the client to send something that looks like an HTTP request; server data can only look like a response, which would also require the client to forge a request, so masking both directions was not deemed necessary.",
+   "must": [
+    "request",
+    "forge|response|looks? like"
+   ],
+   "pages": [
+    40
+   ],
+   "key": "mask data in both directions",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-a07",
+   "q": "How many seconds should a client wait for the server to close the TCP connection before closing it itself?",
+   "answer": null,
+   "must": [],
+   "pages": [],
+   "key": "",
+   "lang": "en",
+   "no_answer": true,
+   "tool": "ask",
+   "doc": "rfc6455",
+   "split": "calibration"
+  },
+  {
+   "id": "rfc6455-x01",
+   "schema": {
+    "http_method": "string",
+    "min_http_version": {
+     "type": "number",
+     "description": "Minimum HTTP version required for the opening handshake request"
+    },
+    "websocket_version": {
+     "type": "number",
+     "description": "Value required in the Sec-WebSocket-Version header"
+    },
+    "nonce_bytes": {
+     "type": "number",
+     "description": "Length in bytes of the random value base64-encoded in Sec-WebSocket-Key"
+    },
+    "upgrade_keyword": "string"
+   },
+   "gold": {
+    "http_method": "GET",
+    "min_http_version": 1.1,
+    "websocket_version": 13,
+    "nonce_bytes": 16,
+    "upgrade_keyword": "websocket"
+   },
+   "alts": {
+    "http_method": [
+     "get"
+    ],
+    "upgrade_keyword": [
+     "WebSocket",
+     "\"websocket\""
+    ]
+   },
+   "note": "Client handshake requirements in Section 4.1 (pages 14-15).",
+   "tool": "extract",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-x02",
+   "schema": {
+    "max_control_payload_bytes": {
+     "type": "number",
+     "description": "Maximum payload length of a control frame"
+    },
+    "ping_opcode": {
+     "type": "number",
+     "description": "Numeric opcode of a Ping frame"
+    },
+    "pong_opcode": {
+     "type": "number",
+     "description": "Numeric opcode of a Pong frame (decimal)"
+    },
+    "control_frames_can_be_fragmented": "boolean",
+    "recommended_ping_interval_seconds": "number?"
+   },
+   "gold": {
+    "max_control_payload_bytes": 125,
+    "ping_opcode": 9,
+    "pong_opcode": 10,
+    "control_frames_can_be_fragmented": false,
+    "recommended_ping_interval_seconds": null
+   },
+   "alts": {},
+   "note": "Section 5.5; the interval is not specified anywhere, so null. Pong opcode is 0xA = 10.",
+   "tool": "extract",
+   "doc": "rfc6455",
+   "split": "calibration"
+  },
+  {
+   "id": "rfc6455-x03",
+   "schema": {
+    "normal_closure_code": "number",
+    "going_away_code": "number",
+    "message_too_big_code": "number",
+    "tls_handshake_failure_code": {
+     "type": "number",
+     "description": "Reserved code meaning a TLS handshake failure; must not be sent in a Close frame"
+    },
+    "private_use_range": {
+     "type": "string",
+     "description": "Range of status codes reserved for private use"
+    }
+   },
+   "gold": {
+    "normal_closure_code": 1000,
+    "going_away_code": 1001,
+    "message_too_big_code": 1009,
+    "tls_handshake_failure_code": 1015,
+    "private_use_range": "4000-4999"
+   },
+   "alts": {
+    "private_use_range": [
+     "4000 to 4999",
+     "4000-4999 inclusive",
+     "4000 - 4999"
+    ]
+   },
+   "note": "Section 7.4 (pages 34-36).",
+   "tool": "extract",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "rfc6455-x04",
+   "schema": {
+    "rfc_number": "number",
+    "category": "string",
+    "issn": "string",
+    "first_author_affiliation": {
+     "type": "string",
+     "description": "Organization of the first listed author"
+    },
+    "doi": "string?"
+   },
+   "gold": {
+    "rfc_number": 6455,
+    "category": "Standards Track",
+    "issn": "2070-1721",
+    "first_author_affiliation": "Google, Inc.",
+    "doi": null
+   },
+   "alts": {
+    "first_author_affiliation": [
+     "Google",
+     "Google Inc."
+    ],
+    "category": [
+     "Standards Track (IETF)"
+    ]
+   },
+   "note": "Front matter on page 1; no DOI appears so null.",
+   "tool": "extract",
+   "doc": "rfc6455",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-f01",
+   "q": "¿Cuánto tiempo como máximo puede una persona estar retenida por la policía antes de que la suelten o la pase un juez?",
+   "pages": [
+    6
+   ],
+   "key": "setenta y dos horas",
+   "lang": "es",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-f02",
+   "q": "¿Quiénes pueden acudir al Tribunal Constitucional para impugnar una ley por ser contraria a la Carta Magna?",
+   "pages": [
+    35
+   ],
+   "key": "interponer el recurso de inconstitucionalidad",
+   "lang": "es",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-f03",
+   "q": "¿De cuántos días dispone el monarca para firmar y mandar publicar las leyes que le envían las Cortes?",
+   "pages": [
+    19
+   ],
+   "key": "El Rey sancionará en el plazo de quince días",
+   "lang": "es",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "constitucion",
+   "split": "calibration"
+  },
+  {
+   "id": "constitucion-f04",
+   "q": "¿Qué trámite reforzado, con elecciones por medio, se exige para modificar los principios básicos del texto o la forma de la Jefatura del Estado?",
+   "pages": [
+    36
+   ],
+   "key": "disolución inmediata de las Cortes",
+   "lang": "es",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "constitucion",
+   "split": "calibration"
+  },
+  {
+   "id": "constitucion-f05",
+   "q": "¿Qué se dice de mantener abiertos los servicios imprescindibles cuando hay paros o conflictos laborales?",
+   "pages": [
+    8,
+    9
+   ],
+   "key": "servicios esenciales de la comunidad",
+   "lang": "es",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-f06",
+   "q": "¿Cuánto puede durar como máximo el estado de alarma que decreta el Ejecutivo sin permiso de los diputados?",
+   "pages": [
+    23
+   ],
+   "key": "plazo máximo de quince días",
+   "lang": "es",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-f07",
+   "q": "¿Cuál es el número máximo de ministros que puede tener el Gobierno?",
+   "pages": [],
+   "key": "",
+   "lang": "es",
+   "no_answer": true,
+   "tool": "find",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-f08",
+   "q": "For how many years are the members of the Constitutional Court designated?",
+   "pages": [
+    35
+   ],
+   "key": "nueve años",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "constitucion",
+   "split": "calibration"
+  },
+  {
+   "id": "constitucion-f09",
+   "q": "Is it allowed for self-governing regions to join together in a federation?",
+   "pages": [
+    29
+   ],
+   "key": "En ningún caso se admitirá la federación",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-f10",
+   "q": "Which language is the official language of the whole State?",
+   "pages": [
+    3
+   ],
+   "key": "El castellano es la lengua española oficial",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "find",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-a01",
+   "q": "¿Cuántos miembros, además del Presidente del Tribunal Supremo, integran el Consejo General del Poder Judicial y por cuántos años son nombrados?",
+   "answer": "Veinte miembros, nombrados por el Rey por un período de cinco años.",
+   "must": [
+    "veinte|20",
+    "cinco|5"
+   ],
+   "pages": [
+    24
+   ],
+   "key": "veinte miembros nombrados por el Rey",
+   "lang": "es",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "constitucion",
+   "split": "calibration"
+  },
+  {
+   "id": "constitucion-a02",
+   "q": "¿De qué plazo dispone el Senado para vetar o enmendar un proyecto de ley, y cuál es ese plazo si el proyecto se declara urgente?",
+   "answer": "Dos meses; en los proyectos declarados urgentes se reduce a veinte días naturales.",
+   "must": [
+    "dos meses|2 meses",
+    "veinte|\\b20\\b"
+   ],
+   "pages": [
+    19
+   ],
+   "key": "veinte días naturales",
+   "lang": "es",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "constitucion",
+   "split": "calibration"
+  },
+  {
+   "id": "constitucion-a03",
+   "q": "¿Cuántas firmas se exigen como mínimo para presentar una proposición de ley por iniciativa popular?",
+   "answer": "No menos de 500.000 firmas acreditadas.",
+   "must": [
+    "500[. ]?000|quinientas mil"
+   ],
+   "pages": [
+    19
+   ],
+   "key": "no menos de 500.000",
+   "lang": "es",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-a04",
+   "q": "¿Qué mayoría necesita el Congreso para aprobar, modificar o derogar una ley orgánica?",
+   "answer": "Mayoría absoluta del Congreso, en una votación final sobre el conjunto del proyecto.",
+   "must": [
+    "mayor[ií]a absoluta"
+   ],
+   "pages": [
+    17
+   ],
+   "key": "exigirá mayoría absoluta del Congreso",
+   "lang": "es",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-a05",
+   "q": "¿Qué edad mínima hay que tener para ser Presidente del Gobierno?",
+   "answer": null,
+   "must": [],
+   "pages": [],
+   "key": "",
+   "lang": "es",
+   "no_answer": true,
+   "tool": "ask",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-a06",
+   "q": "How many senators are elected in each mainland province, and how many in each of Ceuta and Melilla?",
+   "answer": "Four senators per province, and two each for Ceuta and Melilla.",
+   "must": [
+    "four|\\b4\\b",
+    "two|\\b2\\b"
+   ],
+   "pages": [
+    15
+   ],
+   "key": "cuatro Senadores",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-a07",
+   "q": "For how long is the President of the Constitutional Court appointed, and who appoints him?",
+   "answer": "For three years, appointed by the King on the proposal of the Court sitting in plenary.",
+   "must": [
+    "three|\\b3\\b",
+    "king"
+   ],
+   "pages": [
+    35
+   ],
+   "key": "por un período de tres años",
+   "lang": "en",
+   "no_answer": false,
+   "tool": "ask",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-x01",
+   "schema": {
+    "congress_min_deputies": {
+     "type": "number",
+     "description": "Número mínimo de Diputados del Congreso"
+    },
+    "congress_max_deputies": {
+     "type": "number",
+     "description": "Número máximo de Diputados del Congreso"
+    },
+    "congress_term_years": {
+     "type": "number",
+     "description": "Duración en años del mandato del Congreso"
+    },
+    "senators_per_province": {
+     "type": "number",
+     "description": "Senadores elegidos en cada provincia peninsular"
+    },
+    "congress_electoral_threshold_percent": {
+     "type": "number?",
+     "description": "Porcentaje mínimo de voto exigido para obtener escaño en el Congreso"
+    }
+   },
+   "gold": {
+    "congress_min_deputies": 300,
+    "congress_max_deputies": 400,
+    "congress_term_years": 4,
+    "senators_per_province": 4,
+    "congress_electoral_threshold_percent": null
+   },
+   "alts": {},
+   "note": "Artículos 68 y 69 (página 15). El umbral electoral no figura: null.",
+   "tool": "extract",
+   "doc": "constitucion",
+   "split": "test"
+  },
+  {
+   "id": "constitucion-x02",
+   "schema": {
+    "member_count": {
+     "type": "number",
+     "description": "Número de miembros del Tribunal Constitucional"
+    },
+    "member_term_years": {
+     "type": "number",
+     "description": "Años del mandato de los miembros"
+    },
+    "president_term_years": {
+     "type": "number",
+     "description": "Años del mandato del Presidente del Tribunal"
+    },
+    "appointed_by": {
+     "type": "string",
+     "description": "Quién nombra a los miembros del Tribunal"
+    },
+    "members_irremovable": {
+     "type": "boolean",
+     "description": "Si los miembros son inamovibles durante su mandato"
+    }
+   },
+   "gold": {
+    "member_count": 12,
+    "member_term_years": 9,
+    "president_term_years": 3,
+    "appointed_by": "el Rey",
+    "members_irremovable": true
+   },
+   "alts": {
+    "appointed_by": [
+     "Rey",
+     "el Rey",
+     "el Rey de España",
+     "the King"
+    ]
+   },
+   "note": "Artículos 159 y 160 (página 35).",
+   "tool": "extract",
+   "doc": "constitucion",
+   "split": "calibration"
+  },
+  {
+   "id": "constitucion-x03",
+   "schema": {
+    "alarm_max_days": {
+     "type": "number",
+     "description": "Plazo máximo en días del estado de alarma sin prórroga"
+    },
+    "exception_max_days": {
+     "type": "number",
+     "description": "Duración máxima inicial en días del estado de excepción"
+    },
+    "siege_max_days": {
+     "type": "number?",
+     "description": "Duración máxima fijada en días para el estado de sitio"
+    },
+    "alarm_declared_by": {
+     "type": "string",
+     "description": "Órgano que declara el estado de alarma"
+    },
+    "alarm_extension_requires_congress": {
+     "type": "boolean",
+     "description": "Si prorrogar el estado de alarma exige autorización del Congreso"
+    }
+   },
+   "gold": {
+    "alarm_max_days": 15,
+    "exception_max_days": 30,
+    "siege_max_days": null,
+    "alarm_declared_by": "el Gobierno",
+    "alarm_extension_requires_congress": true
+   },
+   "alts": {
+    "alarm_declared_by": [
+     "Gobierno",
+     "el Gobierno",
+     "el Consejo de Ministros",
+     "the Government"
+    ]
+   },
+   "note": "Artículo 116 (página 23). Para el estado de sitio no hay plazo en días: lo determina el Congreso, null.",
+   "tool": "extract",
+   "doc": "constitucion",
+   "split": "calibration"
+  }
+ ]
+}

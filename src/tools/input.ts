@@ -75,9 +75,13 @@ export interface InputEnv {
   limits?: Partial<InputLimits>;
 }
 
-/** One regex search: `run` per text, `close` at the end. Throws if a text takes too long. */
+/**
+ * One regex search: `run` per text, `close` at the end. `run` rejects with an
+ * error whose `code` is "REGEX_TIMEOUT" when one text takes longer than
+ * `timeoutMs` (default: the runner's own limit).
+ */
 export interface RegexRunner {
-  run(text: string): Promise<{ count: number; first: number }>;
+  run(text: string, timeoutMs?: number): Promise<{ count: number; first: number }>;
   close(): void;
 }
 

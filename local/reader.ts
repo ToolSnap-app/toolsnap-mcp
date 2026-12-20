@@ -26,19 +26,34 @@ function outside(p: string): Error {
 }
 
 /**
- * Lexical refusal, before any call that touches the file system: a UNC path
- * (\\host\share), a \\?\ or \\.\ path would make Windows open a network or
- * device connection just to resolve it.
+ * Lexical refusal, before any call that touches the file system: a path that
+ * starts with two separators in any mix (\\host\share, //host/share,
+ * /\\host, \\?\, \\.\) would make Windows open a network or device
+ * connection just to resolve it. Checked on the text as given and again on
+ * the result of resolve(), which on Windows turns /\\host\x into \\host\x.
+ * `pathMod` and `cwd` are parameters so tests can run the Windows rules anywhere.
  */
-export function forbiddenPath(p: string): string | null {
-  if (p.includes("\0")) return "The path contains a NUL byte.";
-  if (/^\\\\/.test(p) || (process.platform === "win32" && /^\/\//.test(p))) {
-    return "Network (UNC) and device paths are not allowed. Use a local folder path.";
+export function checkLocalPath(p: string, pathMod: path.PlatformPath = path, cwd: string = process.cwd()): string {
+  if (p.includes("\0")) throw new Error("The path contains a NUL byte.");
+  const network = /^[\\/]{2}/;
+  if (network.test(p)) throw new Error(NETWORK_PATH);
+  const resolved = pathMod.resolve(cwd, p);
+  if (network.test(resolved)) throw new Error(NETWORK_PATH);
+  return resolved;
+}
+const NETWORK_PATH = "Network (UNC) and device paths are not allowed. Use a local folder path.";
+
+/** checkLocalPath as a message instead of an exception (null when fine). */
+export function forbiddenPath(p: string, pathMod: path.PlatformPath = path, cwd: string = process.cwd()): string | null {
+  try {
+    checkLocalPath(p, pathMod, cwd);
+    return null;
+  } catch (e) {
+    return (e as Error).message;
   }
-  return null;
 }
 
-const SENSITIVE_NAME = /(\.pem|\.key)$|^id_rsa|^id_ed25519/i;
+const SENSITIVE_NAME = /^id_(rsa|dsa|ecdsa|ed25519)|\.(pem|key|p12|pfx|ppk|jks|keystore|kdbx)$/i;
 
 /** True when a path relative to a root has a hidden component or is a key file. */
 export function hiddenViolation(relPath: string): boolean {
@@ -47,14 +62,21 @@ export function hiddenViolation(relPath: string): boolean {
   return SENSITIVE_NAME.test(segs[segs.length - 1] ?? "");
 }
 
+/** A root the client announced: its URI as sent, and the local path when it is a file: URI. */
+export interface AnnouncedRoot {
+  uri: string;
+  path?: string;
+  reason?: string;
+}
+
 export interface GuardOptions {
   cwd?: string;
   allowHidden?: boolean;
 }
 
 export class RootsGuard {
-  private announced: string[] = [];
-  private cwd: string;
+  private announced: AnnouncedRoot[] = [];
+  readonly cwd: string;
   readonly allowHidden: boolean;
   constructor(private explicit: string[], opts: GuardOptions = {}) {
     this.cwd = opts.cwd ?? process.cwd();
@@ -62,7 +84,7 @@ export class RootsGuard {
   }
 
   /** Roots the MCP client announced. Ignored whenever --root was given. */
-  setAnnounced(roots: string[]): void {
+  setAnnounced(roots: AnnouncedRoot[]): void {
     this.announced = roots;
   }
 
@@ -72,38 +94,65 @@ export class RootsGuard {
     return p;
   }
 
-  private async resolveRoot(r: string): Promise<{ raw: string; real: string } | null> {
-    if (forbiddenPath(r)) return null;
-    const raw = path.resolve(this.cwd, this.expand(r));
+  /** The absolute path for `p`, after the network-path checks. Touches nothing. */
+  lexical(p: string): string {
+    return checkLocalPath(this.expand(p), path, this.cwd);
+  }
+
+  private async resolveRoot(r: string): Promise<{ raw: string; real: string } | string> {
+    let raw: string;
+    try {
+      raw = this.lexical(r);
+    } catch (e) {
+      return (e as Error).message;
+    }
     try {
       return { raw, real: await realpath(raw) };
     } catch {
-      return null; // a root that does not exist grants nothing
+      return "does not exist"; // a root that does not exist grants nothing
     }
   }
 
   /**
    * The roots in force. With --root, only those (the client's are ignored).
-   * Otherwise the client's, minus the filesystem root, a drive root and the
-   * home folder. Never the working directory. Throws when there are none.
+   * Otherwise the client's, minus any that contains the home folder or sits
+   * one level or less below / or a drive root. Never the working directory.
+   * Throws when there are none, naming each refused root and why.
    */
   async roots(): Promise<{ raw: string; real: string }[]> {
     const out: { raw: string; real: string }[] = [];
+    const refused: string[] = [];
     if (this.explicit.length) {
       for (const r of this.explicit) {
         const x = await this.resolveRoot(r);
-        if (x) out.push(x);
+        if (typeof x === "string") refused.push(`--root ${r} (${x})`);
+        else out.push(x);
       }
     } else {
       const home = await realpath(os.homedir()).catch(() => os.homedir());
-      for (const r of this.announced) {
-        const x = await this.resolveRoot(r);
-        if (!x) continue;
-        if (path.parse(x.real).root === x.real || x.real === home) continue;
-        out.push(x);
+      for (const a of this.announced) {
+        if (!a.path) {
+          refused.push(`${a.uri} (${a.reason ?? "not a local file: URI"})`);
+          continue;
+        }
+        const x = await this.resolveRoot(a.path);
+        if (typeof x === "string") {
+          refused.push(`${a.uri} (${x})`);
+          continue;
+        }
+        const depth = path.relative(path.parse(x.real).root, x.real).split(path.sep).filter(Boolean).length;
+        if (depth <= 1) refused.push(`${a.uri} (too close to the top of the disk: / or a drive root, or one level below)`);
+        else if (RootsGuard.within(home, x.real)) refused.push(`${a.uri} (contains your home folder)`);
+        else out.push(x);
       }
     }
-    if (out.length === 0) throw new Error(NO_ROOTS_MESSAGE);
+    if (out.length === 0) {
+      if (refused.length === 0) throw new Error(NO_ROOTS_MESSAGE);
+      throw new Error(
+        `The shared folders were refused: ${refused.join("; ")}. ` +
+          'Give the companion the folder to work in with --root <folder> in the server command (for example "args": ["--offline", "--root", "/path/to/project"]).',
+      );
+    }
     return out;
   }
 
@@ -115,10 +164,8 @@ export class RootsGuard {
 
   /** realpath of an existing path, which must be inside a root and not hidden. */
   async resolveExisting(p: string): Promise<string> {
-    const bad = forbiddenPath(p);
-    if (bad) throw new Error(bad);
+    const abs = this.lexical(p);
     const roots = await this.roots();
-    const abs = path.resolve(this.cwd, this.expand(p));
     let real: string;
     try {
       real = await realpath(abs);

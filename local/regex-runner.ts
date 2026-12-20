@@ -49,18 +49,16 @@ export function makeRegexRunner(pattern: string, timeoutMs = REGEX_TIMEOUT_MS): 
   worker.on("error", (e) => fail(new Error(`Regex failed: ${e.message}`)));
 
   return {
-    run(text) {
+    run(text, limitMs = timeoutMs) {
       if (dead) return Promise.reject(dead);
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(
-          () =>
-            fail(
-              new Error(
-                `Regex took longer than ${timeoutMs / 1000} s on one passage and was stopped. Simplify the pattern: avoid nested or overlapping quantifiers such as (a+)+ or (a|aa)+.`,
-              ),
-            ),
-          timeoutMs,
-        );
+        const timer = setTimeout(() => {
+          const e = new Error(
+            `Regex took longer than ${timeoutMs / 1000} s on one passage and was stopped. Simplify the pattern: avoid nested or overlapping quantifiers such as (a+)+ or (a|aa)+.`,
+          ) as Error & { code?: string };
+          e.code = "REGEX_TIMEOUT";
+          fail(e);
+        }, limitMs);
         waiting = { resolve, reject, timer };
         worker.postMessage(text);
       });

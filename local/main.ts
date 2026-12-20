@@ -8,20 +8,24 @@ import { VERSION } from "./version.js";
 
 const USAGE = `toolsnap ${VERSION}: ToolSnap local companion (MCP server over stdio)
 
-Usage: toolsnap --offline [--root <folder>]... [--allow-hidden]
+Usage: toolsnap --offline [--root <folder>]... [--out-dir <folder>] [--allow-hidden]
 
   --offline        Run only the tools that work on local files; no network.
   --root <folder>  Folder the tools may read and write (repeatable). When
                    given, the folders your MCP client shares are ignored.
-                   Without it, only the client's folders (not / or your home
-                   folder); with neither, every tool answers with an error.
+                   Without it, only the client's folders (not a folder that
+                   holds your home, nor / or a folder right below it); with
+                   neither, every tool answers with an error.
+  --out-dir <folder>
+                   Where output_path writes (inside a --root or shared
+                   folder). Default: toolsnap-out/ in the first one.
   --allow-hidden   Also read hidden files (.env, .git/...) and key files
                    (*.pem, *.key, id_rsa*). Off by default.
   --version, --help
 `;
 
-function parse(argv: string[]): { offline: boolean; roots: string[]; allowHidden: boolean; help: boolean; version: boolean; error?: string } {
-  const out = { offline: false, roots: [] as string[], allowHidden: false, help: false, version: false, error: undefined as string | undefined };
+function parse(argv: string[]): { offline: boolean; roots: string[]; outDir?: string; allowHidden: boolean; help: boolean; version: boolean; error?: string } {
+  const out = { offline: false, roots: [] as string[], outDir: undefined as string | undefined, allowHidden: false, help: false, version: false, error: undefined as string | undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--offline") out.offline = true;
@@ -33,6 +37,11 @@ function parse(argv: string[]): { offline: boolean; roots: string[]; allowHidden
       if (!v) out.error = "--root needs a folder";
       else out.roots.push(v);
     } else if (a.startsWith("--root=")) out.roots.push(a.slice("--root=".length));
+    else if (a === "--out-dir") {
+      const v = argv[++i];
+      if (!v) out.error = "--out-dir needs a folder";
+      else out.outDir = v;
+    } else if (a.startsWith("--out-dir=")) out.outDir = a.slice("--out-dir=".length);
     else out.error = `Unknown argument: ${a}`;
   }
   return out;
@@ -53,7 +62,7 @@ async function main(): Promise<void> {
   console.log = (...a: unknown[]) => console.error(...a);
   console.info = console.log;
 
-  const server = createServer({ send: (l) => process.stdout.write(l + "\n"), roots: args.roots, allowHidden: args.allowHidden, offline: true });
+  const server = createServer({ send: (l) => process.stdout.write(l + "\n"), roots: args.roots, outDir: args.outDir, allowHidden: args.allowHidden, offline: true });
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", (line) => void server.receive(line));
   rl.on("close", () => void server.idle().then(() => process.exit(0)));

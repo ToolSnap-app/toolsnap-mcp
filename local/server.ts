@@ -12,7 +12,7 @@ import { htmlTableExtractTool } from "../src/tools/html-table-extract.js";
 import { docTools } from "../src/tools/doc-tools.js";
 import { annotationsFor, titleFor } from "../src/tools/annotations.js";
 import { PATH_SCHEMA_PROPERTY, PATH_TOOLS, type InputEnv } from "../src/tools/input.js";
-import { RootsGuard, makeReader } from "./reader.js";
+import { RootsGuard, makeReader, type AnnouncedRoot } from "./reader.js";
 import { makeRegexRunner } from "./regex-runner.js";
 import { writeOutput } from "./output.js";
 import { VERSION } from "./version.js";
@@ -27,9 +27,10 @@ const FILE_TOOLS: McpTool[] = [pdfTextExtractTool, csvQueryTool, jsonQueryTool, 
 const OUTPUT_PROPS = {
   output_path: {
     type: "string",
-    description: "Write the result to this file (inside the shared folders) and return only a receipt: path, bytes, sha256, first lines.",
+    description:
+      'Write the result to this file in the companion\'s output folder (toolsnap-out/ in the first shared folder) and return only a receipt (path, bytes, sha256, first lines). Relative name such as "results/rows.csv": ASCII letters, digits, . _ - only; .md .txt .csv .tsv .json .jsonl.',
   },
-  overwrite: { type: "boolean", description: "With output_path: replace an existing file. Default false." },
+  overwrite: { type: "boolean", description: "With output_path: replace an existing file in the output folder. Default false." },
 } as const;
 
 export interface LocalTool {
@@ -68,6 +69,8 @@ export interface ServerOptions {
   roots?: string[];
   /** --allow-hidden: read hidden files and key files too. */
   allowHidden?: boolean;
+  /** --out-dir: where output_path writes (inside a root). Default toolsnap-out/ in the first root. */
+  outDir?: string;
   cwd?: string;
   offline: boolean;
   /** How long a tool call waits for the client's roots (ms). */
@@ -103,15 +106,18 @@ export function createServer(opts: ServerOptions) {
       resolveRoots = resolve;
     });
     pending.set(id, (msg) => {
-      const list = (msg.result as { roots?: { uri?: string }[] } | undefined)?.roots ?? [];
-      const dirs: string[] = [];
-      for (const r of list) {
-        if (typeof r.uri === "string" && r.uri.startsWith("file:")) {
-          try {
-            dirs.push(fileURLToPath(r.uri));
-          } catch {
-            // ignore a malformed root
-          }
+      const list = (msg.result as { roots?: { uri?: unknown }[] } | undefined)?.roots ?? [];
+      const dirs: AnnouncedRoot[] = [];
+      for (const r of Array.isArray(list) ? list : []) {
+        const uri = typeof r?.uri === "string" ? r.uri : String(r?.uri);
+        if (!uri.startsWith("file:")) {
+          dirs.push({ uri, reason: "not a local file: URI" });
+          continue;
+        }
+        try {
+          dirs.push({ uri, path: fileURLToPath(uri) });
+        } catch {
+          dirs.push({ uri, reason: "not a local file path" });
         }
       }
       guard.setAnnounced(dirs);
@@ -134,7 +140,7 @@ export function createServer(opts: ServerOptions) {
       await guard.roots();
       const result = tool.runWithEnv ? await tool.runWithEnv(rest, env) : await tool.run(rest);
       if (typeof output_path === "string" && output_path) {
-        return text(await writeOutput(guard, output_path, result, overwrite === true));
+        return text(await writeOutput(guard, opts.outDir, output_path, result, overwrite === true));
       }
       return text(result);
     } catch (err) {
@@ -164,7 +170,7 @@ export function createServer(opts: ServerOptions) {
             capabilities: { tools: {} },
             serverInfo: { name: "toolsnap", version: VERSION },
             instructions:
-              "ToolSnap local companion (offline). Reads files only inside the shared folders (--root, or your client's roots). Use doc_outline, then doc_search, then doc_read on large documents instead of loading them; pass output_path to write a result to a file.",
+              "ToolSnap local companion (offline). Reads files only inside the shared folders (--root, or your client's roots). Use doc_outline, then doc_search, then doc_read on large documents instead of loading them; pass output_path to write a result to a file in toolsnap-out/.",
           }),
         );
         return;

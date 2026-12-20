@@ -7,7 +7,7 @@ document never has to pass through your agent's context to be read.
 the machine, and it makes no network connection.
 
 ```bash
-node local/dist/toolsnap.mjs --offline [--root <folder>]... [--allow-hidden]
+node local/dist/toolsnap.mjs --offline [--root <folder>]... [--out-dir <folder>] [--allow-hidden]
 ```
 
 ## What it does
@@ -16,18 +16,26 @@ node local/dist/toolsnap.mjs --offline [--root <folder>]... [--allow-hidden]
 |---|---|
 | `pdf_text_extract`, `csv_query`, `json_query`, `html_to_markdown`, `html_table_extract` | The same tools as the remote server, with `path` instead of `url` or inline data. CSV is read as a stream (no size cap; one field or row stops at 10 MB). PDF up to 200 MB; JSON, HTML and text up to 50 MB. |
 | `doc_outline` | Type, size, pages and headings (or columns and types for CSV, shape for JSON), about 200 tokens. |
-| `doc_search` | BM25 or regex over a file or a folder: file, page or line, score and a short snippet. Reads at most 100 MB per search; a regex that takes over 2 s on one passage is stopped. |
+| `doc_search` | BM25 or regex over a file or a folder: file, page or line, score and a short snippet. Reads at most 100 MB per search. A regex that takes over 2 s on one passage is stopped with an error; a regex search as a whole stops at 10 s and returns the hits found so far. |
 | `doc_read` | A page range, a section by heading, or a character window. |
-| `output_path` (on every tool) | Write the result to a file and return a receipt (path, bytes, sha256, first lines). Only `.md`, `.txt`, `.csv`, `.tsv`, `.json`, `.jsonl`. Never `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `SKILL.md`, `README.md`, manifests (`package.json`, `package-lock.json`, `tsconfig.json`, `composer.json`, `*.config.json`) or anything under `node_modules/`. No overwrite without `overwrite: true`; a replaced file keeps its mode. No hidden files. |
+| `output_path` (on every tool) | Write the result to a file and return a receipt (absolute path, bytes, sha256, first lines). See below. |
 
-## Where it may read and write
+## Where it may read
 
 - **With `--root`:** only those folders. The folders the MCP client shares are ignored.
-- **Without `--root`:** only the folders the client shares (`roots`), except `/`, a drive root and your home folder. If the client shares none, or does not answer, every tool answers with an error that says to pass `--root`. The working directory is never used on its own.
-- Paths are checked as text first: UNC (`\\host\share`), `\\?\` and `\\.\` paths are refused, so Windows never opens a network connection to resolve one. Then they are resolved with `realpath`: `..` and symbolic links that lead out are refused.
+- **Without `--root`:** only the folders the client shares (`roots`), except a folder that holds your home folder and anything one level or less below `/` or a drive root (`/Users`, `/private`, `C:\Users`). If the client shares none, or does not answer, every tool answers with an error that says to pass `--root`; if it shared folders and they were all refused, the error names each one and why. The working directory is never used on its own.
+- Paths are checked as text first: anything that starts with two separators in any mix (`\\host\share`, `//host/share`, `/\host\share`, `\\?\`, `\\.\`) is refused, before and after resolving it, so Windows never opens a network connection to resolve one. Then they are resolved with `realpath`: `..` and symbolic links that lead out are refused.
 - Only regular files are opened (no pipes, devices or folders), without following a final link where the system allows it.
-- Hidden files and folders (`.env`, `.git/`…) and key files (`*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`) are not read unless you start it with `--allow-hidden`. They are never written.
-- Read-only, except `output_path`.
+- Hidden files and folders (`.env`, `.git/`…) and key files (`id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`, `*.kdbx`) are not read unless you start it with `--allow-hidden`.
+
+## Where it may write
+
+Only `output_path` writes, and only inside one output folder: `toolsnap-out/` in the first shared folder, or the folder you give with `--out-dir` (it must be inside a shared folder). The folder is created when first needed.
+
+- `output_path` is a name **relative to that folder**, such as `results/rows.csv`. Absolute paths and `..` are refused: the agent cannot choose where the folder is.
+- Each part of the name uses only ASCII letters, digits, `.`, `_` and `-`, does not start or end with a dot and has at most 100 characters; Windows device names (`CON`, `NUL.txt`…) are refused.
+- Only `.md`, `.txt`, `.csv`, `.tsv`, `.json`, `.jsonl`, and never an agent instruction file (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENT.md`, `GEMINI.md`, `SKILL.md`, `README.md`, in any case), because agents also load those from subfolders.
+- No overwrite without `overwrite: true`, and only of a file inside the output folder; a replaced file keeps its mode. Never through a symbolic link.
 
 **Known limit:** between the checks and the moment a file is opened, another
 program on the machine could swap it for a link (a check-then-open race). The

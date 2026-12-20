@@ -1,57 +1,84 @@
-// `output_path`: write a tool's result to a file inside the roots instead of
-// returning it, and answer with a receipt. Never overwrites without
-// `overwrite: true`, never writes hidden files or into hidden folders, never
-// follows a symbolic link at the target. Only data extensions are allowed, and
-// never a file an agent or a build would treat as instructions or code
-// (CLAUDE.md, AGENTS.md, package.json, anything under node_modules…). A new
-// file is 0644; a replaced file keeps its mode.
+// `output_path`: write a tool's result to a file instead of returning it, and
+// answer with a receipt.
+//
+// The rule is structural, not a list of bad names: the companion writes only
+// inside ONE output folder, `toolsnap-out/` in the first root (or the folder
+// given with --out-dir, which must be inside a root). The agent never chooses
+// that folder: `output_path` is a path RELATIVE to it, made only of ASCII
+// letters, digits, `.`, `_` and `-`, so Unicode look-alikes, invisible
+// characters and file-system case folding have nothing to work with. On top
+// of that: data extensions only, and never an agent instruction file name,
+// because agents also load those from subfolders. Never overwrites without
+// `overwrite: true`, never follows a symbolic link at the target. A new file
+// is 0644; a replaced file keeps its mode.
 
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, lstat, open, realpath, rename, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, realpath, rename, unlink } from "node:fs/promises";
 import path from "node:path";
-import { RootsGuard as Guard, forbiddenPath, type RootsGuard } from "./reader.js";
+import { RootsGuard as Guard, hiddenViolation, type RootsGuard } from "./reader.js";
 
+export const OUTPUT_DIR_NAME = "toolsnap-out";
 export const OUTPUT_EXTENSIONS = [".md", ".txt", ".csv", ".tsv", ".json", ".jsonl"];
-const DENIED_NAMES = new Set(["claude.md", "agents.md", "gemini.md", "skill.md", "readme.md", "package.json", "package-lock.json", "tsconfig.json", "composer.json"]);
+/** Files agents load as instructions, also from subfolders. Compared case-insensitively. */
+const INSTRUCTION_NAMES = new Set(["claude.md", "claude.local.md", "agents.md", "agent.md", "gemini.md", "skill.md", "readme.md"]);
+/** One path component: ASCII only, no leading dot, at most 100 characters. */
+const COMPONENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
+/** Windows device names (CON, NUL.txt…) open a device, not a file. */
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
 
-/** Why a destination (relative to its root) is refused, or null. Case-insensitive. */
-export function outputRefusal(relPath: string): string | null {
-  const segs = relPath.split(/[\\/]/).filter(Boolean);
-  const name = (segs[segs.length - 1] ?? "").toLowerCase();
-  if (segs.some((s) => s.startsWith("."))) return "output_path may not be a hidden file or inside a hidden folder.";
-  if (segs.some((s) => s.toLowerCase() === "node_modules")) return "output_path may not be inside node_modules.";
-  if (DENIED_NAMES.has(name) || name.endsWith(".config.json")) return `output_path may not be ${segs[segs.length - 1]}: agent instruction files and manifests are never written.`;
-  if (!OUTPUT_EXTENSIONS.some((e) => name.endsWith(e))) return `output_path must end in one of ${OUTPUT_EXTENSIONS.join(", ")}.`;
-  return null;
+/**
+ * Check `output_path` as text and split it into components. Throws with the
+ * reason when it is refused. Nothing on disk is touched.
+ */
+export function outputComponents(target: string): string[] {
+  const usage = `output_path is a file name relative to the companion's output folder (${OUTPUT_DIR_NAME}/), for example "results/rows.csv".`;
+  if (!target || typeof target !== "string") throw new Error(usage);
+  if (path.posix.isAbsolute(target) || path.win32.isAbsolute(target) || /^[A-Za-z]:/.test(target) || target.startsWith("~")) {
+    throw new Error(`output_path may not be absolute. ${usage}`);
+  }
+  const segs = target.split(/[\\/]/);
+  for (const s of segs) {
+    if (s === "" || s === "." || s === "..") throw new Error(`output_path may not contain empty, "." or ".." parts. ${usage}`);
+    if (!COMPONENT.test(s) || s.endsWith(".")) {
+      throw new Error(`output_path part "${s}" is not allowed: use only ASCII letters, digits, ".", "_" and "-", not starting with "." and not ending with ".", 100 characters at most.`);
+    }
+    if (WINDOWS_DEVICE.test(s)) throw new Error(`output_path part "${s}" is a Windows device name.`);
+  }
+  const name = segs[segs.length - 1].toLowerCase();
+  if (INSTRUCTION_NAMES.has(name)) throw new Error(`output_path may not be ${segs[segs.length - 1]}: agent instruction files are never written.`);
+  if (!OUTPUT_EXTENSIONS.some((e) => name.endsWith(e))) throw new Error(`output_path must end in one of ${OUTPUT_EXTENSIONS.join(", ")}.`);
+  return segs;
+}
+
+/** The output folder (created if missing), as a real path inside a root. */
+async function outputFolder(guard: RootsGuard, outDir: string | undefined): Promise<string> {
+  const roots = await guard.roots();
+  const wanted = outDir ? guard.lexical(outDir) : path.join(roots[0].real, OUTPUT_DIR_NAME);
+  const root = roots.find((r) => Guard.within(wanted, r.raw) || Guard.within(wanted, r.real));
+  if (!root) throw new Error(`The output folder ${wanted} is not inside a shared folder. Pass an --out-dir inside one of them.`);
+  await mkdir(wanted, { recursive: true });
+  const real = await realpath(wanted);
+  const rootReal = roots.find((r) => Guard.within(real, r.real));
+  if (!rootReal) throw new Error(`The output folder ${wanted} leads outside the shared folders.`);
+  if (hiddenViolation(path.relative(rootReal.real, real))) throw new Error(`The output folder ${wanted} may not be hidden.`);
+  return real;
 }
 
 export async function writeOutput(
   guard: RootsGuard,
+  outDir: string | undefined,
   target: string,
   text: string,
   overwrite: boolean,
 ): Promise<string> {
-  const bad = forbiddenPath(target);
-  if (bad) throw new Error(bad);
-  const abs = path.resolve(process.cwd(), guard.expand(target));
-  const name = path.basename(abs);
-  if (!name || name === "." || name === "..") throw new Error(`Invalid output_path: ${target}`);
-
-  let parent: string;
-  try {
-    parent = await realpath(path.dirname(abs));
-  } catch {
-    throw new Error(`output_path folder does not exist: ${path.dirname(target)}`);
-  }
-  await guard.roots(); // no roots: the clear "pass --root" error, not "outside"
-  const root = await guard.rootOf(parent).catch(() => {
-    throw new Error(`output_path outside the allowed folders: ${target}`);
-  });
-  const rel = path.relative(root, path.join(parent, name));
-  const refused = outputRefusal(rel);
-  if (refused) throw new Error(refused);
-  const dest = path.join(parent, name);
-  if (!Guard.within(dest, root)) throw new Error(`output_path outside the allowed folders: ${target}`);
+  const segs = outputComponents(target);
+  const folder = await outputFolder(guard, outDir);
+  const parentWanted = path.join(folder, ...segs.slice(0, -1));
+  await mkdir(parentWanted, { recursive: true });
+  const parent = await realpath(parentWanted);
+  // A subfolder that is a link must not lead out of the output folder.
+  if (!Guard.within(parent, folder)) throw new Error("output_path leads outside the output folder.");
+  const dest = path.join(parent, segs[segs.length - 1]);
 
   let existing: Awaited<ReturnType<typeof lstat>> | null = null;
   try {

@@ -216,12 +216,16 @@ export const docOutlineTool: McpTool = {
       const sample = body.slice(0, 2000);
       const files = await reader.list?.(path, { maxFiles: 1 });
       const size = files?.files[0]?.bytes ?? bytesSeen;
-      const avg = bytesSeen / Math.max(1, rows.length);
+      // Bytes taken by the rows actually analysed (not the whole chunks read),
+      // so the estimate holds however many rows one chunk carries.
+      const enc = new TextEncoder();
+      const analysed = rows.reduce((n, r) => n + enc.encode(r.join(",")).length + 1, 0);
+      const avg = analysed / Math.max(1, rows.length);
       return JSON.stringify({
         type: "csv",
         bytes: size,
         columns: header.map((name, i) => ({ name, type: inferType(sample.map((r) => r[i] ?? "")) })),
-        rows: sampledAll ? body.length : `~${Math.round(size / Math.max(1, avg))} (estimated)`,
+        rows: sampledAll ? body.length : `~${Math.max(0, Math.round(size / Math.max(1, avg)) - 1)} (estimated)`,
         sample_row: body[0] ?? null,
       });
     }
@@ -266,6 +270,9 @@ const SNIPPET = 240;
 /** Total bytes one search may read, files scored one at a time (their text is not kept). */
 const SEARCH_BYTES_BUDGET = 100_000_000;
 const MAX_PASSAGES = 500_000;
+/** A regex search as a whole stops here (each passage also has its own limit, set by the runner). */
+export const REGEX_TOTAL_MS = 10_000;
+const REGEX_PASSAGE_MS = 2_000;
 
 interface Passage {
   file: string;
@@ -363,6 +370,7 @@ export const docSearchTool: McpTool = {
     let files = 0;
     let budget = SEARCH_BYTES_BUDGET;
     let stop = false;
+    const deadline = Date.now() + REGEX_TOTAL_MS;
     try {
       for (const f of listing.files) {
         if (stop) break;
@@ -394,7 +402,24 @@ export const docSearchTool: McpTool = {
           }
           N++;
           if (runner) {
-            const r = await runner.run(u.text);
+            const left = deadline - Date.now();
+            if (left <= 0) {
+              notes.push(`Regex search stopped after ${REGEX_TOTAL_MS / 1000} s: these are the hits found so far.`);
+              stop = true;
+              break;
+            }
+            let r: { count: number; first: number };
+            try {
+              r = await runner.run(u.text, Math.min(REGEX_PASSAGE_MS, left));
+            } catch (err) {
+              // Out of total time rather than a slow pattern: return what was found.
+              if ((err as { code?: string }).code === "REGEX_TIMEOUT" && left < REGEX_PASSAGE_MS) {
+                notes.push(`Regex search stopped after ${REGEX_TOTAL_MS / 1000} s: these are the hits found so far.`);
+                stop = true;
+                break;
+              }
+              throw err;
+            }
             if (r.count) cands.push({ file: u.file, page: u.page, line: u.line, count: r.count, snippet: snippetAround(u.text, r.first) });
             if (cands.length > 20_000) {
               cands.sort((a, b) => (b.count ?? 0) - (a.count ?? 0));

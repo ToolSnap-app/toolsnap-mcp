@@ -48,38 +48,43 @@ try {
 } catch {
   leaked = false;
 }
-check(out.isError && /outside the allowed folders/.test(out.text) && !leaked, "4/4 output_path outside the roots is refused");
+check(out.isError && /absolute/.test(out.text) && !leaked, "4/4 output_path outside the roots is refused (an absolute path is never accepted)");
 
-const viaDotDot = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: path.join(root, "..", "stolen2.txt") });
+const viaDotDot = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: "../../stolen2.txt" });
 check(viaDotDot.isError && !(await stat(path.join(base, "stolen2.txt")).then(() => true, () => false)), "output_path with .. is refused");
 
-// output_path behaviour
-const target = path.join(root, "result.json");
-const w1 = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: target });
+// output_path behaviour: everything lands in <first root>/toolsnap-out/
+const outDir = path.join(root, "toolsnap-out");
+const target = path.join(outDir, "result.json");
+const w1 = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: "result.json" });
 const receipt = JSON.parse(w1.text);
-check(!w1.isError && receipt.bytes > 0 && /^[0-9a-f]{64}$/.test(receipt.sha256) && receipt.head.length <= 3, "output_path writes the file and answers a receipt");
+check(!w1.isError && receipt.path === target && receipt.bytes > 0 && /^[0-9a-f]{64}$/.test(receipt.sha256) && receipt.head.length <= 3, "output_path writes into toolsnap-out/ and the receipt gives the absolute path");
 check((await readFile(target, "utf8")).includes('"a": "1"'), "the file holds the tool result");
 if (process.platform !== "win32") check(((await stat(target)).mode & 0o111) === 0, "the written file has no executable bit");
 
-const w2 = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: target });
+const w2 = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: "result.json" });
 check(w2.isError && /already exists/.test(w2.text), "output_path does not overwrite without overwrite");
-const w3 = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: target, overwrite: true, limit: 1 });
-check(!w3.isError, "overwrite: true replaces the file");
+const w3 = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: "result.json", overwrite: true, limit: 1 });
+check(!w3.isError, "overwrite: true replaces a file inside the output folder");
+const sub = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: "runs/2026/rows.csv", format: "csv" });
+check(!sub.isError && (await readFile(path.join(outDir, "runs", "2026", "rows.csv"), "utf8")).startsWith("a,b"), "subfolders of the output folder are created");
 
-const h1 = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: path.join(root, ".hidden.txt") });
-check(h1.isError && /hidden/.test(h1.text), "output_path refuses a hidden file");
-await mkdir(path.join(root, ".git"));
-const h2 = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: path.join(root, ".git", "x.txt") });
-check(h2.isError && /hidden/.test(h2.text), "output_path refuses a hidden folder");
+const h1 = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: ".hidden.txt" });
+check(h1.isError && /not allowed/.test(h1.text), "output_path refuses a hidden file");
+const h2 = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: ".git/x.txt" });
+check(h2.isError && /not allowed/.test(h2.text), "output_path refuses a hidden folder");
 
 if (linked) {
-  await symlink(path.join(outside, "secret.csv"), path.join(root, "evil.txt"), "file");
-  const s = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: path.join(root, "evil.txt"), overwrite: true });
+  await symlink(path.join(outside, "secret.csv"), path.join(outDir, "evil.txt"), "file");
+  const s = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: "evil.txt", overwrite: true });
   check(s.isError && /symbolic link/.test(s.text) && (await readFile(path.join(outside, "secret.csv"), "utf8")).startsWith("token"), "output_path never writes through a symbolic link");
+  await symlink(outside, path.join(outDir, "door"), "dir");
+  const d = await c.tool("csv_query", { path: path.join(root, "ok.csv"), output_path: "door/x.txt" });
+  check(d.isError && !(await stat(path.join(outside, "x.txt")).then(() => true, () => false)), "a linked subfolder cannot lead out of the output folder");
 }
 
-const failed = await c.tool("csv_query", { path: path.join(root, "ok.csv"), select: "nope", output_path: path.join(root, "never.txt") });
-check(failed.isError && !(await stat(path.join(root, "never.txt")).then(() => true, () => false)), "a failing tool writes no file");
+const failed = await c.tool("csv_query", { path: path.join(root, "ok.csv"), select: "nope", output_path: "never.txt" });
+check(failed.isError && !(await stat(path.join(outDir, "never.txt")).then(() => true, () => false)), "a failing tool writes no file");
 
 // Roots announced by the client
 await c.close();

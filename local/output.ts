@@ -1,13 +1,29 @@
 // `output_path`: write a tool's result to a file inside the roots instead of
 // returning it, and answer with a receipt. Never overwrites without
 // `overwrite: true`, never writes hidden files or into hidden folders, never
-// sets an executable bit, never follows a symbolic link at the target.
+// follows a symbolic link at the target. Only data extensions are allowed, and
+// never a file an agent or a build would treat as instructions or code
+// (CLAUDE.md, AGENTS.md, package.json, anything under node_modules…). A new
+// file is 0644; a replaced file keeps its mode.
 
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, open, realpath, rename, unlink } from "node:fs/promises";
+import { chmod, lstat, open, realpath, rename, unlink } from "node:fs/promises";
 import path from "node:path";
-import type { RootsGuard } from "./reader.js";
-import { RootsGuard as Guard } from "./reader.js";
+import { RootsGuard as Guard, forbiddenPath, type RootsGuard } from "./reader.js";
+
+export const OUTPUT_EXTENSIONS = [".md", ".txt", ".csv", ".tsv", ".json", ".jsonl"];
+const DENIED_NAMES = new Set(["claude.md", "agents.md", "gemini.md", "skill.md", "readme.md", "package.json", "package-lock.json", "tsconfig.json", "composer.json"]);
+
+/** Why a destination (relative to its root) is refused, or null. Case-insensitive. */
+export function outputRefusal(relPath: string): string | null {
+  const segs = relPath.split(/[\\/]/).filter(Boolean);
+  const name = (segs[segs.length - 1] ?? "").toLowerCase();
+  if (segs.some((s) => s.startsWith("."))) return "output_path may not be a hidden file or inside a hidden folder.";
+  if (segs.some((s) => s.toLowerCase() === "node_modules")) return "output_path may not be inside node_modules.";
+  if (DENIED_NAMES.has(name) || name.endsWith(".config.json")) return `output_path may not be ${segs[segs.length - 1]}: agent instruction files and manifests are never written.`;
+  if (!OUTPUT_EXTENSIONS.some((e) => name.endsWith(e))) return `output_path must end in one of ${OUTPUT_EXTENSIONS.join(", ")}.`;
+  return null;
+}
 
 export async function writeOutput(
   guard: RootsGuard,
@@ -15,6 +31,8 @@ export async function writeOutput(
   text: string,
   overwrite: boolean,
 ): Promise<string> {
+  const bad = forbiddenPath(target);
+  if (bad) throw new Error(bad);
   const abs = path.resolve(process.cwd(), guard.expand(target));
   const name = path.basename(abs);
   if (!name || name === "." || name === "..") throw new Error(`Invalid output_path: ${target}`);
@@ -25,13 +43,13 @@ export async function writeOutput(
   } catch {
     throw new Error(`output_path folder does not exist: ${path.dirname(target)}`);
   }
+  await guard.roots(); // no roots: the clear "pass --root" error, not "outside"
   const root = await guard.rootOf(parent).catch(() => {
     throw new Error(`output_path outside the allowed folders: ${target}`);
   });
   const rel = path.relative(root, path.join(parent, name));
-  if (rel.split(path.sep).some((seg) => seg.startsWith("."))) {
-    throw new Error("output_path may not be a hidden file or inside a hidden folder.");
-  }
+  const refused = outputRefusal(rel);
+  if (refused) throw new Error(refused);
   const dest = path.join(parent, name);
   if (!Guard.within(dest, root)) throw new Error(`output_path outside the allowed folders: ${target}`);
 
@@ -61,12 +79,14 @@ export async function writeOutput(
     }
   } else {
     const tmp = path.join(parent, `.toolsnap-${randomBytes(6).toString("hex")}.tmp`);
-    const fh = await open(tmp, "wx", 0o644);
+    const mode = Number(existing.mode) & 0o7777;
+    const fh = await open(tmp, "wx", 0o600);
     try {
       await fh.writeFile(data);
     } finally {
       await fh.close();
     }
+    await chmod(tmp, mode).catch(() => {});
     try {
       await rename(tmp, dest);
     } catch (err) {

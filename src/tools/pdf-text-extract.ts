@@ -1178,7 +1178,7 @@ export const pdfTextExtractTool: McpTool = {
     throw new Error("pdf_text_extract is env-aware and must be called via runWithEnv");
   },
   async runWithEnv(args, env) {
-    const input = await loadInput(args, env, { inline: "data", checkUrlScheme: true });
+    const input = await loadInput(args, env, { inline: "data", checkUrlScheme: true, fileLimit: "localPdfBytes" });
     const limits = limitsOf(env);
 
     const pages = args.pages !== undefined && args.pages !== null && String(args.pages).trim() !== ""

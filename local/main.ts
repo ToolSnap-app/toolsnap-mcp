@@ -8,20 +8,24 @@ import { VERSION } from "./version.js";
 
 const USAGE = `toolsnap ${VERSION}: ToolSnap local companion (MCP server over stdio)
 
-Usage: toolsnap --offline [--root <folder>]...
+Usage: toolsnap --offline [--root <folder>]... [--allow-hidden]
 
   --offline        Run only the tools that work on local files; no network.
-  --root <folder>  Folder the tools may read and write (repeatable). Without
-                   it, the folders your MCP client shares; without those, the
-                   current directory.
+  --root <folder>  Folder the tools may read and write (repeatable). When
+                   given, the folders your MCP client shares are ignored.
+                   Without it, only the client's folders (not / or your home
+                   folder); with neither, every tool answers with an error.
+  --allow-hidden   Also read hidden files (.env, .git/...) and key files
+                   (*.pem, *.key, id_rsa*). Off by default.
   --version, --help
 `;
 
-function parse(argv: string[]): { offline: boolean; roots: string[]; help: boolean; version: boolean; error?: string } {
-  const out = { offline: false, roots: [] as string[], help: false, version: false, error: undefined as string | undefined };
+function parse(argv: string[]): { offline: boolean; roots: string[]; allowHidden: boolean; help: boolean; version: boolean; error?: string } {
+  const out = { offline: false, roots: [] as string[], allowHidden: false, help: false, version: false, error: undefined as string | undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--offline") out.offline = true;
+    else if (a === "--allow-hidden") out.allowHidden = true;
     else if (a === "--help" || a === "-h") out.help = true;
     else if (a === "--version" || a === "-v") out.version = true;
     else if (a === "--root") {
@@ -49,7 +53,7 @@ async function main(): Promise<void> {
   console.log = (...a: unknown[]) => console.error(...a);
   console.info = console.log;
 
-  const server = createServer({ send: (l) => process.stdout.write(l + "\n"), roots: args.roots, offline: true });
+  const server = createServer({ send: (l) => process.stdout.write(l + "\n"), roots: args.roots, allowHidden: args.allowHidden, offline: true });
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", (line) => void server.receive(line));
   rl.on("close", () => void server.idle().then(() => process.exit(0)));

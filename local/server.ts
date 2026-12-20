@@ -13,11 +13,14 @@ import { docTools } from "../src/tools/doc-tools.js";
 import { annotationsFor, titleFor } from "../src/tools/annotations.js";
 import { PATH_SCHEMA_PROPERTY, PATH_TOOLS, type InputEnv } from "../src/tools/input.js";
 import { RootsGuard, makeReader } from "./reader.js";
+import { makeRegexRunner } from "./regex-runner.js";
 import { writeOutput } from "./output.js";
 import { VERSION } from "./version.js";
 
-/** Files at or below this size are read whole (PDF, JSON, HTML). CSV streams with no cap. */
-export const LOCAL_FILE_BYTES = 200_000_000;
+/** Files loaded whole (JSON, HTML, text) stop here; CSV streams with no cap. */
+export const LOCAL_FILE_BYTES = 50_000_000;
+/** PDFs may be bigger. */
+export const LOCAL_PDF_BYTES = 200_000_000;
 
 const FILE_TOOLS: McpTool[] = [pdfTextExtractTool, csvQueryTool, jsonQueryTool, htmlToMarkdownTool, htmlTableExtractTool];
 
@@ -41,7 +44,12 @@ export function localTools(): McpTool[] {
 
 function definition(t: McpTool) {
   const props: Record<string, unknown> = { ...t.inputSchema.properties };
-  if ((PATH_TOOLS as readonly string[]).includes(t.name)) props.path = PATH_SCHEMA_PROPERTY;
+  if ((PATH_TOOLS as readonly string[]).includes(t.name)) {
+    props.path = PATH_SCHEMA_PROPERTY;
+    // Offline: a URL can only fail, so it is not advertised.
+    delete props.url;
+    delete props.headers;
+  }
   Object.assign(props, OUTPUT_PROPS);
   const title = t.title ?? titleFor(t.name);
   const annotations = t.annotations ?? annotationsFor(t.name);
@@ -56,8 +64,10 @@ function definition(t: McpTool) {
 
 export interface ServerOptions {
   send(line: string): void;
-  /** --root values. */
+  /** --root values. When given, the client's roots are ignored. */
   roots?: string[];
+  /** --allow-hidden: read hidden files and key files too. */
+  allowHidden?: boolean;
   cwd?: string;
   offline: boolean;
   /** How long a tool call waits for the client's roots (ms). */
@@ -69,9 +79,15 @@ const fail = (id: unknown, code: number, message: string) => JSON.stringify({ js
 const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
 
 export function createServer(opts: ServerOptions) {
-  const guard = new RootsGuard((opts.roots ?? []).map((r) => r), opts.cwd ?? process.cwd());
+  const explicitRoots = opts.roots ?? [];
+  const guard = new RootsGuard(explicitRoots, { cwd: opts.cwd ?? process.cwd(), allowHidden: opts.allowHidden });
   const reader = makeReader(guard);
-  const env: InputEnv = { localReader: reader, limits: { localFileBytes: LOCAL_FILE_BYTES } };
+  let regexPattern = "";
+  const env: InputEnv = {
+    localReader: reader,
+    limits: { localFileBytes: LOCAL_FILE_BYTES, localPdfBytes: LOCAL_PDF_BYTES },
+    regexRunner: () => makeRegexRunner(regexPattern),
+  };
   const byName = new Map(localTools().map((t) => [t.name, t]));
   const defs = localTools().map(definition);
 
@@ -108,11 +124,14 @@ export function createServer(opts: ServerOptions) {
     const tool = byName.get(name);
     if (!tool) return text(`Tool not found: ${name}. This companion runs offline and only has: ${[...byName.keys()].join(", ")}.`, true);
 
-    if (clientHasRoots) {
+    if (clientHasRoots && explicitRoots.length === 0) {
       await Promise.race([rootsReady, new Promise((r) => setTimeout(r, opts.rootsWaitMs ?? 3000))]);
     }
     const { output_path, overwrite, ...rest } = args;
+    regexPattern = typeof rest.query === "string" ? rest.query : "";
     try {
+      // No roots (none given, none announced, or all refused): every tool fails clearly.
+      await guard.roots();
       const result = tool.runWithEnv ? await tool.runWithEnv(rest, env) : await tool.run(rest);
       if (typeof output_path === "string" && output_path) {
         return text(await writeOutput(guard, output_path, result, overwrite === true));
@@ -128,8 +147,10 @@ export function createServer(opts: ServerOptions) {
     const method = msg.method as string;
     const params = (msg.params ?? {}) as Record<string, unknown>;
     if (id === undefined) {
-      if (method === "notifications/initialized" && clientHasRoots) requestRoots();
-      if (method === "notifications/roots/list_changed" && clientHasRoots) requestRoots();
+      // With --root the client's roots are ignored, so they are not even asked for.
+      const wantRoots = clientHasRoots && explicitRoots.length === 0;
+      if (method === "notifications/initialized" && wantRoots) requestRoots();
+      if (method === "notifications/roots/list_changed" && wantRoots) requestRoots();
       return;
     }
     switch (method) {
@@ -143,7 +164,7 @@ export function createServer(opts: ServerOptions) {
             capabilities: { tools: {} },
             serverInfo: { name: "toolsnap", version: VERSION },
             instructions:
-              "ToolSnap local companion (offline). Reads files inside the folders your client shares. Use doc_outline, then doc_search, then doc_read on large documents instead of loading them; pass output_path to write a result to a file.",
+              "ToolSnap local companion (offline). Reads files only inside the shared folders (--root, or your client's roots). Use doc_outline, then doc_search, then doc_read on large documents instead of loading them; pass output_path to write a result to a file.",
           }),
         );
         return;

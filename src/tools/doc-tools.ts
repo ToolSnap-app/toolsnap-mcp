@@ -7,7 +7,7 @@
 import type { McpTool } from "../mcp/types.js";
 import { extractPDFPages, parsePageSpec } from "./pdf-text-extract.js";
 import { StreamingCSVParser } from "./csv-query.js";
-import { limitsOf, localPathError, type InputEnv, type LocalReader } from "./input.js";
+import { limitsOf, localPathError, type InputEnv, type InputLimits, type LocalReader, type RegexRunner } from "./input.js";
 
 type Kind = "pdf" | "csv" | "json" | "html" | "text";
 
@@ -67,10 +67,15 @@ export interface LoadedDoc {
   paged: boolean;
 }
 
-async function loadDoc(reader: LocalReader, path: string, maxBytes: number): Promise<LoadedDoc> {
+/** PDFs may be bigger than the other files that are loaded whole. */
+function capFor(kind: Kind, limits: InputLimits): number {
+  return kind === "pdf" ? limits.localPdfBytes : limits.localFileBytes;
+}
+
+async function loadDoc(reader: LocalReader, path: string, limits: InputLimits): Promise<LoadedDoc> {
   const kind = kindOf(path);
   if (!kind) throw new Error(`Unsupported file type: ${path}. Supported: pdf, csv, tsv, json, html, md, txt, log, xml, yaml.`);
-  const bytes = await reader.read(path, { maxBytes });
+  const bytes = await reader.read(path, { maxBytes: capFor(kind, limits) });
   if (kind === "pdf") {
     const buf = new ArrayBuffer(bytes.byteLength);
     new Uint8Array(buf).set(bytes);
@@ -148,6 +153,8 @@ function jsonShape(v: unknown, depth: number): unknown {
   return v === null ? "null" : typeof v;
 }
 
+const MAX_SAMPLE_ROWS = 2001;
+
 async function csvHead(reader: LocalReader, path: string, maxBytes: number): Promise<{ rows: string[][]; sampledAll: boolean; bytesSeen: number }> {
   if (!reader.stream) throw new Error("This host cannot stream files.");
   const stream = await reader.stream(path);
@@ -157,18 +164,28 @@ async function csvHead(reader: LocalReader, path: string, maxBytes: number): Pro
   const rows: string[][] = [];
   let seen = 0;
   let finished = false;
-  while (seen < maxBytes && rows.length < 2001) {
-    const { done, value } = await r.read();
-    if (done) {
-      finished = true;
-      break;
+  // Rows are added one by one (spreading a big array overflows the stack).
+  const add = (batch: string[][]) => {
+    for (const row of batch) if (rows.length < MAX_SAMPLE_ROWS) rows.push(row);
+  };
+  try {
+    while (seen < maxBytes && rows.length < MAX_SAMPLE_ROWS) {
+      const { done, value } = await r.read();
+      if (done) {
+        finished = true;
+        break;
+      }
+      seen += value.byteLength;
+      add(parser.push(decoder.decode(value, { stream: true })));
     }
-    seen += value.byteLength;
-    rows.push(...parser.push(decoder.decode(value, { stream: true })));
+    if (finished) {
+      add(parser.push(decoder.decode()));
+      add(parser.end());
+    }
+  } finally {
+    await r.cancel().catch(() => {});
   }
-  if (finished) rows.push(...parser.push(decoder.decode()), ...parser.end());
-  await r.cancel().catch(() => {});
-  return { rows: rows.slice(0, 2001), sampledAll: finished, bytesSeen: seen };
+  return { rows, sampledAll: finished && rows.length < MAX_SAMPLE_ROWS, bytesSeen: seen };
 }
 
 export const docOutlineTool: McpTool = {
@@ -209,7 +226,7 @@ export const docOutlineTool: McpTool = {
       });
     }
 
-    const doc = await loadDoc(reader, path, limits.localFileBytes);
+    const doc = await loadDoc(reader, path, limits);
     if (kind === "json") {
       let shape: unknown;
       try {
@@ -246,22 +263,24 @@ const MAX_K = 30;
 const MAX_FILES = 300;
 const PASSAGE_LINES = 20;
 const SNIPPET = 240;
+/** Total bytes one search may read, files scored one at a time (their text is not kept). */
+const SEARCH_BYTES_BUDGET = 100_000_000;
+const MAX_PASSAGES = 500_000;
 
-interface Unit {
+interface Passage {
   file: string;
   page?: number;
   line?: number;
   text: string;
-  tokens: string[];
 }
 
 const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const tokenize = (s: string) => fold(s).match(/[\p{L}\p{N}]+/gu) ?? [];
 
-function unitsOf(doc: LoadedDoc): Omit<Unit, "tokens">[] {
+function passagesOf(doc: LoadedDoc): Passage[] {
   if (doc.paged) return doc.pages.map((text, i) => ({ file: doc.path, page: i + 1, text }));
   const lines = doc.pages[0].split("\n");
-  const out: Omit<Unit, "tokens">[] = [];
+  const out: Passage[] = [];
   for (let i = 0; i < lines.length; i += PASSAGE_LINES) {
     const chunk = lines.slice(i, i + PASSAGE_LINES).join("\n");
     if (chunk.trim()) out.push({ file: doc.path, ...(doc.kind === "pdf" ? { page: 1 } : {}), line: i + 1, text: chunk });
@@ -273,6 +292,18 @@ function snippetAround(text: string, at: number): string {
   const start = Math.max(0, at - 80);
   const s = text.slice(start, start + SNIPPET).replace(/\s+/g, " ").trim();
   return (start > 0 ? "…" : "") + s + (start + SNIPPET < text.length ? "…" : "");
+}
+
+interface Cand {
+  file: string;
+  page?: number;
+  line?: number;
+  snippet: string;
+  /** regex: number of matches. */
+  count?: number;
+  /** bm25: length in tokens and frequency of each query term. */
+  len?: number;
+  tf?: Map<string, number>;
 }
 
 export const docSearchTool: McpTool = {
@@ -305,89 +336,114 @@ export const docSearchTool: McpTool = {
     const k = Math.min(Math.max(1, Math.floor(Number(args.k ?? DEFAULT_K)) || DEFAULT_K), MAX_K);
     const limits = limitsOf(env);
 
-    let re: RegExp | null = null;
+    let runner: RegexRunner | null = null;
     if (mode === "regex") {
       if (query.length > 200) throw new Error("Regex too long (max 200 characters).");
       try {
-        re = new RegExp(query, "gi");
+        new RegExp(query, "gi");
       } catch (err) {
         throw new Error(`Invalid regex: ${err instanceof Error ? err.message : String(err)}`);
       }
+      const make = (env as InputEnv).regexRunner;
+      if (!make) throw new Error("Regex search needs the ToolSnap local companion.");
+      runner = make();
     }
+    const terms = mode === "bm25" ? [...new Set(tokenize(query))] : [];
+    if (mode === "bm25" && terms.length === 0) throw new Error("`query` has no searchable words.");
 
-    const listing = await reader.list(path, { maxFiles: MAX_FILES });
-    const skipped: string[] = [];
-    const units: Unit[] = [];
+    const listing = await reader.list(path, { maxFiles: MAX_FILES, accept: (p) => kindOf(p) !== null });
+    const skipped: string[] = [...listing.skipped];
+    const notes: string[] = [];
+    if (listing.truncated) notes.push(`Folder has more than ${MAX_FILES} searchable files, or is too deep or large; only part of it was searched.`);
+
+    const cands: Cand[] = [];
+    const df = new Map<string, number>();
+    let N = 0;
+    let totalLen = 0;
     let files = 0;
-    for (const f of listing.files) {
-      if (!kindOf(f.path)) continue;
-      if (f.bytes > limits.localFileBytes) {
-        skipped.push(`${f.path} (too large)`);
-        continue;
-      }
-      try {
-        const doc = await loadDoc(reader, f.path, limits.localFileBytes);
+    let budget = SEARCH_BYTES_BUDGET;
+    let stop = false;
+    try {
+      for (const f of listing.files) {
+        if (stop) break;
+        const kind = kindOf(f.path);
+        if (!kind) continue;
+        if (f.bytes > capFor(kind, limits)) {
+          skipped.push(`${f.path} (too large)`);
+          continue;
+        }
+        if (f.bytes > budget) {
+          skipped.push(`${f.path} (search budget of ${SEARCH_BYTES_BUDGET / 1_000_000} MB reached)`);
+          continue;
+        }
+        let doc: LoadedDoc;
+        try {
+          doc = await loadDoc(reader, f.path, limits);
+        } catch (err) {
+          if (!listing.isDir) throw err;
+          skipped.push(`${f.path} (${err instanceof Error ? err.message : String(err)})`);
+          continue;
+        }
+        budget -= f.bytes;
         files++;
-        for (const u of unitsOf(doc)) units.push({ ...u, tokens: mode === "bm25" ? tokenize(u.text) : [] });
-      } catch (err) {
-        if (!listing.isDir) throw err;
-        skipped.push(`${f.path} (${err instanceof Error ? err.message : String(err)})`);
+        for (const u of passagesOf(doc)) {
+          if (N >= MAX_PASSAGES) {
+            notes.push(`Stopped after ${MAX_PASSAGES} passages.`);
+            stop = true;
+            break;
+          }
+          N++;
+          if (runner) {
+            const r = await runner.run(u.text);
+            if (r.count) cands.push({ file: u.file, page: u.page, line: u.line, count: r.count, snippet: snippetAround(u.text, r.first) });
+            if (cands.length > 20_000) {
+              cands.sort((a, b) => (b.count ?? 0) - (a.count ?? 0));
+              cands.length = 5000;
+            }
+          } else {
+            const toks = tokenize(u.text);
+            totalLen += toks.length;
+            const tf = new Map<string, number>();
+            for (const t of toks) if (terms.includes(t)) tf.set(t, (tf.get(t) ?? 0) + 1);
+            if (tf.size === 0) continue;
+            for (const t of tf.keys()) df.set(t, (df.get(t) ?? 0) + 1);
+            const folded = fold(u.text);
+            const at = terms.map((t) => folded.indexOf(t)).filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? 0;
+            cands.push({ file: u.file, page: u.page, line: u.line, len: toks.length, tf, snippet: snippetAround(u.text, at) });
+          }
+        }
       }
+    } finally {
+      runner?.close();
     }
+    if (skipped.some((s) => s.includes("search budget"))) notes.push(`Search budget of ${SEARCH_BYTES_BUDGET / 1_000_000} MB reached: narrow the folder.`);
 
-    type Hit = { file: string; page?: number; line?: number; score: number; snippet: string };
-    const hits: Hit[] = [];
-    if (re) {
-      for (const u of units) {
-        re.lastIndex = 0;
-        let count = 0;
-        let first = -1;
-        let m: RegExpExecArray | null;
-        while ((m = re.exec(u.text)) !== null) {
-          if (first < 0) first = m.index;
-          count++;
-          if (m[0].length === 0) re.lastIndex++;
-          if (count >= 1000) break;
-        }
-        if (count) hits.push({ file: u.file, page: u.page, line: u.line, score: count, snippet: snippetAround(u.text, first) });
+    const avgLen = totalLen / (N || 1) || 1;
+    const scored = cands.map((c) => {
+      if (c.count !== undefined) return { c, score: c.count };
+      let score = 0;
+      for (const [t, f] of c.tf!) {
+        const n = df.get(t) ?? 0;
+        const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
+        score += (idf * (f * 2.5)) / (f + 1.5 * (0.25 + (0.75 * c.len!) / avgLen));
       }
-    } else {
-      const terms = [...new Set(tokenize(query))];
-      if (terms.length === 0) throw new Error("`query` has no searchable words.");
-      const N = units.length || 1;
-      const avgLen = units.reduce((n, u) => n + u.tokens.length, 0) / N || 1;
-      const df = new Map<string, number>();
-      for (const u of units) {
-        const seen = new Set(u.tokens);
-        for (const t of terms) if (seen.has(t)) df.set(t, (df.get(t) ?? 0) + 1);
-      }
-      for (const u of units) {
-        const tf = new Map<string, number>();
-        for (const t of u.tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
-        let score = 0;
-        for (const t of terms) {
-          const f = tf.get(t);
-          if (!f) continue;
-          const n = df.get(t) ?? 0;
-          const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
-          score += (idf * (f * 2.5)) / (f + 1.5 * (0.25 + (0.75 * u.tokens.length) / avgLen));
-        }
-        if (score > 0) {
-          const folded = fold(u.text);
-          const at = terms.map((t) => folded.indexOf(t)).filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? 0;
-          hits.push({ file: u.file, page: u.page, line: u.line, score: Math.round(score * 1000) / 1000, snippet: snippetAround(u.text, at) });
-        }
-      }
-    }
-    hits.sort((a, b) => b.score - a.score);
+      return { c, score: Math.round(score * 1000) / 1000 };
+    });
+    scored.sort((a, b) => b.score - a.score);
     return JSON.stringify({
       query,
       mode,
-      searched: { files, passages: units.length },
-      ...(listing.truncated ? { note: `Folder has more than ${MAX_FILES} files; only the first ${MAX_FILES} were searched.` } : {}),
-      ...(skipped.length ? { skipped: skipped.slice(0, 10) } : {}),
-      results: hits.slice(0, k).map((h) => ({ file: h.file, ...(h.page !== undefined && h.line === undefined ? { page: h.page } : {}), ...(h.line !== undefined ? { line: h.line } : {}), score: h.score, snippet: h.snippet })),
-      total_hits: hits.length,
+      searched: { files, passages: N },
+      ...(notes.length ? { note: notes.join(" ") } : {}),
+      ...(skipped.length ? { skipped: skipped.slice(0, 10), ...(skipped.length > 10 ? { skipped_total: skipped.length } : {}) } : {}),
+      results: scored.slice(0, k).map(({ c, score }) => ({
+        file: c.file,
+        ...(c.page !== undefined && c.line === undefined ? { page: c.page } : {}),
+        ...(c.line !== undefined ? { line: c.line } : {}),
+        score,
+        snippet: c.snippet,
+      })),
+      total_hits: scored.length,
     });
   },
 };
@@ -425,7 +481,7 @@ export const docReadTool: McpTool = {
     if (!path) throw new Error("`path` is required.");
     const limits = limitsOf(env);
     const length = Math.min(Math.max(1, Math.floor(Number(args.length ?? READ_DEFAULT)) || READ_DEFAULT), READ_MAX);
-    const doc = await loadDoc(reader, path, limits.localFileBytes);
+    const doc = await loadDoc(reader, path, limits);
     const hasPages = typeof args.pages === "string" && args.pages.trim() !== "";
     const hasSection = typeof args.section === "string" && args.section.trim() !== "";
     if (hasPages && hasSection) throw new Error("Use only one of `pages` and `section`.");

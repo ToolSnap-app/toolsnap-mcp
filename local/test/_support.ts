@@ -5,7 +5,7 @@ import { mkdtemp, realpath } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const here = path.dirname(fileURLToPath(import.meta.url));
 export const repo = path.resolve(here, "../..");
@@ -41,7 +41,7 @@ export interface Client {
 
 export function startClient(
   args: string[],
-  opts: { nodeArgs?: string[]; cwd?: string; roots?: string[]; script?: string } = {},
+  opts: { nodeArgs?: string[]; cwd?: string; roots?: string[]; rootUris?: string[]; noRootsReply?: boolean; script?: string } = {},
 ): Client {
   const child = spawn(process.execPath, [...(opts.nodeArgs ?? []), opts.script ?? BUNDLE, ...args], { cwd: opts.cwd ?? repo, stdio: ["pipe", "pipe", "pipe"] });
   const stderr: string[] = [];
@@ -51,7 +51,9 @@ export function startClient(
   rl.on("line", (line) => {
     const msg = JSON.parse(line); // stdout must be pure JSON-RPC
     if (msg.method === "roots/list") {
-      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { roots: (opts.roots ?? []).map((r) => ({ uri: "file://" + (r.startsWith("/") ? "" : "/") + r.replace(/\\/g, "/"), name: "r" })) } }) + "\n");
+      if (opts.noRootsReply) return;
+      const uris = opts.rootUris ?? (opts.roots ?? []).map((r) => pathToFileURL(r).href);
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { roots: uris.map((uri) => ({ uri, name: "r" })) } }) + "\n");
       return;
     }
     waiting.get(msg.id)?.(msg);

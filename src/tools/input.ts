@@ -28,7 +28,10 @@ export interface LocalReader {
    * Optional: the readable files under a folder (recursive, no hidden
    * entries), for doc_search. A file path lists itself.
    */
-  list?(path: string, opts: { maxFiles: number }): Promise<{ files: { path: string; bytes: number }[]; truncated: boolean; isDir: boolean }>;
+  list?(
+    path: string,
+    opts: { maxFiles: number; accept?: (path: string) => boolean },
+  ): Promise<{ files: { path: string; bytes: number }[]; truncated: boolean; isDir: boolean; skipped: string[] }>;
 }
 
 export interface InputLimits {
@@ -48,6 +51,8 @@ export interface InputLimits {
   htmlTableUrlBytes: number;
   /** Any tool: a file read through `path` (only with a localReader). */
   localFileBytes: number;
+  /** pdf_text_extract: a PDF read through `path`. The companion raises it above localFileBytes. */
+  localPdfBytes: number;
 }
 
 export const DEFAULT_LIMITS: Readonly<InputLimits> = Object.freeze({
@@ -59,12 +64,21 @@ export const DEFAULT_LIMITS: Readonly<InputLimits> = Object.freeze({
   jsonXlUrlBytes: 25_000_000,
   htmlTableUrlBytes: 3 * 1024 * 1024,
   localFileBytes: 20_000_000,
+  localPdfBytes: 20_000_000,
 });
 
 /** The optional parts of an env that the file tools read. */
 export interface InputEnv {
   localReader?: LocalReader;
+  /** doc_search regex mode: runs a pattern against texts off the main thread, with a time limit. */
+  regexRunner?: () => RegexRunner;
   limits?: Partial<InputLimits>;
+}
+
+/** One regex search: `run` per text, `close` at the end. Throws if a text takes too long. */
+export interface RegexRunner {
+  run(text: string): Promise<{ count: number; first: number }>;
+  close(): void;
 }
 
 export function limitsOf(env: unknown): InputLimits {
@@ -107,6 +121,8 @@ export interface InputSpec {
   inline: string;
   /** False for URL-only tools (the _xl tiers). Default true. */
   allowInline?: boolean;
+  /** Which limit caps a file read through `path`. Default localFileBytes. */
+  fileLimit?: "localFileBytes" | "localPdfBytes";
   /** Whether `path` is accepted. Default true. */
   allowPath?: boolean;
   /**
@@ -161,7 +177,7 @@ export async function loadInput(
     }
     const path = args.path as string;
     if (spec.stream && reader.stream) return { kind: "stream", path, stream: await reader.stream(path) };
-    const bytes = await reader.read(path, { maxBytes: limitsOf(env).localFileBytes });
+    const bytes = await reader.read(path, { maxBytes: limitsOf(env)[spec.fileLimit ?? "localFileBytes"] });
     return { kind: "file", path, bytes };
   }
   if (hasPath && !hasUrl && !hasInline) throw localPathError();

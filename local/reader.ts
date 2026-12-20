@@ -1,30 +1,69 @@
 // The companion's LocalReader: reads files only inside the allowed folders
-// (roots). Every path is resolved with realpath BEFORE the check, so `..` and
-// symbolic links that point outside a root are refused. Read-only.
+// (roots). Every path is checked lexically first (no UNC or device paths),
+// then resolved with realpath BEFORE the root check, so `..` and symbolic
+// links that point outside a root are refused. Only regular files are opened.
+// Hidden files and key files are not readable unless --allow-hidden is given.
+// Read-only.
+//
+// Known limit: between the checks and the open() a file can be swapped for a
+// link by another process on the machine (check-then-open race). The agent
+// cannot do it with these tools alone; O_NOFOLLOW narrows the window.
 
+import { constants } from "node:fs";
 import { open, readdir, realpath, stat } from "node:fs/promises";
-import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import os from "node:os";
 import path from "node:path";
 import type { LocalReader } from "../src/tools/input.js";
 
+export const NO_ROOTS_MESSAGE =
+  "No folder is shared with the ToolSnap companion, so nothing can be read or written. " +
+  'Add --root <folder> to the server command (for example "args": ["--offline", "--root", "/path/to/folder"]), ' +
+  "or share a folder from your MCP client (roots).";
+
+function outside(p: string): Error {
+  return new Error(`Path outside the allowed folders: ${p}. The companion only reads inside the folders it was given (--root or the client's roots).`);
+}
+
+/**
+ * Lexical refusal, before any call that touches the file system: a UNC path
+ * (\\host\share), a \\?\ or \\.\ path would make Windows open a network or
+ * device connection just to resolve it.
+ */
+export function forbiddenPath(p: string): string | null {
+  if (p.includes("\0")) return "The path contains a NUL byte.";
+  if (/^\\\\/.test(p) || (process.platform === "win32" && /^\/\//.test(p))) {
+    return "Network (UNC) and device paths are not allowed. Use a local folder path.";
+  }
+  return null;
+}
+
+const SENSITIVE_NAME = /(\.pem|\.key)$|^id_rsa|^id_ed25519/i;
+
+/** True when a path relative to a root has a hidden component or is a key file. */
+export function hiddenViolation(relPath: string): boolean {
+  const segs = relPath.split(/[\\/]/).filter(Boolean);
+  if (segs.some((s) => s.startsWith("."))) return true;
+  return SENSITIVE_NAME.test(segs[segs.length - 1] ?? "");
+}
+
+export interface GuardOptions {
+  cwd?: string;
+  allowHidden?: boolean;
+}
+
 export class RootsGuard {
-  private fixed: string[];
   private announced: string[] = [];
-  constructor(fixedRoots: string[], private cwd: string = process.cwd()) {
-    this.fixed = fixedRoots;
+  private cwd: string;
+  readonly allowHidden: boolean;
+  constructor(private explicit: string[], opts: GuardOptions = {}) {
+    this.cwd = opts.cwd ?? process.cwd();
+    this.allowHidden = opts.allowHidden === true;
   }
 
-  /** Roots the MCP client announced (replaces the previous announcement). */
+  /** Roots the MCP client announced. Ignored whenever --root was given. */
   setAnnounced(roots: string[]): void {
     this.announced = roots;
-  }
-
-  /** The roots in force: --root plus the client's; the working directory if none. */
-  roots(): string[] {
-    const all = [...this.fixed, ...this.announced];
-    return all.length ? all : [this.cwd];
   }
 
   expand(p: string): string {
@@ -33,15 +72,38 @@ export class RootsGuard {
     return p;
   }
 
-  private async realRoots(): Promise<string[]> {
-    const out: string[] = [];
-    for (const r of this.roots()) {
-      try {
-        out.push(await realpath(path.resolve(this.cwd, this.expand(r))));
-      } catch {
-        // A root that does not exist grants nothing.
+  private async resolveRoot(r: string): Promise<{ raw: string; real: string } | null> {
+    if (forbiddenPath(r)) return null;
+    const raw = path.resolve(this.cwd, this.expand(r));
+    try {
+      return { raw, real: await realpath(raw) };
+    } catch {
+      return null; // a root that does not exist grants nothing
+    }
+  }
+
+  /**
+   * The roots in force. With --root, only those (the client's are ignored).
+   * Otherwise the client's, minus the filesystem root, a drive root and the
+   * home folder. Never the working directory. Throws when there are none.
+   */
+  async roots(): Promise<{ raw: string; real: string }[]> {
+    const out: { raw: string; real: string }[] = [];
+    if (this.explicit.length) {
+      for (const r of this.explicit) {
+        const x = await this.resolveRoot(r);
+        if (x) out.push(x);
+      }
+    } else {
+      const home = await realpath(os.homedir()).catch(() => os.homedir());
+      for (const r of this.announced) {
+        const x = await this.resolveRoot(r);
+        if (!x) continue;
+        if (path.parse(x.real).root === x.real || x.real === home) continue;
+        out.push(x);
       }
     }
+    if (out.length === 0) throw new Error(NO_ROOTS_MESSAGE);
     return out;
   }
 
@@ -51,43 +113,65 @@ export class RootsGuard {
     return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
   }
 
-  /** realpath of an existing path, which must be inside a root. */
+  /** realpath of an existing path, which must be inside a root and not hidden. */
   async resolveExisting(p: string): Promise<string> {
+    const bad = forbiddenPath(p);
+    if (bad) throw new Error(bad);
+    const roots = await this.roots();
     const abs = path.resolve(this.cwd, this.expand(p));
     let real: string;
     try {
       real = await realpath(abs);
     } catch {
       // Do not reveal whether something exists outside the roots.
-      const roots = await this.realRoots();
-      if (!roots.some((r) => RootsGuard.within(path.resolve(abs), r))) throw outside(p);
+      if (!roots.some((r) => RootsGuard.within(abs, r.raw) || RootsGuard.within(abs, r.real))) throw outside(p);
       throw new Error(`File not found: ${p}`);
     }
-    if (!(await this.realRoots()).some((r) => RootsGuard.within(real, r))) throw outside(p);
+    const root = roots.find((r) => RootsGuard.within(real, r.real));
+    if (!root) throw outside(p);
+    if (!this.allowHidden) {
+      const deny =
+        hiddenViolation(path.relative(root.real, real)) ||
+        (roots.some((r) => RootsGuard.within(abs, r.raw)) && hiddenViolation(path.relative(roots.find((r) => RootsGuard.within(abs, r.raw))!.raw, abs)));
+      if (deny) {
+        throw new Error(`Refusing to read ${p}: hidden files and key files are off limits. Start the companion with --allow-hidden to read them.`);
+      }
+    }
     return real;
   }
 
-  /** Like resolveExisting, but also returns the root the path is under. */
+  /** The real root that contains `real` (a realpath). */
   async rootOf(real: string): Promise<string> {
-    for (const r of await this.realRoots()) if (RootsGuard.within(real, r)) return r;
+    for (const r of await this.roots()) if (RootsGuard.within(real, r.real)) return r.real;
     throw outside(real);
   }
 }
 
-function outside(p: string): Error {
-  return new Error(`Path outside the allowed folders: ${p}. The companion only reads inside the folders your client shares (or --root).`);
+const notRegular = (p: string) => new Error(`Not a regular file: ${p}. Only regular files are read (no pipes, devices or folders).`);
+
+/** open() that cannot block on a pipe and does not follow a final link. */
+async function openRegular(real: string, p: string) {
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const fh = await open(real, flags);
+  const st = await fh.stat();
+  if (!st.isFile()) {
+    await fh.close();
+    throw notRegular(p);
+  }
+  return { fh, st };
 }
 
-const isHidden = (name: string) => name.startsWith(".");
+const MAX_DEPTH = 12;
+const MAX_VISITED = 20_000;
 
 export function makeReader(guard: RootsGuard): LocalReader {
   return {
     async read(p, { maxBytes }) {
       const real = await guard.resolveExisting(p);
-      const fh = await open(real, "r");
+      // stat first: open() on a pipe would wait for a writer.
+      if (!(await stat(real)).isFile()) throw notRegular(p);
+      const { fh, st } = await openRegular(real, p);
       try {
-        const st = await fh.stat();
-        if (!st.isFile()) throw new Error(`Not a regular file: ${p}`);
         if (st.size > maxBytes) {
           throw new Error(`File too large: ${st.size} bytes (max ${maxBytes} for this tool).`);
         }
@@ -106,37 +190,60 @@ export function makeReader(guard: RootsGuard): LocalReader {
 
     async stream(p) {
       const real = await guard.resolveExisting(p);
-      const st = await stat(real);
-      if (!st.isFile()) throw new Error(`Not a regular file: ${p}`);
-      return Readable.toWeb(createReadStream(real, { highWaterMark: 256 * 1024 })) as unknown as ReadableStream<Uint8Array>;
+      if (!(await stat(real)).isFile()) throw notRegular(p);
+      const { fh } = await openRegular(real, p);
+      return Readable.toWeb(fh.createReadStream({ highWaterMark: 256 * 1024 })) as unknown as ReadableStream<Uint8Array>;
     },
 
-    async list(p, { maxFiles }) {
+    async list(p, { maxFiles, accept }) {
       const real = await guard.resolveExisting(p);
       const st = await stat(real);
-      if (st.isFile()) return { files: [{ path: real, bytes: st.size }], truncated: false, isDir: false };
-      if (!st.isDirectory()) throw new Error(`Not a file or folder: ${p}`);
+      if (st.isFile()) return { files: [{ path: real, bytes: st.size }], truncated: false, isDir: false, skipped: [] };
+      if (!st.isDirectory()) throw notRegular(p);
       const files: { path: string; bytes: number }[] = [];
-      let truncated = false;
-      const walk = async (dir: string): Promise<void> => {
-        const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+      const skipped: string[] = [];
+      let truncated = false; // stop: too many files or entries
+      let tooDeep = false; // keep going, but say part was not searched
+      let visited = 0;
+      const walk = async (dir: string, depth: number): Promise<void> => {
+        let entries;
+        try {
+          entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+        } catch (err) {
+          skipped.push(`${dir} (${(err as NodeJS.ErrnoException).code ?? "unreadable"})`);
+          return;
+        }
         for (const e of entries) {
           if (truncated) return;
-          if (isHidden(e.name)) continue;
+          if (++visited > MAX_VISITED) {
+            truncated = true;
+            return;
+          }
+          if (!guard.allowHidden && hiddenViolation(e.name)) continue;
           const full = path.join(dir, e.name);
           // Symbolic links are not followed while walking: a link could lead out of the roots.
-          if (e.isDirectory()) await walk(full);
-          else if (e.isFile()) {
+          if (e.isDirectory()) {
+            if (depth >= MAX_DEPTH) {
+              tooDeep = true;
+              continue;
+            }
+            await walk(full, depth + 1);
+          } else if (e.isFile()) {
+            if (accept && !accept(full)) continue;
             if (files.length >= maxFiles) {
               truncated = true;
               return;
             }
-            files.push({ path: full, bytes: (await stat(full)).size });
+            try {
+              files.push({ path: full, bytes: (await stat(full)).size });
+            } catch {
+              skipped.push(`${full} (unreadable)`);
+            }
           }
         }
       };
-      await walk(real);
-      return { files, truncated, isDir: true };
+      await walk(real, 0);
+      return { files, truncated: truncated || tooDeep, isDir: true, skipped };
     },
   };
 }

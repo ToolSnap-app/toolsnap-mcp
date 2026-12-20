@@ -13,7 +13,7 @@
 // is 0644; a replaced file keeps its mode.
 
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, lstat, mkdir, open, realpath, rename, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { RootsGuard as Guard, hiddenViolation, type RootsGuard } from "./reader.js";
 
@@ -50,18 +50,71 @@ export function outputComponents(target: string): string[] {
   return segs;
 }
 
-/** The output folder (created if missing), as a real path inside a root. */
+/** Files and bytes one companion process may write through output_path. */
+export const SESSION_MAX_FILES = 1000;
+export const SESSION_MAX_BYTES = 1_000_000_000;
+export interface WriteQuota {
+  files: number;
+  bytes: number;
+}
+export const newQuota = (): WriteQuota => ({ files: 0, bytes: 0 });
+
+/**
+ * Walk from `base` (a real directory) through `parts`, one component at a
+ * time: each one must be a real directory, never a symbolic link or a file.
+ * A missing one is created (not recursively) and checked again. Nothing is
+ * created before the component above it has been checked, so a link inside
+ * the chain can never make us create folders somewhere else.
+ */
+async function walkFolders(base: string, parts: string[], label: string, create: boolean): Promise<string> {
+  let cur = base;
+  for (const part of parts) {
+    const next = path.join(cur, part);
+    let st = await lstat(next).catch(() => null);
+    if (!st && create) {
+      try {
+        await mkdir(next); // one level, never recursive
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== "EEXIST") throw new Error(`Cannot create the ${label} ${next} (${code ?? "error"}). Check that the shared folder is writable, or pass --out-dir to a writable folder inside it.`);
+      }
+      st = await lstat(next).catch(() => null);
+    }
+    if (!st) throw new Error(`The ${label} ${next} does not exist.`);
+    if (st.isSymbolicLink()) throw new Error(`The ${label} ${next} is a symbolic link; refusing to write through it. Remove the link or pass --out-dir to a real folder.`);
+    if (!st.isDirectory()) throw new Error(`The ${label} ${next} is a file, not a folder. Remove it or pass --out-dir to another folder.`);
+    cur = next;
+  }
+  return cur;
+}
+
+/**
+ * The output folder: toolsnap-out/ in the first root, or --out-dir (inside a
+ * root, and not a root itself). Every component from the root down must be a
+ * real folder, never a link: a repository cannot redirect the output by
+ * shipping its own `toolsnap-out -> .`.
+ */
 async function outputFolder(guard: RootsGuard, outDir: string | undefined): Promise<string> {
   const roots = await guard.roots();
-  const wanted = outDir ? guard.lexical(outDir) : path.join(roots[0].real, OUTPUT_DIR_NAME);
-  const root = roots.find((r) => Guard.within(wanted, r.raw) || Guard.within(wanted, r.real));
-  if (!root) throw new Error(`The output folder ${wanted} is not inside a shared folder. Pass an --out-dir inside one of them.`);
-  await mkdir(wanted, { recursive: true });
-  const real = await realpath(wanted);
-  const rootReal = roots.find((r) => Guard.within(real, r.real));
-  if (!rootReal) throw new Error(`The output folder ${wanted} leads outside the shared folders.`);
-  if (hiddenViolation(path.relative(rootReal.real, real))) throw new Error(`The output folder ${wanted} may not be hidden.`);
-  return real;
+  let root = roots[0];
+  let parts = [OUTPUT_DIR_NAME];
+  if (outDir) {
+    const wanted = guard.lexical(outDir);
+    const hit = roots.find((r) => Guard.within(wanted, r.raw) || Guard.within(wanted, r.real));
+    if (!hit) throw new Error(`The output folder ${wanted} is not inside a shared folder. Pass an --out-dir inside one of them.`);
+    root = hit;
+    const rel = Guard.within(wanted, hit.real) ? path.relative(hit.real, wanted) : path.relative(hit.raw, wanted);
+    if (rel === "") throw new Error(`--out-dir ${outDir} is a shared folder itself. Use a subfolder of it, such as ${path.join(outDir, OUTPUT_DIR_NAME)}.`);
+    parts = rel.split(path.sep).filter(Boolean);
+  }
+  if (hiddenViolation(parts.join(path.sep))) throw new Error("The output folder may not be hidden.");
+  return walkFolders(root.real, parts, "output folder", true);
+}
+
+/** True when --out-dir names one of the --root folders (checked at start). */
+export function outDirIsARoot(outDir: string, roots: string[], cwd: string): boolean {
+  const norm = (p: string) => path.resolve(cwd, p).replace(/[\\/]+$/, "");
+  return roots.some((r) => norm(r) === norm(outDir));
 }
 
 export async function writeOutput(
@@ -70,14 +123,18 @@ export async function writeOutput(
   target: string,
   text: string,
   overwrite: boolean,
+  quota: WriteQuota = newQuota(),
 ): Promise<string> {
   const segs = outputComponents(target);
+  const data = Buffer.from(text, "utf8");
+  if (quota.files + 1 > SESSION_MAX_FILES || quota.bytes + data.byteLength > SESSION_MAX_BYTES) {
+    throw new Error(
+      `output_path limit reached for this session: at most ${SESSION_MAX_FILES} files or ${SESSION_MAX_BYTES / 1_000_000_000} GB (written so far: ${quota.files} files, ${(quota.bytes / 1_000_000).toFixed(1)} MB). Restart the companion to reset it.`,
+    );
+  }
   const folder = await outputFolder(guard, outDir);
-  const parentWanted = path.join(folder, ...segs.slice(0, -1));
-  await mkdir(parentWanted, { recursive: true });
-  const parent = await realpath(parentWanted);
-  // A subfolder that is a link must not lead out of the output folder.
-  if (!Guard.within(parent, folder)) throw new Error("output_path leads outside the output folder.");
+  // Subfolders of output_path: same walk, inside the output folder only.
+  const parent = await walkFolders(folder, segs.slice(0, -1), "output subfolder", true);
   const dest = path.join(parent, segs[segs.length - 1]);
 
   let existing: Awaited<ReturnType<typeof lstat>> | null = null;
@@ -92,7 +149,6 @@ export async function writeOutput(
     if (!overwrite) throw new Error(`output_path already exists: ${target}. Pass overwrite: true to replace it.`);
   }
 
-  const data = Buffer.from(text, "utf8");
   if (!existing) {
     // 'wx' fails if the file appeared in the meantime.
     const fh = await open(dest, "wx", 0o644).catch((e: NodeJS.ErrnoException) => {
@@ -122,6 +178,8 @@ export async function writeOutput(
     }
   }
 
+  quota.files += 1;
+  quota.bytes += data.byteLength;
   return JSON.stringify({
     path: dest,
     bytes: data.byteLength,

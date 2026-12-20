@@ -4,6 +4,7 @@
 
 import { createInterface } from "node:readline";
 import { createServer } from "./server.js";
+import { outDirIsARoot } from "./output.js";
 import { VERSION } from "./version.js";
 
 const USAGE = `toolsnap ${VERSION}: ToolSnap local companion (MCP server over stdio)
@@ -53,6 +54,11 @@ async function main(): Promise<void> {
   if (args.help) return void process.stdout.write(USAGE);
   if (args.error || !args.offline) {
     process.stderr.write((args.error ? args.error + "\n" : "") + (args.offline ? "" : "This release only runs with --offline (forwarding to mcp.toolsnap.app comes later).\n") + "\n" + USAGE);
+    process.exit(2);
+  }
+
+  if (args.outDir && outDirIsARoot(args.outDir, args.roots, process.cwd())) {
+    process.stderr.write(`--out-dir ${args.outDir} is also a --root. The output folder must be a subfolder (for example ${args.outDir}/toolsnap-out), so that results never land next to the project's own files.\n`);
     process.exit(2);
   }
 

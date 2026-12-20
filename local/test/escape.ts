@@ -28,7 +28,7 @@ const ok = await c.tool("csv_query", { path: path.join(root, "ok.csv") });
 check(!ok.isError && ok.text.includes('"a": "1"'), "a file inside the root is read");
 
 const rel = await c.tool("csv_query", { path: "ok.csv" });
-check(!rel.isError, "a relative path resolves against the working directory");
+check(!rel.isError, "a relative path resolves against the root");
 
 if (linked) {
   const r = await c.tool("csv_query", { path: path.join(root, "link.csv") });

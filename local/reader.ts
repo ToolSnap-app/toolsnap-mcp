@@ -156,6 +156,32 @@ export class RootsGuard {
     return out;
   }
 
+  /**
+   * Where `p` points. An absolute path (or ~) is taken as it is. A relative
+   * one is resolved against the roots, never against the working directory:
+   * with one root, against it; with several, against the first in which the
+   * file exists, and if none has it the error lists them.
+   */
+  private async locate(p: string, roots: { raw: string; real: string }[]): Promise<{ abs: string; real?: string }> {
+    const expanded = this.expand(p);
+    if (/^[A-Za-z]:(?![\\/])/.test(expanded)) {
+      throw new Error(`Drive-relative paths such as ${p} are not allowed. Use a full path or one relative to the shared folder.`);
+    }
+    if (path.isAbsolute(expanded)) return { abs: checkLocalPath(expanded, path, this.cwd) };
+    const tried: string[] = [];
+    for (const r of roots) {
+      const abs = checkLocalPath(expanded, path, r.raw);
+      tried.push(r.raw);
+      try {
+        return { abs, real: await realpath(abs) };
+      } catch {
+        // not in this root
+      }
+    }
+    if (roots.length === 1) return { abs: checkLocalPath(expanded, path, roots[0].raw) };
+    throw new Error(`File not found in any shared folder: ${p}. Relative paths are looked up in: ${tried.join(", ")}.`);
+  }
+
   /** True when `real` (already a realpath) is a root or inside one. */
   static within(real: string, root: string): boolean {
     const rel = path.relative(root, real);
@@ -164,15 +190,18 @@ export class RootsGuard {
 
   /** realpath of an existing path, which must be inside a root and not hidden. */
   async resolveExisting(p: string): Promise<string> {
-    const abs = this.lexical(p);
     const roots = await this.roots();
+    const { abs, real: found } = await this.locate(p, roots);
     let real: string;
-    try {
-      real = await realpath(abs);
-    } catch {
-      // Do not reveal whether something exists outside the roots.
-      if (!roots.some((r) => RootsGuard.within(abs, r.raw) || RootsGuard.within(abs, r.real))) throw outside(p);
-      throw new Error(`File not found: ${p}`);
+    if (found) real = found;
+    else {
+      try {
+        real = await realpath(abs);
+      } catch {
+        // Do not reveal whether something exists outside the roots.
+        if (!roots.some((r) => RootsGuard.within(abs, r.raw) || RootsGuard.within(abs, r.real))) throw outside(p);
+        throw new Error(`File not found: ${p}`);
+      }
     }
     const root = roots.find((r) => RootsGuard.within(real, r.real));
     if (!root) throw outside(p);

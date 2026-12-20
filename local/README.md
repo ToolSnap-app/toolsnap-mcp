@@ -24,13 +24,17 @@ node local/dist/toolsnap.mjs --offline [--root <folder>]... [--out-dir <folder>]
 
 - **With `--root`:** only those folders. The folders the MCP client shares are ignored.
 - **Without `--root`:** only the folders the client shares (`roots`), except a folder that holds your home folder and anything one level or less below `/` or a drive root (`/Users`, `/private`, `C:\Users`). If the client shares none, or does not answer, every tool answers with an error that says to pass `--root`; if it shared folders and they were all refused, the error names each one and why. The working directory is never used on its own.
+- A relative path is looked up in the shared folders, never in the working directory: with one folder, against it; with several, in the first that has the file (if none has it, the error lists them).
 - Paths are checked as text first: anything that starts with two separators in any mix (`\\host\share`, `//host/share`, `/\host\share`, `\\?\`, `\\.\`) is refused, before and after resolving it, so Windows never opens a network connection to resolve one. Then they are resolved with `realpath`: `..` and symbolic links that lead out are refused.
 - Only regular files are opened (no pipes, devices or folders), without following a final link where the system allows it.
 - Hidden files and folders (`.env`, `.git/`…) and key files (`id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`, `*.kdbx`) are not read unless you start it with `--allow-hidden`.
 
 ## Where it may write
 
-Only `output_path` writes, and only inside one output folder: `toolsnap-out/` in the first shared folder, or the folder you give with `--out-dir` (it must be inside a shared folder). The folder is created when first needed.
+Only `output_path` writes, and only inside one output folder: `toolsnap-out/` in the first shared folder, or the folder you give with `--out-dir` (inside a shared folder, and not the shared folder itself). The folder is created when first needed, one level at a time.
+
+- Every folder from the shared folder down to the output folder, and every subfolder of `output_path`, must be a real folder: a symbolic link anywhere on that way is refused, so a repository cannot redirect the output by shipping its own `toolsnap-out` link. Nothing is created before the folder above it has been checked.
+- At most 1,000 files or 1 GB per session.
 
 - `output_path` is a name **relative to that folder**, such as `results/rows.csv`. Absolute paths and `..` are refused: the agent cannot choose where the folder is.
 - Each part of the name uses only ASCII letters, digits, `.`, `_` and `-`, does not start or end with a dot and has at most 100 characters; Windows device names (`CON`, `NUL.txt`…) are refused.

@@ -14,7 +14,7 @@ import { annotationsFor, titleFor } from "../src/tools/annotations.js";
 import { PATH_SCHEMA_PROPERTY, PATH_TOOLS, type InputEnv } from "../src/tools/input.js";
 import { RootsGuard, makeReader, type AnnouncedRoot } from "./reader.js";
 import { makeRegexRunner } from "./regex-runner.js";
-import { writeOutput } from "./output.js";
+import { newQuota, writeOutput } from "./output.js";
 import { VERSION } from "./version.js";
 
 /** Files loaded whole (JSON, HTML, text) stop here; CSV streams with no cap. */
@@ -92,6 +92,7 @@ export function createServer(opts: ServerOptions) {
     regexRunner: () => makeRegexRunner(regexPattern),
   };
   const byName = new Map(localTools().map((t) => [t.name, t]));
+  const quota = newQuota();
   const defs = localTools().map(definition);
 
   let clientHasRoots = false;
@@ -140,7 +141,7 @@ export function createServer(opts: ServerOptions) {
       await guard.roots();
       const result = tool.runWithEnv ? await tool.runWithEnv(rest, env) : await tool.run(rest);
       if (typeof output_path === "string" && output_path) {
-        return text(await writeOutput(guard, opts.outDir, output_path, result, overwrite === true));
+        return text(await writeOutput(guard, opts.outDir, output_path, result, overwrite === true, quota));
       }
       return text(result);
     } catch (err) {

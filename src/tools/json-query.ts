@@ -1,11 +1,12 @@
 import type { McpTool } from "../mcp/types.js";
 import type { Env } from "../index.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv } from "./safe-fetch.js";
+import { loadInput, limitsOf, fileText, PATH_SCHEMA_PROPERTY } from "./input.js";
 
 const FETCH_TIMEOUT_MS = 10_000;
-const MAX_JSON_BYTES = 5_000_000; // 5 MB
+// Byte caps (5 MB free, 25 MB xl, buffered: JSON needs the whole doc) come
+// from env.limits: see input.ts.
 const XL_FETCH_TIMEOUT_MS = 30_000;
-const XL_MAX_JSON_BYTES = 25_000_000; // 25 MB — buffered (JSON needs the whole doc to parse), bounded by Worker RAM.
 
 // ---------------------------------------------------------------------------
 // JSONPath-lite evaluator
@@ -384,17 +385,17 @@ async function runJsonQuery(args: Record<string, unknown>, opts: JsonQueryEngine
     throw new Error("`query` is required. Use `$` to return the whole document, or e.g. `$.items[*].name`.");
   }
 
-  const hasUrl = typeof args.url === "string" && (args.url as string).length > 0;
-  const hasJson = opts.allowInline && typeof args.json === "string" && (args.json as string).length > 0;
-
-  if (!hasUrl && !hasJson) {
-    throw new Error(opts.allowInline ? "Provide either `url` or `json`." : "`url` is required.");
-  }
-  if (hasUrl && hasJson) throw new Error("Provide either `url` or `json`, not both.");
+  // URL-only tiers (json_query_xl) take no inline text and no local path.
+  const input = await loadInput(args as Record<string, unknown>, filesEnv, {
+    inline: "json",
+    allowInline: opts.allowInline,
+    allowPath: opts.allowInline,
+  });
+  const hasUrl = input.kind === "url";
 
   let rawJson: string;
-  if (hasUrl) {
-    const url = args.url as string;
+  if (input.kind === "url") {
+    const url = input.url;
     const forwardHeaders = parseForwardHeaders(args.headers);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), opts.fetchTimeoutMs);
@@ -420,7 +421,7 @@ async function runJsonQuery(args: Record<string, unknown>, opts: JsonQueryEngine
     }
     rawJson = new TextDecoder().decode(buf);
   } else {
-    rawJson = args.json as string;
+    rawJson = input.kind === "inline" ? input.text : fileText(input);
   }
 
   let data: JSONValue;
@@ -498,6 +499,7 @@ export const jsonQueryTool: McpTool = {
     properties: {
       url: { type: "string", description: "JSON URL, max 5 MB. Not with json." },
       json: { type: "string", description: "Inline JSON text. Not with url." },
+      path: PATH_SCHEMA_PROPERTY,
       query: { type: "string", description: "Starts with $: '$.users[*].name', '$..price', '$.items[?(@.price<10)].id'. Filter ops: = != > >= < <= =~. '$' = whole document." },
       limit: { type: "number", description: "Default 100, max 1000. Above it: {results,total,returned}." },
       headers: HEADERS_SCHEMA_PROPERTY,
@@ -513,7 +515,7 @@ export const jsonQueryTool: McpTool = {
       {
         toolName: "json_query",
         allowInline: true,
-        maxBytes: MAX_JSON_BYTES,
+        maxBytes: limitsOf(env).jsonUrlBytes,
         fetchTimeoutMs: FETCH_TIMEOUT_MS,
         tooLargeHint:
           "Use `json_query_xl` (paid: $0.02/call or $0.01 prepaid, up to 25 MB) with the same url and query.",
@@ -546,7 +548,7 @@ export const jsonQueryXlTool: McpTool = {
       {
         toolName: "json_query_xl",
         allowInline: false,
-        maxBytes: XL_MAX_JSON_BYTES,
+        maxBytes: limitsOf(env).jsonXlUrlBytes,
         fetchTimeoutMs: XL_FETCH_TIMEOUT_MS,
         tooLargeHint: "This file exceeds even json_query_xl's 25 MB cap.",
       },

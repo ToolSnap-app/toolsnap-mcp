@@ -1,11 +1,11 @@
 import type { McpTool } from "../mcp/types.js";
 import { PdfDocument, Budget, PdfBudgetError, inflateCapped, Lexer, LATIN1, isDict, isName, isOp, isStr, isStream, type PdfDict, type PdfStream, type PdfValue } from "./pdf-objects.js";
 import { fontDecoder, RAW_DECODER, type FontDecoder } from "./pdf-fonts.js";
-import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv, httpUrlArgError } from "./safe-fetch.js";
+import { loadInput, limitsOf, PATH_SCHEMA_PROPERTY } from "./input.js";
+import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv } from "./safe-fetch.js";
 
 const FETCH_TIMEOUT_MS = 15_000;
-const MAX_PDF_BYTES = 20_000_000; // 20 MB — URL fetch cap
-const MAX_INLINE_PDF_BYTES = 5_000_000; // 5 MB decoded — inline base64 cap (matches csv/json inline)
+// Size caps (20 MB by URL, 5 MB inline) come from env.limits: see input.ts.
 const DEFAULT_MAX_CHARS = 20_000;
 const HARD_MAX_CHARS = 100_000;
 
@@ -1149,11 +1149,8 @@ export const pdfTextExtractTool: McpTool = {
     throw new Error("pdf_text_extract is env-aware and must be called via runWithEnv");
   },
   async runWithEnv(args, env) {
-    const hasUrl = typeof args.url === "string" && args.url.length > 0;
-    const hasData = typeof args.data === "string" && args.data.length > 0;
-
-    if (!hasUrl && !hasData) throw new Error("Provide either `url` or `data`.");
-    if (hasUrl && hasData) throw new Error("Provide either `url` or `data`, not both.");
+    const input = await loadInput(args, env, { inline: "data", checkUrlScheme: true });
+    const limits = limitsOf(env);
 
     const pages = args.pages !== undefined && args.pages !== null && String(args.pages).trim() !== ""
       ? parsePageSpec(String(args.pages))
@@ -1164,13 +1161,13 @@ export const pdfTextExtractTool: McpTool = {
 
     let buf: ArrayBuffer;
 
-    if (hasData) {
-      buf = decodeBase64Pdf(args.data as string, MAX_INLINE_PDF_BYTES);
+    if (input.kind === "inline") {
+      buf = decodeBase64Pdf(input.text, limits.pdfInlineBytes);
+    } else if (input.kind === "file") {
+      buf = new ArrayBuffer(input.bytes.byteLength);
+      new Uint8Array(buf).set(input.bytes);
     } else {
-      const url = args.url as string;
-      if (!url.startsWith("http://") && !url.startsWith("https://")) {
-        throw httpUrlArgError(url);
-      }
+      const url = input.url;
       const forwardHeaders = parseForwardHeaders(args.headers);
 
       const controller = new AbortController();
@@ -1196,8 +1193,8 @@ export const pdfTextExtractTool: McpTool = {
       }
 
       buf = await response.arrayBuffer();
-      if (buf.byteLength > MAX_PDF_BYTES) {
-        throw new Error(`PDF too large: ${buf.byteLength} bytes (max ${MAX_PDF_BYTES}).`);
+      if (buf.byteLength > limits.pdfUrlBytes) {
+        throw new Error(`PDF too large: ${buf.byteLength} bytes (max ${limits.pdfUrlBytes}).`);
       }
     }
 

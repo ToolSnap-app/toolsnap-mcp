@@ -1,0 +1,150 @@
+// Common entry point for the file tools (pdf_text_extract, csv_query,
+// json_query, html_to_markdown, html_table_extract): where their data comes
+// from, and how big it may be.
+//
+// A call names its data one of three ways:
+//   - `url`: fetched by the tool itself, as before (each tool keeps its own
+//     timeout, User-Agent and streaming), after the same http(s) check;
+//   - inline (`data`, `csv`, `json` or `html`): the argument as given;
+//   - `path`: a local file, read only when the host injected a `localReader`
+//     (the ToolSnap local companion). The Worker never has one, so there
+//     `path` is the local-file error with one more line.
+//
+// Size caps live in `env.limits`, defaulting to the values the Worker has
+// always used, so the Worker behaves exactly as before and the companion can
+// raise them for files on disk.
+
+import { httpUrlArgError } from "./safe-fetch.js";
+
+/** Reads a local file for the companion. Must enforce maxBytes itself. */
+export interface LocalReader {
+  read(path: string, opts: { maxBytes: number }): Promise<Uint8Array>;
+}
+
+export interface InputLimits {
+  /** pdf_text_extract: PDF fetched by URL. */
+  pdfUrlBytes: number;
+  /** pdf_text_extract: inline base64 `data`, decoded. */
+  pdfInlineBytes: number;
+  /** csv_query: CSV streamed from a URL. */
+  csvUrlBytes: number;
+  /** csv_query_xl: CSV streamed from a URL. */
+  csvXlUrlBytes: number;
+  /** json_query: JSON fetched by URL. */
+  jsonUrlBytes: number;
+  /** json_query_xl: JSON fetched by URL. */
+  jsonXlUrlBytes: number;
+  /** html_table_extract: page fetched by URL. */
+  htmlTableUrlBytes: number;
+  /** Any tool: a file read through `path` (only with a localReader). */
+  localFileBytes: number;
+}
+
+export const DEFAULT_LIMITS: Readonly<InputLimits> = Object.freeze({
+  pdfUrlBytes: 20_000_000,
+  pdfInlineBytes: 5_000_000,
+  csvUrlBytes: 5_000_000,
+  csvXlUrlBytes: 100_000_000,
+  jsonUrlBytes: 5_000_000,
+  jsonXlUrlBytes: 25_000_000,
+  htmlTableUrlBytes: 3 * 1024 * 1024,
+  localFileBytes: 20_000_000,
+});
+
+/** The optional parts of an env that the file tools read. */
+export interface InputEnv {
+  localReader?: LocalReader;
+  limits?: Partial<InputLimits>;
+}
+
+export function limitsOf(env: unknown): InputLimits {
+  const custom = (env as InputEnv | undefined)?.limits;
+  return custom ? { ...DEFAULT_LIMITS, ...custom } : DEFAULT_LIMITS;
+}
+
+/** Schema snippet for the `path` argument. */
+export const PATH_SCHEMA_PROPERTY = {
+  type: "string",
+  description: "Local file path (local companion only). Not with url or the inline argument.",
+} as const;
+
+export const LOCAL_COMPANION_LINE = "Local files: run the ToolSnap local companion (coming soon).";
+
+/** The error for a `path` the host cannot read (the Worker, always). */
+export function localPathError(): Error {
+  return new Error(
+    "Local file paths are not supported: ToolSnap fetches server-side, so it cannot read your filesystem. " +
+      "Pass a public URL, or upload the file first via POST /upload and query the URL it returns.\n" +
+      LOCAL_COMPANION_LINE,
+  );
+}
+
+export type LoadedInput =
+  | { kind: "url"; url: string }
+  | { kind: "inline"; text: string }
+  | { kind: "file"; path: string; bytes: Uint8Array };
+
+export interface InputSpec {
+  /** Name of the inline argument: "data", "csv", "json" or "html". */
+  inline: string;
+  /** False for URL-only tools (the _xl tiers). Default true. */
+  allowInline?: boolean;
+  /** Whether `path` is accepted. Default true. */
+  allowPath?: boolean;
+  /**
+   * Check the URL's scheme here with httpUrlArgError (most tools). csv_query
+   * and json_query leave it to safeFetch, whose error they wrap; keep false
+   * for them so their messages do not change.
+   */
+  checkUrlScheme?: boolean;
+}
+
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+
+/**
+ * Decide where a call's data comes from and load it when it is a local file.
+ * URLs are returned unfetched: each tool fetches them as it always has.
+ * Error messages for url/inline are the ones the tools used before.
+ */
+export async function loadInput(args: Record<string, unknown>, env: unknown, spec: InputSpec): Promise<LoadedInput> {
+  const allowInline = spec.allowInline !== false;
+  const allowPath = spec.allowPath !== false;
+  const reader = (env as InputEnv | undefined)?.localReader;
+
+  const hasUrl = nonEmpty(args.url);
+  const hasInline = allowInline && nonEmpty(args[spec.inline]);
+  const hasPath = allowPath && nonEmpty(args.path);
+
+  if (hasPath && reader) {
+    if (hasUrl || hasInline) {
+      throw new Error(
+        allowInline
+          ? `Provide only one of \`url\`, \`${spec.inline}\` or \`path\`.`
+          : "Provide either `url` or `path`, not both.",
+      );
+    }
+    const path = args.path as string;
+    const bytes = await reader.read(path, { maxBytes: limitsOf(env).localFileBytes });
+    return { kind: "file", path, bytes };
+  }
+  if (hasPath && !hasUrl && !hasInline) throw localPathError();
+
+  if (!hasUrl && !hasInline) {
+    throw new Error(allowInline ? `Provide either \`url\` or \`${spec.inline}\`.` : "`url` is required.");
+  }
+  if (hasUrl && hasInline) throw new Error(`Provide either \`url\` or \`${spec.inline}\`, not both.`);
+
+  if (hasUrl) {
+    const url = args.url as string;
+    if (spec.checkUrlScheme && !url.startsWith("http://") && !url.startsWith("https://")) {
+      throw httpUrlArgError(url);
+    }
+    return { kind: "url", url };
+  }
+  return { kind: "inline", text: args[spec.inline] as string };
+}
+
+/** Bytes of a local file as text (UTF-8, lenient), for the text-based tools. */
+export function fileText(input: { bytes: Uint8Array }): string {
+  return new TextDecoder("utf-8", { fatal: false }).decode(input.bytes);
+}

@@ -1,11 +1,12 @@
-// ToolSnap MCP: animacion de marca 16:9 para redes. Logo y recortes de iconos: archivos originales.
+// ToolSnap MCP: animacion de marca para redes (params.format: '16x9' por defecto, o '4x5'). Logo y recortes de iconos: archivos originales.
 const ROOT = params.root;
 const END = 210;
 const lin = (h) => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255).map(v => v <= 0.04045 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4));
 const rgba = (h) => { const c = lin(h); return [c[0],c[1],c[2],1]; };
 const INK='#0b0e14', LIME='#a3e635', HEAD='#f4f4f0', GREY='#c6ccd4';
 
-await ba.session.reset({width:1920, height:1080, fps:30, samples:32});
+const V = params.format === '4x5'; // vertical 4:5 (1080x1350): misma pieza, recompuesta
+await ba.session.reset({width: V ? 1080 : 1920, height: V ? 1350 : 1080, fps:30, samples:32});
 const sc = C.scene;
 sc.frame_start = 1; sc.frame_end = END;
 sc.render.engine = 'BLENDER_EEVEE';
@@ -144,16 +145,22 @@ const lineMat = emat('Linea', (nt) => {
 const bez = (P, t) => { const a=(1-t)**3, b=3*(1-t)**2*t, c=3*(1-t)*t*t, d=t**3; return [a*P[0][0]+b*P[1][0]+c*P[2][0]+d*P[3][0], a*P[0][1]+b*P[1][1]+c*P[2][1]+d*P[3][1]]; };
 const EX = -1.52; // donde convergen: borde izquierdo del logo
 // [inicio, control1, desplazamiento vertical en la llegada, iconos:[nombre,t]]
-const LINES = [
+const LINES = V ? [
+  {P:[[-5.8,3.6],[-4.3,3.3],[-2.8,0.30]], end:0.20, icons:[['image',0.58]]},
+  {P:[[-5.8,1.8],[-4.3,1.65],[-2.8,0.15]], end:0.10, icons:[['doc',0.34]]},
+  {P:[[-5.8,0.3],[-4.3,0.36],[-2.8,0.02]], end:0.0, icons:[['globe',0.50]]},
+  {P:[[-5.8,-2.0],[-4.3,-1.8],[-2.8,-0.13]], end:-0.10, icons:[['chart',0.33]]},
+  {P:[[-5.8,-3.5],[-4.3,-3.15],[-2.8,-0.28]], end:-0.20, icons:[['gear',0.61]]},
+] : [
   {P:[[-12.5,2.05],[-7.0,1.75],[-4.6,0.14]], end:0.10, icons:[['doc',0.46],['globe',0.68]]},
-  {P:[[-8.6,5.6],[-6.2,2.6],[-4.0,0.26]], end:0.20, icons:[['image',0.50]]},
+  {P:[[-8.6,5.6],[-6.2,2.6],[-4.0,0.26]], end:0.20, icons:[['image',0.58]]},
   {P:[[-7.5,5.6],[-5.7,2.5],[-3.5,0.36]], end:0.30, icons:[]},
   {P:[[-12.5,0.55],[-8.0,0.65],[-4.6,0.02]], end:0.0, icons:[]},
   {P:[[-12.5,-3.3],[-7.4,-1.35],[-4.4,-0.12]], end:-0.10, icons:[['chart',0.585]]},
   {P:[[-9.4,-5.6],[-6.2,-2.3],[-3.8,-0.24]], end:-0.20, icons:[['gear',0.66]]},
   {P:[[-6.0,-5.6],[-4.6,-2.5],[-3.3,-0.34]], end:-0.30, icons:[]},
 ];
-const WL = 0.0075, N = 220, GAP = 0.47;
+const WL = 0.0075, N = 220, GAP = V ? 0.40 : 0.47;
 const iconObs = [];
 for (let li = 0; li < LINES.length; li++) {
   const L = LINES[li]; const P = [L.P[0], L.P[1], L.P[2], [EX, L.end]];
@@ -191,8 +198,8 @@ for (let li = 0; li < LINES.length; li++) {
       const a0 = math(nt, 'DIVIDE', math(nt, 'SUBTRACT', bw.outputs[0], 0.03), 0.28, true);
       return {color: rgba(GREY), strength: attr(nt,'glow'), alpha: math(nt, 'MULTIPLY', a0, attr(nt,'a'))};
     });
-    const S = 0.36; const io = await plane('Icono_' + k.nm, -S,S,-S,S, 0,1,0,1); io.data.materials.append(m); io.location = [k.c[0], 0.38, k.c[1]];
-    const late = {image:70, chart:72, doc:78}[k.nm];
+    const S = V ? 0.30 : 0.36; const io = await plane('Icono_' + k.nm, -S,S,-S,S, 0,1,0,1); io.data.materials.append(m); io.location = [k.c[0], 0.38, k.c[1]];
+    const late = (V ? {globe:80, image:82, chart:84, gear:86, doc:88} : {image:70, chart:72, doc:78})[k.nm];
     const fa = late || Math.round(t0 + 30*(1 - Math.pow(1 - Math.min(1,u/1.06), 1/3))); // cuando pasa la cabeza de la linea (inversa del cubic ease-out)
     key(io, '["a"]', [[1,0],[fa-2,0],[fa+7,0.82]]);
     key(io, 'scale', [[fa-2,0.72,'BACK','EASE_OUT'],[fa+10,1]]);
@@ -241,16 +248,20 @@ function text(name, body, font, size, z, limeFrom, limeTo, f0, f1) {
   key(ob, 'location', [[f0, z-0.16, 'CUBIC','EASE_OUT'],[f1, z]], 2);
   return {name, width: ob.dimensions[0], height: ob.dimensions[1]};
 }
-const tA = text('Titulo', 'ToolSnap MCP', 'Inter_28pt-Bold.ttf', 1.95, 2.42, 4, 8, SNAP+26, SNAP+52);
-const tB = text('Lema', 'One connection. Superpowers for your agent.', 'Inter_28pt-Medium.ttf', 0.68, -3.2, 0, 15, SNAP+50, SNAP+78);
+const tA = text('Titulo', 'ToolSnap MCP', 'Inter_28pt-Bold.ttf', V ? 1.55 : 1.95, V ? 3.6 : 2.42, 4, 8, SNAP+26, SNAP+52);
+const tB = V
+  ? text('Lema', 'One connection.\nSuperpowers for your agent.', 'Inter_28pt-Medium.ttf', 0.8, -3.55, 0, 15, SNAP+50, SNAP+78)
+  : text('Lema', 'One connection. Superpowers for your agent.', 'Inter_28pt-Medium.ttf', 0.68, -3.2, 0, 15, SNAP+50, SNAP+78);
 
 // ---------- camara: cerca del encuentro, y se abre a la portada completa ----------
 const cd = D.cameras.new('Cam'); cd.lens = 100; cd.sensor_width = 36; cd.clip_end = 200;
 const cam = D.objects.new('Cam', cd); sc.collection.objects.link(cam); sc.camera = cam;
 cam.rotation_euler = [Math.PI/2, 0, 0];
-const DF = 16/0.36;
-key(cam, 'location', [[1,-1.55],[SNAP-4,-1.0,'CUBIC','EASE_IN_OUT'],[SNAP+42,0]], 0);
-key(cam, 'location', [[1,-19.5],[SNAP-4,-22.5,'CUBIC','EASE_IN_OUT'],[SNAP+42,-DF],[END,-DF-1.1]], 1);
+if (V) { cd.sensor_fit = 'VERTICAL'; cd.sensor_height = 36; }
+const DF = (V ? 12 : 16)/0.36; // 16 unidades de ancho en 16:9; 12 de alto (9,6 de ancho) en 4:5
+const K = V ? {x0:-0.6, x1:-0.4, y0:-20, y1:-22} : {x0:-1.55, x1:-1.0, y0:-19.5, y1:-22.5};
+key(cam, 'location', [[1,K.x0],[SNAP-4,K.x1,'CUBIC','EASE_IN_OUT'],[SNAP+42,0]], 0);
+key(cam, 'location', [[1,K.y0],[SNAP-4,K.y1,'CUBIC','EASE_IN_OUT'],[SNAP+42,-DF],[END,-DF-1.1]], 1);
 
-await ba.session.save({path: ROOT + '/toolsnap-anim.blend'});
+await ba.session.save({path: ROOT + (V ? '/toolsnap-anim-4x5.blend' : '/toolsnap-anim.blend')});
 return {tA, tB, icons: iconObs, objects: D.objects.length};

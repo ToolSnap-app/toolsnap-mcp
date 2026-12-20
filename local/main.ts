@@ -4,11 +4,15 @@
 // server with your credentials. --offline: local tools only, no network.
 
 import { createInterface } from "node:readline";
+import { realpath } from "node:fs/promises";
+import os from "node:os";
+import { credentialDirs, inCredentials } from "./reader.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkRemoteUrl, DEFAULT_REMOTE, Remote } from "./remote.js";
 import { resolveApiKey, resolveWalletKey } from "./credentials.js";
-import { Payer, usdcToMicro } from "./payments.js";
+import { parsePriceList, Payer, usdcToMicro } from "./payments.js";
+import { TOOLSNAP_PAY_TO } from "./x402-fixed.js";
 import { createServer } from "./server.js";
 import { outDirIsARoot } from "./output.js";
 import { VERSION } from "./version.js";
@@ -18,7 +22,9 @@ const USAGE = `toolsnap ${VERSION}: ToolSnap local companion (MCP server over st
 Usage: toolsnap [--offline] [--root <folder>]... [--out-dir <folder>] [--allow-hidden]
 
   By default the companion is your single ToolSnap connector: tools given a
-  local path run here, everything else runs on ToolSnap's server.
+  local path run here, everything else runs on ToolSnap's server. Online, an
+  agent that reads local files and asks the server to fetch URLs can move
+  content out across calls: for sensitive data, use --offline.
 
   --offline        Run only the tools that work on local files; no network.
   --root <folder>  Folder the tools may read and write (repeatable). When
@@ -38,7 +44,10 @@ Environment:
                           mode 600). Paid tools are charged to your balance.
   TOOLSNAP_WALLET_KEY     Optional x402 wallet (or ~/.toolsnap/wallet.key), used
                           only when there is no API key and a tool asks to be paid.
-  TOOLSNAP_MAX_PRICE_USDC Most the wallet pays per call (default 0.10).
+  TOOLSNAP_MAX_PRICE_USDC Most one paid call may cost (default 0.10), with the API
+                          key or the wallet.
+  TOOLSNAP_MAX_SESSION_USDC
+                          Most a session may spend in total (default 1.00).
   TOOLSNAP_REMOTE         Server URL (default ${DEFAULT_REMOTE}).
 `;
 
@@ -85,6 +94,16 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
+  // ToolSnap's credential folders are never a root or the output folder.
+  const creds = await credentialDirs();
+  for (const r of [...args.roots, ...(args.outDir ? [args.outDir] : [])]) {
+    const abs = path.resolve(r.startsWith("~") ? path.join(os.homedir(), r.slice(1)) : r);
+    const real = await realpath(abs).catch(() => abs);
+    if (inCredentials(abs, creds) || inCredentials(real, creds)) {
+      die(`${r} holds ToolSnap's credentials (~/.toolsnap, ~/.config/toolsnap), which the companion never reads or writes. Choose another folder.`);
+    }
+  }
+
   const warn = (m: string) => process.stderr.write(`[toolsnap] ${m}\n`);
   // The tools that run here never reach the network, in either mode: a URL
   // goes to the server, which fetches it. Only the connection to the server
@@ -99,27 +118,38 @@ async function main(): Promise<void> {
     const checked = checkRemoteUrl(process.env.TOOLSNAP_REMOTE?.trim() || DEFAULT_REMOTE);
     if (!checked.ok) die(checked.error);
     const key = resolveApiKey(process.env, warn);
-    let maxPriceMicro: bigint, autoDepositMicro: bigint;
+    let maxPriceMicro = 0n,
+      maxSessionMicro = 0n,
+      autoDepositMicro = 0n;
     try {
       maxPriceMicro = usdcToMicro(process.env.TOOLSNAP_MAX_PRICE_USDC ?? "0.10");
+      maxSessionMicro = usdcToMicro(process.env.TOOLSNAP_MAX_SESSION_USDC ?? "1.00");
       autoDepositMicro = process.env.TOOLSNAP_AUTO_DEPOSIT_USDC ? usdcToMicro(process.env.TOOLSNAP_AUTO_DEPOSIT_USDC) : 0n;
     } catch (err) {
       die(err instanceof Error ? err.message : String(err));
     }
+    const payTo = process.env.TOOLSNAP_PAY_TO?.trim() || TOOLSNAP_PAY_TO;
+    if (!/^0x[0-9a-fA-F]{40}$/.test(payTo)) die(`TOOLSNAP_PAY_TO is not an address: ${payTo}`);
     remote = new Remote({ url: checked.url, version: VERSION, apiKey: key?.value, fetch: realFetch });
     const r = remote;
-    if (!key) {
-      // Without an API key, a wallet may pay. Its code is loaded only when needed.
-      payer = new Payer({
-        maxPriceMicro,
-        prepaid: process.env.TOOLSNAP_PREPAID === "1",
-        autoDepositMicro,
-        walletKey: () => resolveWalletKey(process.env),
-        walletModule: path.join(path.dirname(fileURLToPath(import.meta.url)), "wallet.mjs"),
-        log: warn,
-      });
-      payer.depositCall = (payment) => r.callTool("account_deposit", {}, { "x402/payment": payment });
-    }
+    // The wallet signs only for the default server (a test or self-hosted
+    // server can still be used with an API key, or for free tools).
+    const walletEnabled = !key && checked.url === new URL(DEFAULT_REMOTE).href;
+    payer = new Payer({
+      maxPriceMicro,
+      maxSessionMicro,
+      apiKey: !!key,
+      walletEnabled,
+      payTo,
+      prepaid: process.env.TOOLSNAP_PREPAID === "1",
+      autoDepositMicro,
+      walletKey: () => resolveWalletKey(process.env),
+      walletModule: path.join(path.dirname(fileURLToPath(import.meta.url)), "wallet.mjs"),
+      listPrices: async () => parsePriceList(await r.callTool("pricing", {})),
+      log: warn,
+    });
+    payer.depositCall = (payment) => r.callTool("account_deposit", {}, { "x402/payment": payment });
+    if (!key && !walletEnabled && process.env.TOOLSNAP_WALLET_KEY) warn("the wallet is off: it only pays the default ToolSnap server, and TOOLSNAP_REMOTE points elsewhere");
     warn(`online: ${new URL(checked.url).origin}${key ? `, API key from ${key.source}` : ", no API key (free tools only, unless a wallet pays)"}`);
   }
   // Nothing a tool logs may corrupt the JSON-RPC stream on stdout.

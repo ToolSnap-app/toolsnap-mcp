@@ -62,6 +62,32 @@ export function hiddenViolation(relPath: string): boolean {
   return SENSITIVE_NAME.test(segs[segs.length - 1] ?? "");
 }
 
+/**
+ * ToolSnap's own credential folders (~/.toolsnap: wallet key; ~/.config/toolsnap:
+ * API key). Never read, whatever the options (--allow-hidden included), and
+ * never a root. Both the path as written and its realpath are returned.
+ */
+export async function credentialDirs(home = os.homedir()): Promise<string[]> {
+  const out = new Set<string>();
+  const realHome = await realpath(home).catch(() => home);
+  for (const h of new Set([home, realHome])) {
+    for (const d of [path.join(h, ".toolsnap"), path.join(h, ".config", "toolsnap")]) {
+      out.add(d);
+      const real = await realpath(d).catch(() => null);
+      if (real) out.add(real);
+    }
+  }
+  return [...out];
+}
+
+const CREDENTIALS = "ToolSnap's credential files (~/.toolsnap, ~/.config/toolsnap) are never read by the companion, with any option.";
+
+/** True when `p` (absolute) is one of the credential folders or inside one. */
+export function inCredentials(p: string, dirs: string[]): boolean {
+  const norm = (x: string) => (process.platform === "win32" || process.platform === "darwin" ? x.toLowerCase() : x);
+  return dirs.some((d) => RootsGuard.within(norm(p), norm(d)));
+}
+
 /** A root the client announced: its URI as sent, and the local path when it is a file: URI. */
 export interface AnnouncedRoot {
   uri: string;
@@ -122,10 +148,12 @@ export class RootsGuard {
   async roots(): Promise<{ raw: string; real: string }[]> {
     const out: { raw: string; real: string }[] = [];
     const refused: string[] = [];
+    const creds = await credentialDirs();
     if (this.explicit.length) {
       for (const r of this.explicit) {
         const x = await this.resolveRoot(r);
         if (typeof x === "string") refused.push(`--root ${r} (${x})`);
+        else if (inCredentials(x.real, creds) || inCredentials(x.raw, creds)) refused.push(`--root ${r} (holds ToolSnap's credentials)`);
         else out.push(x);
       }
     } else {
@@ -141,7 +169,8 @@ export class RootsGuard {
           continue;
         }
         const depth = path.relative(path.parse(x.real).root, x.real).split(path.sep).filter(Boolean).length;
-        if (depth <= 1) refused.push(`${a.uri} (too close to the top of the disk: / or a drive root, or one level below)`);
+        if (inCredentials(x.real, creds) || inCredentials(x.raw, creds)) refused.push(`${a.uri} (holds ToolSnap's credentials)`);
+        else if (depth <= 1) refused.push(`${a.uri} (too close to the top of the disk: / or a drive root, or one level below)`);
         else if (RootsGuard.within(home, x.real)) refused.push(`${a.uri} (contains your home folder)`);
         else out.push(x);
       }
@@ -205,6 +234,8 @@ export class RootsGuard {
     }
     const root = roots.find((r) => RootsGuard.within(real, r.real));
     if (!root) throw outside(p);
+    const creds = await credentialDirs();
+    if (inCredentials(real, creds) || inCredentials(abs, creds)) throw new Error(`Refusing to read ${p}: ${CREDENTIALS}`);
     if (!this.allowHidden) {
       const deny =
         hiddenViolation(path.relative(root.real, real)) ||
@@ -278,6 +309,7 @@ export function makeReader(guard: RootsGuard): LocalReader {
       if (!st.isDirectory()) throw notRegular(p);
       const files: { path: string; bytes: number }[] = [];
       const skipped: string[] = [];
+      const creds = await credentialDirs();
       let truncated = false; // stop: too many files or entries
       let tooDeep = false; // keep going, but say part was not searched
       let visited = 0;
@@ -297,6 +329,7 @@ export function makeReader(guard: RootsGuard): LocalReader {
           }
           if (!guard.allowHidden && hiddenViolation(e.name)) continue;
           const full = path.join(dir, e.name);
+          if (inCredentials(full, creds)) continue;
           // Symbolic links are not followed while walking: a link could lead out of the roots.
           if (e.isDirectory()) {
             if (depth >= MAX_DEPTH) {

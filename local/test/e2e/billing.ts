@@ -70,6 +70,25 @@ check(debits() === 3 && refunds === 1, "failed call: it was debited, then refund
 await c.close();
 printed.push(...c.stdout, ...c.stderr);
 
+// 2b. Caps with the API key (review of PR #179, decision 2), against the real list price.
+const capped = startClient(["--root", root], { env: onlineEnv(await tmpDir(), { TOOLSNAP_REMOTE: REMOTE, TOOLSNAP_API_KEY: KEY, TOOLSNAP_MAX_SESSION_USDC: "0.02" }) });
+await initialized(capped);
+const c0 = balance();
+const runs: boolean[] = [];
+for (let i = 0; i < 4; i++) runs.push(!(await capped.tool("csv_query_xl", { url: CSV_URL, limit: 1 })).isError);
+const c1 = balance();
+check(runs.join() === "true,true,false,false" && c0 - c1 === 2 * PRICE, `session cap 0.02: two calls charged, then refused here (${c0} → ${c1})`);
+await capped.close();
+printed.push(...capped.stdout, ...capped.stderr);
+const perCall = startClient(["--root", root], { env: onlineEnv(await tmpDir(), { TOOLSNAP_REMOTE: REMOTE, TOOLSNAP_API_KEY: KEY, TOOLSNAP_MAX_PRICE_USDC: "0.005" }) });
+await initialized(perCall);
+const p0 = balance();
+const pr = await perCall.tool("csv_query_xl", { url: CSV_URL, limit: 1 });
+check(pr.isError && /TOOLSNAP_MAX_PRICE_USDC/.test(pr.text) && balance() === p0, "list price above TOOLSNAP_MAX_PRICE_USDC: refused here, nothing charged");
+await perCall.close();
+printed.push(...perCall.stdout, ...perCall.stderr);
+const b3after = balance();
+
 // 3. No credential: the payment notice, nothing moves.
 const anon = startClient(["--root", root], { env: onlineEnv(await tmpDir(), { TOOLSNAP_REMOTE: REMOTE }) });
 await initialized(anon);
@@ -77,7 +96,7 @@ const rows0 = ledgerRows();
 const notice = await anon.call("tools/call", { name: "csv_query_xl", arguments: { url: CSV_URL } });
 const r = notice.result ?? {};
 check(r.isError === true && (r.structuredContent?.x402Version ?? 0) >= 1 && Array.isArray(r.structuredContent?.accepts), "no credential: the server's payment notice, as is");
-check(balance() === b3 && ledgerRows() === rows0, "no credential: no balance or ledger change");
+check(balance() === b3after && ledgerRows() === rows0, "no credential: no balance or ledger change");
 await anon.close();
 printed.push(...anon.stdout, ...anon.stderr);
 

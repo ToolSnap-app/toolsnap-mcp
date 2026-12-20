@@ -2,6 +2,7 @@
 // a payment is needed (checked by recording the modules the process loads),
 // a wallet pays a 402 within the cap, and neither the API key nor the wallet
 // key ever appears in anything the companion prints.
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -40,25 +41,41 @@ const walletLoaded = (stderr: string[]) => loaded(stderr).some((u) => /wallet\.m
   check(!walletLoaded(c.stderr), "--offline: wallet.mjs and viem are never loaded");
 }
 
-// 3. A wallet configured (a throwaway key made for this test): not loaded until a payment is needed, then it pays.
+// 3. A wallet configured, through the CLI, with a server that is not the default one: the wallet is off.
 const walletKey = "0x" + randomBytes(32).toString("hex");
 {
   const c = startClient(["--root", dir], { nodeArgs: spy, env: onlineEnv(await tmpDir(), { TOOLSNAP_REMOTE: remote.url, TOOLSNAP_WALLET_KEY: walletKey }) });
   await initialized(c);
-  await c.tool("fetch_extract", { url: "https://example.com" });
-  const freeOnly = walletLoaded(c.stderr);
   const n = remote.calls().length;
   const r = await c.tool("paid_tool", {});
-  const exp = await c.tool("expensive_tool", {});
   await c.close();
-  check(!freeOnly, "wallet configured: still not loaded while only free tools run");
-  check(!r.isError && r.text === "paid by wallet, signature valid", `wallet configured: a 402 is signed and retried (${r.text})`);
-  check(walletLoaded(c.stderr), "wallet configured: wallet.mjs is loaded once a payment is needed");
-  const calls = remote.calls().slice(n);
-  check(calls.filter((x) => x.name === "paid_tool").length === 2 && !!calls.find((x) => x.name === "paid_tool" && x.meta?.["x402/payment"]), "one unpaid try, one paid retry");
-  check(exp.isError && /Auto-payment skipped/.test(exp.text) && !calls.some((x) => x.name === "expensive_tool" && x.meta?.["x402/payment"]), "a price above TOOLSNAP_MAX_PRICE_USDC is not paid");
-  const out = c.stdout.join("\n") + c.stderr.join("");
-  check(!out.includes(walletKey.slice(2)), "the wallet key appears nowhere in stdout or stderr");
+  check(r.isError && /Payment required/.test(r.text) && !remote.calls().slice(n).some((x) => x.meta?.["x402/payment"]), "wallet + TOOLSNAP_REMOTE elsewhere: the 402 is not paid");
+  check(!walletLoaded(c.stderr), "wallet + TOOLSNAP_REMOTE elsewhere: wallet.mjs is never loaded");
+  check(/the wallet is off/.test(c.stderr.join("")), "stderr says the wallet is off and why");
+  check(!(c.stdout.join("\n") + c.stderr.join("")).includes(walletKey.slice(2)), "the wallet key appears nowhere in stdout or stderr");
+}
+
+const home0 = await tmpDir();
+// 3b. Wallet enabled (programmatic option, in a child process): loaded only when a payment is needed, then it pays.
+{
+  // Asynchronous: this process serves the fake remote, so it must not block.
+  const child = await new Promise<{ stdout: string; stderr: string }>((resolve) => {
+    const p = spawn(process.execPath, [...spy, "--import", "tsx", path.join(here, "wallet-child.ts"), remote.url, dir], { env: { ...onlineEnv(home0), TEST_WALLET_KEY: walletKey } });
+    let stdout = "";
+    let stderr = "";
+    p.stdout.on("data", (d) => (stdout += d));
+    p.stderr.on("data", (d) => (stderr += d));
+    p.on("exit", () => resolve({ stdout, stderr }));
+  });
+  const res = JSON.parse(child.stdout.trim().split("\n").at(-1) || "{}");
+  const err = child.stderr;
+  const mark = err.indexOf("MARK free-done");
+  const walletAt = err.search(/LOADED file:[^\n]*wallet\.mjs/);
+  check(mark > 0 && (walletAt === -1 || walletAt > mark), "wallet enabled: wallet.mjs is not loaded while only free tools run");
+  check(walletAt > mark, "wallet enabled: wallet.mjs is loaded once a payment is needed");
+  check(/^paid by wallet, signature valid for \d+ s$/.test(res.paid ?? ""), `wallet enabled: a 402 for ToolSnap's address is signed and retried (${res.paid})`);
+  check(/Auto-payment skipped|Not paid/.test(res.dear ?? ""), "a price above TOOLSNAP_MAX_PRICE_USDC is not paid");
+  check(!(child.stdout + err).includes(walletKey.slice(2)), "the wallet key appears nowhere in the child's output");
 }
 
 // 4. API key + wallet: the key wins, the wallet is not even looked at.

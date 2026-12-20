@@ -19,9 +19,14 @@ export interface RemoteOptions {
   apiKey?: string;
   /** The real fetch: the tools themselves run with network access disabled. */
   fetch: typeof fetch;
-  /** Per request (ms). */
+  /** Per tool call (ms). Default 120 s. */
   timeoutMs?: number;
+  /** For the session handshake and tools/list (ms). Default 5 s: a remote that does not answer must not hold up the local tools. */
+  startupTimeoutMs?: number;
 }
+
+/** The server no longer knows our session (404, or "session not found"). */
+class SessionLost extends Error {}
 
 export const DEFAULT_REMOTE = "https://mcp.toolsnap.app/mcp";
 export const CLIENT_NAME = "toolsnap-local";
@@ -68,20 +73,31 @@ export class Remote {
     return h;
   }
 
-  /** POST one JSON-RPC message; null for a notification (202). */
-  async post(message: Record<string, unknown>): Promise<RpcResponse | null> {
+  /**
+   * POST one JSON-RPC message; null for a notification (202). `onSent` runs
+   * once the body has been handed to fetch, whatever happens next.
+   * Redirects are errors: the body never goes to another address.
+   */
+  async post(message: Record<string, unknown>, timeoutMs = this.opts.timeoutMs ?? 120_000, onSent?: () => void): Promise<RpcResponse | null> {
     let res: Response;
+    const hadSession = this.sessionId !== null;
     try {
-      res = await this.opts.fetch(this.url, {
+      const pending = this.opts.fetch(this.url, {
         method: "POST",
         headers: this.headers(),
         body: JSON.stringify(message),
-        signal: AbortSignal.timeout(this.opts.timeoutMs ?? 120_000),
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
       });
+      onSent?.();
+      res = await pending;
     } catch (err) {
-      const why = err instanceof Error ? (err.name === "TimeoutError" ? "timed out" : err.message) : String(err);
+      const e = err as Error & { cause?: { message?: string } };
+      const why = e?.name === "TimeoutError" ? `no answer in ${Math.round(timeoutMs / 1000)} s` : /redirect/i.test(`${e?.message} ${e?.cause?.message ?? ""}`) ? "it answered with a redirect, which is not followed" : (e?.message ?? String(err));
       throw new Error(`Could not reach ToolSnap at ${new URL(this.url).origin}: ${why}`);
     }
+    if (res.status >= 300 && res.status < 400) throw new Error(`Could not reach ToolSnap at ${new URL(this.url).origin}: it answered with a redirect, which is not followed`);
+    if (hadSession && res.status === 404) throw new SessionLost("session lost");
     const sid = res.headers.get("mcp-session-id");
     if (sid) this.sessionId = sid;
     if (res.status === 202) return null;
@@ -91,34 +107,55 @@ export class Remote {
       throw new Error(`ToolSnap answered HTTP ${res.status} with no body.`);
     }
     const json = (res.headers.get("content-type") ?? "").includes("text/event-stream") ? lastSseData(body) : body;
+    let parsed: RpcResponse;
     try {
-      return JSON.parse(json) as RpcResponse;
+      parsed = JSON.parse(json) as RpcResponse;
     } catch {
       throw new Error(`ToolSnap answered HTTP ${res.status} with something that is not JSON-RPC.`);
     }
+    if (hadSession && parsed.error && /session/i.test(parsed.error.message) && /not found|unknown|expired/i.test(parsed.error.message)) throw new SessionLost("session lost");
+    return parsed;
   }
 
-  async request(method: string, params?: unknown): Promise<RpcResponse> {
+  /** One request in the session. If the server forgot the session, it is opened again once and the request repeated. */
+  async request(method: string, params?: unknown, timeoutMs?: number, onSent?: () => void): Promise<RpcResponse> {
     await this.ensureInit();
-    return this.raw(method, params);
+    try {
+      return await this.raw(method, params, timeoutMs, onSent);
+    } catch (err) {
+      if (!(err instanceof SessionLost)) throw err;
+      this.sessionId = null;
+      this.init = null;
+      await this.ensureInit();
+      try {
+        return await this.raw(method, params, timeoutMs, onSent);
+      } catch (again) {
+        if (again instanceof SessionLost) throw new Error("ToolSnap lost the session twice in a row. Try again later.");
+        throw again;
+      }
+    }
   }
 
-  private async raw(method: string, params?: unknown): Promise<RpcResponse> {
-    const r = await this.post({ jsonrpc: "2.0", id: `local-${++this.n}`, method, ...(params === undefined ? {} : { params }) });
+  private async raw(method: string, params?: unknown, timeoutMs?: number, onSent?: () => void): Promise<RpcResponse> {
+    const r = await this.post({ jsonrpc: "2.0", id: `local-${++this.n}`, method, ...(params === undefined ? {} : { params }) }, timeoutMs, onSent);
     if (!r) throw new Error(`ToolSnap sent no answer to ${method}.`);
     return r;
+  }
+
+  private get startupMs(): number {
+    return this.opts.startupTimeoutMs ?? 5000;
   }
 
   ensureInit(): Promise<void> {
     if (!this.init) {
       this.init = (async () => {
-        const r = await this.raw("initialize", {
-          protocolVersion: "2025-06-18",
-          capabilities: {},
-          clientInfo: { name: CLIENT_NAME, version: this.opts.version },
-        });
+        const r = await this.raw(
+          "initialize",
+          { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: CLIENT_NAME, version: this.opts.version } },
+          this.startupMs,
+        );
         if (r.error) throw new Error(`ToolSnap refused the connection: ${r.error.message}`);
-        await this.post({ jsonrpc: "2.0", method: "notifications/initialized" });
+        await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, this.startupMs);
       })();
       // A failed handshake is retried on the next call.
       this.init.catch(() => {
@@ -132,7 +169,7 @@ export class Remote {
   listTools(): Promise<unknown[]> {
     if (!this.toolsCache) {
       this.toolsCache = (async () => {
-        const r = await this.request("tools/list");
+        const r = await this.request("tools/list", undefined, this.startupMs);
         if (r.error) throw new Error(r.error.message);
         const tools = (r.result as { tools?: unknown[] } | undefined)?.tools;
         return Array.isArray(tools) ? tools : [];
@@ -144,8 +181,9 @@ export class Remote {
     return this.toolsCache;
   }
 
-  callTool(name: string, args: Record<string, unknown>, meta?: Record<string, unknown>): Promise<RpcResponse> {
-    return this.request("tools/call", { name, arguments: args, ...(meta ? { _meta: meta } : {}) });
+  /** `onSent` runs each time the call's body is handed to fetch (retries included). */
+  callTool(name: string, args: Record<string, unknown>, meta?: Record<string, unknown>, onSent?: () => void): Promise<RpcResponse> {
+    return this.request("tools/call", { name, arguments: args, ...(meta ? { _meta: meta } : {}) }, undefined, onSent);
   }
 }
 

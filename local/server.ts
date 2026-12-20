@@ -216,23 +216,28 @@ export function createServer(opts: ServerOptions) {
       const { path: _drop, ...restArgs } = args;
       args = { ...restArgs, pages: sent.pages };
     }
+    // Each time the body is handed to fetch (a payment retry, a lost session) counts.
+    let sends = 0;
+    const onSent = () => void sends++;
     const send = (meta?: Record<string, unknown>) =>
-      d.viaUseTool ? remote.callTool("use_tool", { name: d.tool, args }, meta) : remote.callTool(d.tool, args, meta);
+      d.viaUseTool ? remote.callTool("use_tool", { name: d.tool, args }, meta, onSent) : remote.callTool(d.tool, args, meta, onSent);
+    const line = () => (sent && sends > 0 ? sentLine(sent, sends) : null);
+    const withLine = (t: string) => (line() ? `${t}\n${line()}` : t);
     let resp: RpcResponse;
     try {
       resp = opts.payer ? await opts.payer.call(send, d.tool) : await send();
     } catch (err) {
-      return ok(text(err instanceof Error ? err.message : String(err), true));
+      return ok(text(withLine(err instanceof Error ? err.message : String(err)), true));
     }
     const old = tooOld(resp);
-    if (old) return ok(text(old, true));
-    const line = sent ? sentLine(sent) : null;
+    if (old) return ok(text(withLine(old), true));
+    const l = line();
     if (resp.error) {
-      return { error: line ? { ...resp.error, message: `${resp.error.message}\n${line}` } : resp.error };
+      return { error: l ? { ...resp.error, message: `${resp.error.message}\n${l}` } : resp.error };
     }
     const result = (resp.result ?? { content: [] }) as { content?: unknown[] };
-    if (!line) return ok(result);
-    return ok({ ...result, content: [...(Array.isArray(result.content) ? result.content : []), { type: "text", text: line }] });
+    if (!l) return ok(result);
+    return ok({ ...result, content: [...(Array.isArray(result.content) ? result.content : []), { type: "text", text: l }] });
   }
 
   async function callTool(name: string, args: Record<string, unknown>): Promise<Outcome> {
@@ -243,16 +248,28 @@ export function createServer(opts: ServerOptions) {
     return callRemote(d);
   }
 
-  async function listTools(): Promise<unknown[]> {
-    if (offline) return defs;
+  /** The joined list. A remote that does not answer within its startup limit leaves only the local tools, with a note. */
+  async function listTools(): Promise<{ tools: unknown[]; _meta?: Record<string, unknown> }> {
+    if (offline) return { tools: defs };
     let remoteTools: unknown[] = [];
     try {
       remoteTools = await opts.remote!.listTools();
     } catch (err) {
-      process.stderr.write(`[toolsnap] ${err instanceof Error ? err.message : String(err)}. Listing only the local tools for now.\n`);
+      const note = `${err instanceof Error ? err.message : String(err)}. Only the tools that run on this machine are listed; ask for the list again to retry.`;
+      process.stderr.write(`[toolsnap] ${note}\n`);
+      return { tools: defs, _meta: { "toolsnap/note": note } };
     }
     const local = new Set(defs.map((t) => t.name));
-    return [...defs, ...remoteTools.filter((t) => !local.has(String((t as { name?: unknown }).name))).map((t) => remoteDefinition(t as Record<string, unknown>))];
+    return { tools: [...defs, ...remoteTools.filter((t) => !local.has(String((t as { name?: unknown }).name))).map((t) => remoteDefinition(t as Record<string, unknown>))] };
+  }
+
+  /** True for a call that runs on this machine: those wait their turn, one at a time. */
+  function isLocalCall(msg: Record<string, unknown>): boolean {
+    if (msg.method !== "tools/call") return false;
+    if (offline) return true;
+    const params = (msg.params ?? {}) as Record<string, unknown>;
+    const args = (params.arguments ?? {}) as Record<string, unknown>;
+    return decide(typeof params.name === "string" ? params.name : "", args).where === "local";
   }
 
   async function handle(msg: Record<string, unknown>): Promise<void> {
@@ -287,7 +304,7 @@ export function createServer(opts: ServerOptions) {
         opts.send(reply(id, {}));
         return;
       case "tools/list":
-        opts.send(reply(id, { tools: await listTools() }));
+        opts.send(reply(id, await listTools()));
         return;
       case "tools/call": {
         const name = typeof params.name === "string" ? params.name : "";
@@ -302,9 +319,16 @@ export function createServer(opts: ServerOptions) {
   }
 
   let queue: Promise<void> = Promise.resolve();
+  const inflight = new Set<Promise<void>>();
+  const logErr = (err: unknown) => void process.stderr.write(`[toolsnap] ${err instanceof Error ? err.message : String(err)}\n`);
   return {
     guard,
-    /** Feed one input line. Requests run one at a time; responses to our own requests run at once. */
+    /**
+     * Feed one input line; the promise settles when that message is handled.
+     * Calls that run on this machine go one at a time. Everything else
+     * (initialize, ping, tools/list, remote calls) runs at once, so a slow
+     * or silent server never holds up a local tool.
+     */
     receive(line: string): Promise<void> {
       const body = line.trim();
       if (!body) return queue;
@@ -323,11 +347,19 @@ export function createServer(opts: ServerOptions) {
         }
         return queue;
       }
-      queue = queue.then(() => handle(msg)).catch((err) => {
-        process.stderr.write(`[toolsnap] ${err instanceof Error ? err.message : String(err)}\n`);
-      });
-      return queue;
+      if (isLocalCall(msg)) {
+        queue = queue.then(() => handle(msg)).catch(logErr);
+        return queue;
+      }
+      const p: Promise<void> = handle(msg)
+        .catch(logErr)
+        .finally(() => inflight.delete(p));
+      inflight.add(p);
+      return p;
     },
-    idle: () => queue,
+    idle: async () => {
+      while (inflight.size) await Promise.all([...inflight]);
+      await queue;
+    },
   };
 }

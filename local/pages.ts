@@ -106,11 +106,16 @@ export function fitPages(tool: string, all: Page[], query: string | undefined): 
   return { pages: picked, total: all.length, bytes, filtered: true };
 }
 
-/** The line that ends every answer for which local content left the machine. */
-export function sentLine(r: PagesResult): string {
+/**
+ * The line that ends every answer for which local text was handed to the
+ * network: also when the answer then failed, and saying so when the same
+ * text went more than once (a payment retry, a lost session).
+ */
+export function sentLine(r: PagesResult, times = 1): string {
   const n = r.pages.length;
   const what = r.filtered ? `${n} of ${r.total} passages` : `${n} passage${n === 1 ? "" : "s"}`;
-  return `Sent ${what} (${(r.bytes / 1000).toFixed(1)} kB of text) to ToolSnap${r.filtered ? ", picked on this machine for your question" : ""}. File not uploaded.`;
+  const again = times > 1 ? ` (sent ${times} times: the call was repeated)` : "";
+  return `Sent ${what} (${(r.bytes / 1000).toFixed(1)} kB of text) to ToolSnap${r.filtered ? ", picked on this machine for your question" : ""}${again}. File not uploaded.`;
 }
 
 // ---------------------------------------------------------------------------

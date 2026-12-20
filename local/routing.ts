@@ -51,13 +51,57 @@ export function decide(name: string, args: Record<string, unknown>): Decision {
   if (ROUTES[name] === "use_tool") {
     const inner = typeof args.name === "string" ? args.name.trim() : "";
     const innerArgs = args.args && typeof args.args === "object" && !Array.isArray(args.args) ? (args.args as Record<string, unknown>) : {};
-    // No inner name, or a nested use_tool: the server gives its own error.
-    if (!inner || inner === "use_tool") return { where: "remote", tool: name, args, viaUseTool: false };
+    if (inner === "use_tool") return { where: "error", message: "use_tool cannot call use_tool. Call the tool you want directly, or with one use_tool. Nothing was sent." };
+    // No inner name: the server gives its own error.
+    if (!inner) return remote(name, args, false);
     const d = decideOne(inner, innerArgs);
     if (d.where === "remote") return { ...d, viaUseTool: true };
     return d;
   }
   return decideOne(name, args);
+}
+
+/** A string that names a file on this machine. */
+const LOCAL_SHAPE = /^(\/|~|\.\.?[\\/]|[A-Za-z]:[\\/]|\\\\)/;
+const PATH_KEYS = new Set(["path", "file", "output_path"]);
+
+/**
+ * Decision 8 of the review of PR #179: a local path never travels to the
+ * server inside the arguments. Anywhere in them, at any depth: a file: URL,
+ * or a value under a path / file / output_path key shaped like a local path.
+ * Returns the offending key path, or null.
+ */
+export function localReference(v: unknown, at = "arguments", key = ""): string | null {
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (/^file:/i.test(t)) return at;
+    if (PATH_KEYS.has(key.toLowerCase()) && LOCAL_SHAPE.test(t)) return at;
+    return null;
+  }
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) {
+      const r = localReference(v[i], `${at}[${i}]`, key);
+      if (r) return r;
+    }
+    return null;
+  }
+  if (v && typeof v === "object") {
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      const r = localReference(x, `${at}.${k}`, k);
+      if (r) return r;
+    }
+  }
+  return null;
+}
+
+/** A remote decision, unless the arguments carry a local path (then an error, nothing sent). */
+function remote(tool: string, args: Record<string, unknown>, viaUseTool: boolean, pagesFrom?: string): Decision {
+  const { path: _consumed, ...rest } = args;
+  const bad = localReference(pagesFrom !== undefined ? rest : args);
+  if (bad) {
+    return { where: "error", message: `${tool}: ${bad} looks like a path or file: URL on this machine, and local paths are never sent to ToolSnap's server. Pass a public URL, or use a tool that runs here. Nothing was sent.` };
+  }
+  return { where: "remote", tool, args, viaUseTool, ...(pagesFrom !== undefined ? { pagesFrom } : {}) };
 }
 
 function decideOne(name: string, args: Record<string, unknown>): Decision {
@@ -66,17 +110,17 @@ function decideOne(name: string, args: Record<string, unknown>): Decision {
     case "local":
       return { where: "local", tool: name, args };
     case "local-unless-url":
-      if (has(args.url) && !has(args.path)) return { where: "remote", tool: name, args, viaUseTool: false };
+      if (has(args.url) && !has(args.path)) return remote(name, args, false);
       return { where: "local", tool: name, args };
     case "remote-pages":
       if (has(args.path)) {
         if (args.pages !== undefined) return { where: "error", message: `${name}: pass either path or pages, not both.` };
-        return { where: "remote", tool: name, args, viaUseTool: false, pagesFrom: args.path as string };
+        return remote(name, args, false, args.path as string);
       }
-      return { where: "remote", tool: name, args, viaUseTool: false };
+      return remote(name, args, false);
     default:
       if (args.path !== undefined) return { where: "error", message: refusePath(name) };
-      return { where: "remote", tool: name, args, viaUseTool: false };
+      return remote(name, args, false);
   }
 }
 

@@ -7,15 +7,13 @@
 // signatures are sent.
 
 import { privateKeyToAccount } from "viem/accounts";
+import { PAY_ASSET, PAY_CHAIN_ID, PAY_DOMAIN_NAME, PAY_DOMAIN_VERSION, PAY_MAX_VALID_SECONDS, PAY_NETWORK } from "./x402-fixed.js";
 
-export interface Accept {
-  scheme?: string;
-  network?: string;
-  amount: string;
-  asset: string;
+/** What to pay: decided by the companion (x402-fixed.ts), not by the server. */
+export interface Payment {
+  amount: bigint;
   payTo: string;
-  maxTimeoutSeconds?: number;
-  extra?: { name?: string; version?: string };
+  validSeconds: number;
 }
 
 function randomNonce(): `0x${string}` {
@@ -24,29 +22,31 @@ function randomNonce(): `0x${string}` {
   return `0x${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
-function chainIdFromNetwork(network: unknown): number {
-  const m = /^eip155:(\d+)$/.exec(String(network ?? ""));
-  return m ? Number(m[1]) : 8453;
-}
-
 export function createWallet(privateKey: string) {
   const account = privateKeyToAccount(privateKey as `0x${string}`);
   return {
     address: account.address,
 
-    /** EIP-3009 TransferWithAuthorization for `accept`, as an x402 PaymentPayload. */
-    async signPayment(accept: Accept) {
+    /**
+     * EIP-3009 TransferWithAuthorization of `p.amount` USDC on Base to
+     * `p.payTo`, valid at most PAY_MAX_VALID_SECONDS. The domain is fixed here.
+     */
+    async signPayment(p: Payment) {
       const now = Math.floor(Date.now() / 1000);
       const validAfter = String(now - 10);
-      const validBefore = String(now + (accept.maxTimeoutSeconds ?? 300));
+      const validBefore = String(now + Math.min(Math.max(1, Math.floor(p.validSeconds)), PAY_MAX_VALID_SECONDS));
       const nonce = randomNonce();
+      const accepted = {
+        scheme: "exact",
+        network: PAY_NETWORK,
+        amount: p.amount.toString(),
+        asset: PAY_ASSET,
+        payTo: p.payTo,
+        maxTimeoutSeconds: PAY_MAX_VALID_SECONDS,
+        extra: { name: PAY_DOMAIN_NAME, version: PAY_DOMAIN_VERSION },
+      };
       const signature = await account.signTypedData({
-        domain: {
-          name: accept.extra?.name ?? "USD Coin",
-          version: accept.extra?.version ?? "2",
-          chainId: chainIdFromNetwork(accept.network),
-          verifyingContract: accept.asset as `0x${string}`,
-        },
+        domain: { name: PAY_DOMAIN_NAME, version: PAY_DOMAIN_VERSION, chainId: PAY_CHAIN_ID, verifyingContract: PAY_ASSET },
         types: {
           TransferWithAuthorization: [
             { name: "from", type: "address" },
@@ -60,8 +60,8 @@ export function createWallet(privateKey: string) {
         primaryType: "TransferWithAuthorization",
         message: {
           from: account.address,
-          to: accept.payTo as `0x${string}`,
-          value: BigInt(accept.amount),
+          to: p.payTo as `0x${string}`,
+          value: p.amount,
           validAfter: BigInt(validAfter),
           validBefore: BigInt(validBefore),
           nonce,
@@ -69,10 +69,10 @@ export function createWallet(privateKey: string) {
       });
       return {
         x402Version: 2,
-        accepted: accept,
+        accepted,
         payload: {
           signature,
-          authorization: { from: account.address, to: accept.payTo, value: String(accept.amount), validAfter, validBefore, nonce },
+          authorization: { from: account.address, to: p.payTo, value: p.amount.toString(), validAfter, validBefore, nonce },
         },
       };
     },
@@ -82,7 +82,7 @@ export function createWallet(privateKey: string) {
       const validBefore = String(Math.floor(Date.now() / 1000) + 300);
       const nonce = randomNonce();
       const signature = await account.signTypedData({
-        domain: { name: "ToolSnap Prepaid", version: "1", chainId: 8453 },
+        domain: { name: "ToolSnap Prepaid", version: "1", chainId: PAY_CHAIN_ID },
         types: {
           SpendAuthorization: [
             { name: "address", type: "address" },

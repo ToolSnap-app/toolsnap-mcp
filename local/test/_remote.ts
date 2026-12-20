@@ -12,14 +12,15 @@ export interface Seen {
 }
 
 export const PRICE_MICRO = "10000";
+/** What the real server asks: Base, USDC, ToolSnap's address. */
 export const ACCEPT = {
   scheme: "exact",
-  network: "eip155:84532",
+  network: "eip155:8453",
   amount: PRICE_MICRO,
-  asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-  payTo: "0x1111111111111111111111111111111111111111",
+  asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  payTo: "0xd5F96b537A05f196091502bCde038C572f88efba",
   maxTimeoutSeconds: 300,
-  extra: { name: "USDC", version: "2" },
+  extra: { name: "USD Coin", version: "2" },
 };
 
 const TOOLS = [
@@ -57,13 +58,13 @@ async function runTool(name: string, args: any, meta: any, headers: http.Incomin
   if (name === "old_tool") return { error: { code: -32000, message: "Update required", data: { code: "client_too_old", min_version: "9.9.9" } } };
   if (name === "old_result") return { result: { ...txt("Update required", true), structuredContent: { code: "client_too_old", min_version: "2.0.0" } } };
   if (name === "paid_tool") {
-    if (headers.authorization) return { result: txt("charged to the API key") };
+    if (headers.authorization) return { result: { ...txt("charged to the API key"), _meta: { "x402/payment-response": { success: true, api_key: true, charged_usdc: "0.01" } } } };
     const pay = meta?.["x402/payment"];
     if (pay) {
       const a = pay.payload.authorization;
       const valid = await verifyTypedData({
         address: a.from,
-        domain: { name: ACCEPT.extra.name, version: ACCEPT.extra.version, chainId: 84532, verifyingContract: ACCEPT.asset as `0x${string}` },
+        domain: { name: ACCEPT.extra.name, version: ACCEPT.extra.version, chainId: 8453, verifyingContract: ACCEPT.asset as `0x${string}` },
         types: {
           TransferWithAuthorization: [
             { name: "from", type: "address" },
@@ -78,10 +79,16 @@ async function runTool(name: string, args: any, meta: any, headers: http.Incomin
         message: { from: a.from, to: a.to, value: BigInt(a.value), validAfter: BigInt(a.validAfter), validBefore: BigInt(a.validBefore), nonce: a.nonce },
         signature: pay.payload.signature,
       });
-      return { result: txt(valid && a.value === PRICE_MICRO && a.to === ACCEPT.payTo ? "paid by wallet, signature valid" : "bad signature", !valid) };
+      const validFor = Number(a.validBefore) - Number(a.validAfter);
+      const good = valid && a.value === PRICE_MICRO && a.to === ACCEPT.payTo && validFor <= 610;
+      return { result: txt(good ? `paid by wallet, signature valid for ${validFor} s` : "bad signature", !good) };
     }
     return { result: { ...txt("Payment required: 0.01 USDC", true), structuredContent: { x402Version: 2, resource: { url: "mcp://tool/paid_tool" }, accepts: [ACCEPT] } } };
   }
+  if (name === "pricing") {
+    return { result: txt(JSON.stringify({ tools: [{ name: "paid_tool", tier: "paid", price_usdc: 0.02, prepaid_price_usdc: 0.01 }, { name: "dear_tool", tier: "paid", price_usdc: 0.8, prepaid_price_usdc: 0.5 }, { name: "fetch_extract", tier: "free" }] })) };
+  }
+  if (name === "dear_tool") return { result: { ...txt("dear tool ran"), _meta: { "x402/payment-response": { success: true, charged_usdc: "0.5" } } } };
   if (name === "expensive_tool") {
     return { result: { ...txt("Payment required", true), structuredContent: { x402Version: 2, accepts: [{ ...ACCEPT, amount: "5000000" }] } } };
   }
@@ -148,3 +155,55 @@ export function pdfWithPages(lines: string[]): Uint8Array {
   out += `trailer\n<< /Size ${objs.length} /Root 1 0 R >>\n%%EOF`;
   return new TextEncoder().encode(out);
 }
+
+/**
+ * A bare fake server for the review tests: `handle` answers each JSON-RPC
+ * request (`null` for a notification's 202), or says to hang, to drop the
+ * connection, or to answer with a given status and headers.
+ */
+export type FakeAnswer = { json?: unknown; status?: number; headers?: Record<string, string> } | "hang" | "drop";
+export async function startFake(handle: (body: any, req: http.IncomingMessage) => FakeAnswer | Promise<FakeAnswer>) {
+  const seen: Seen[] = [];
+  const hanging: http.ServerResponse[] = [];
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d) => (raw += d));
+    req.on("end", async () => {
+      let body: any = null;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        /* not JSON */
+      }
+      seen.push({ headers: req.headers, body, raw });
+      const a = await handle(body, req);
+      if (a === "hang") return void hanging.push(res);
+      if (a === "drop") return void req.socket.destroy();
+      if (a.json === undefined) return void res.writeHead(a.status ?? 202, a.headers).end();
+      res.writeHead(a.status ?? 200, { "Content-Type": "application/json", ...a.headers }).end(JSON.stringify(a.json));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    url: `http://127.0.0.1:${port}/mcp`,
+    port,
+    seen,
+    calls: () => seen.filter((s) => s.body?.method === "tools/call").map((s) => ({ name: s.body.params.name, args: s.body.params.arguments, meta: s.body.params._meta })),
+    close: () =>
+      new Promise<void>((r) => {
+        for (const h of hanging) h.destroy();
+        server.closeAllConnections?.();
+        server.close(() => r());
+      }),
+  };
+}
+
+/** The usual answers: initialize, tools/list (given tools), a notification's 202. */
+export function basics(body: any, tools: unknown[] = []): FakeAnswer | null {
+  if (!body || body.id === undefined) return {};
+  if (body.method === "initialize") return { json: { jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } } }, headers: { "Mcp-Session-Id": "s1" } };
+  if (body.method === "tools/list") return { json: { jsonrpc: "2.0", id: body.id, result: { tools } } };
+  return null;
+}
+export const rpcResult = (id: unknown, result: unknown): FakeAnswer => ({ json: { jsonrpc: "2.0", id, result } });

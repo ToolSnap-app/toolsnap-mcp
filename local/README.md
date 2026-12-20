@@ -21,9 +21,17 @@ node local/dist/toolsnap.mjs [--offline] [--root <folder>]... [--out-dir <folder
   a tool given a URL fails.
 
 In both modes the tools that run here have no network access: a URL is
-fetched by the server, behind its own SSRF guard, not from your IP.
+fetched by the server, behind its own SSRF guard, not from your IP. Requests
+to the server never follow a redirect, and a server that does not answer the
+handshake or `tools/list` within 5 s leaves only the local tools listed
+(with a note); local tools never wait for it.
 
-## Credentials
+**Online, the session as a whole can move local content out.** An agent
+that can both read local files and ask the server to fetch a URL can put what
+it read into that URL. The table below is about what each tool sends, not
+about what an agent may do across calls. For sensitive data, use `--offline`.
+
+## Credentials and spending
 
 In this order:
 
@@ -35,14 +43,34 @@ In this order:
    refunds it.
 2. **x402 wallet, optional:** `TOOLSNAP_WALLET_KEY`, `~/.toolsnap/wallet.key`
    or, on macOS, the `toolsnap-agent-wallet` keychain entry (skip it with
-   `TOOLSNAP_NO_KEYCHAIN=1`). Used only without an API key, only when a tool
-   asks to be paid, and only up to `TOOLSNAP_MAX_PRICE_USDC` per call (default
-   0.10). The signing code is a separate file (`dist/wallet.mjs`) loaded only
-   then: a start without a wallet loads no crypto code at all.
-   `TOOLSNAP_PREPAID=1` and `TOOLSNAP_AUTO_DEPOSIT_USDC` work as in
-   `scripts/pay-proxy.mjs`.
+   `TOOLSNAP_NO_KEYCHAIN=1`). Used only without an API key, only with the
+   default server (it is off when `TOOLSNAP_REMOTE` points elsewhere), and
+   only when a tool asks to be paid. It signs only USDC on Base, to
+   ToolSnap's address (`TOOLSNAP_PAY_TO` replaces it; the server cannot),
+   valid for at most 600 s: the server chooses only the amount. The signing
+   code is a separate file (`dist/wallet.mjs`) loaded only then: a start
+   without a wallet loads no crypto code at all. `TOOLSNAP_PREPAID=1` signs a
+   spending authorization for paid tools instead; `TOOLSNAP_AUTO_DEPOSIT_USDC`
+   (an amount you choose, non-refundable) deposits at most once per run.
 3. **None:** free tools work; a paid tool returns the server's payment notice
    as is.
+
+Limits, with the API key and with the wallet alike:
+
+- `TOOLSNAP_MAX_PRICE_USDC` (default 0.10): a paid call that costs more is
+  refused here, before anything is sent.
+- `TOOLSNAP_MAX_SESSION_USDC` (default 1.00): once a session has spent that,
+  paid calls are refused here until you raise it or restart the companion.
+  With an API key the companion checks the server's list price (its free
+  `pricing` tool) before the call and counts what the server reports it
+  charged. Media tools priced by their arguments are checked against a
+  representative price, so one call can end above the per-call limit; the
+  session total still counts what was really charged.
+
+ToolSnap's credential files are never read by the tools, with any option
+(`--allow-hidden` included): `~/.toolsnap/` and `~/.config/toolsnap/`. A
+`--root` or `--out-dir` that is one of those folders, or inside one, is
+refused at start; a folder the client shares there is refused too.
 
 ## What runs where, and what leaves your machine
 
@@ -55,9 +83,13 @@ In this order:
 | `remove_background`, `image_upscale`, `audio_transcribe`, `video_generate`, `csv_query_xl`, `json_query_xl` with `path` | refused | nothing (pass a URL) |
 | Any other tool, `tool_catalog`, `use_tool` | server | the call as the agent wrote it |
 
-`use_tool` is routed by its inner tool, with the same table. A local path is
-never sent to the server, and `output_path` works only with the tools that run
-here. The table is `routing.ts`.
+This table is about each tool on its own (see the note on sessions above).
+`use_tool` is routed by its inner tool, with the same table; `use_tool`
+inside `use_tool` is refused. A local path is never sent to the server: a
+`file:` URL anywhere in the arguments, or a value shaped like a local path
+under a `path`, `file` or `output_path` key at any depth, makes the call fail
+here. `output_path` works only with the tools that run here. The table is
+`routing.ts`.
 
 For `doc_find`, `doc_ask` and `doc_extract`, the companion extracts the text
 here and sends `pages: [{page, text}]`: one entry per PDF page, or chunks of
@@ -65,7 +97,9 @@ about 3,000 characters for text, markdown and HTML. At most 2 MB of text: above
 that, the 60 pages or chunks that best match the question (`about` or
 `question`, by BM25) are picked here and sent with their original numbers;
 `doc_extract`, which has no question, refuses. Every answer for which local
-text was sent ends with a line such as:
+text was handed to the network ends with a line such as the one below, also
+when the server then failed or did not answer, and it says so when the text
+went more than once (a payment retry):
 
     Sent 14 passages (9.2 kB of text) to ToolSnap. File not uploaded.
 

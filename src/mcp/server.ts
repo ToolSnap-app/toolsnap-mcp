@@ -11,6 +11,7 @@ import {
   requiresPayment,
   getToolPrice,
   firstCallFreeEligible,
+  withholdResultUnlessSettled,
   buildPaymentRequiredResponse,
   verifyPayment,
   settlePayment,
@@ -42,6 +43,7 @@ import { verifyApiKey, touchKey, accountAddress, accountExists, type VerifiedKey
 import type { VerifiedOAuthToken } from "../oauth/tokens.js";
 import { VIDEO_PAYMENT_CONTEXT_KEY, type VideoPaymentContext } from "../tools/video-generate.js";
 import { alertNonceNotRecorded } from "../x402/nonce-alert.js";
+import { reserveCallNonce, releaseCallNonce } from "../x402/call-nonce.js";
 import { maybeCheckRelayerBalance } from "../alerts/relayer-balance.js";
 import type { SettlementResult } from "../x402/middleware.js";
 
@@ -437,13 +439,26 @@ async function checkAbuseRateLimit(env: Env, key: string): Promise<boolean> {
 type PerCallSettlement = SettlementResult & { pending: boolean; detail: string };
 
 /**
+ * A terminal pay-per-call settlement failure. `inFlight` is true when a
+ * transaction may still land (CDP answered settlement_pending, then nothing
+ * usable): the caller must then treat the payer as possibly charged.
+ */
+class SettleError extends Error {
+  constructor(message: string, readonly inFlight: boolean) {
+    super(message);
+  }
+}
+
+/**
  * Settle a verified pay-per-call payment: through the CDP facilitator when a
  * CdpRequest was prepared (cdpEnabled + CDP verify passed), else through our
  * relayer. If CDP is unreachable at settle time the relayer takes over; that
  * cannot charge twice, because the EIP-3009 authorization settles at most once
  * on-chain whoever submits it. Throws on a terminal failure (the caller keeps
- * its existing settle_failed handling). Writes the nonce to KV like the
- * relayer path does, best-effort (`nonceRecorded`): the money has already moved.
+ * its existing settle_failed handling; a SettleError says whether a tx may
+ * still be in flight, any other error means nothing was submitted). Writes the
+ * nonce to KV like the relayer path does, best-effort (`nonceRecorded`): the
+ * money has already moved.
  */
 async function settleX402(
   env: Env,
@@ -458,7 +473,7 @@ async function settleX402(
       const detail = `settler=cdp${s.pending ? " pending" : ""}${s.bazaar ? ` bazaar=${s.bazaar}` : ""}`;
       return { txHash: s.txHash, nonceRecorded, pending: s.pending, detail };
     }
-    if (s.kind === "failed") throw new Error(s.reason);
+    if (s.kind === "failed") throw new SettleError(s.reason, s.inFlight === true);
     console.warn(`CDP settle unavailable, settling via relayer: ${s.reason}`);
     const r = await settlePayment(authorization, signature, env);
     return { ...r, pending: false, detail: "settler=relayer (cdp settle unavailable)" };
@@ -1241,10 +1256,63 @@ export async function dispatch(
           }
         }
 
+        const payer = verifyResult.payer!;
+        const nonce = verifyResult.authorization!.nonce;
+
+        // Step 2c: reserve the authorization BEFORE running anything (security
+        // review 2026-12-20, finding 2). verifyPayment's KV check only sees
+        // nonces that already SETTLED, so N copies of one authorization sent
+        // in parallel all passed it and all ran the tool. The D1 INSERT on
+        // PRIMARY KEY (payer, nonce) is atomic: exactly one copy runs. See
+        // src/x402/call-nonce.ts for the lifecycle and why D1 rather than KV.
+        const reservation = await reserveCallNonce(env.PREPAID_DB, payer, nonce, toolName);
+        if (reservation.kind === "in_use") {
+          const reason =
+            "This payment authorization is already in use by another call, or was already spent. Sign a new authorization (new nonce) and retry.";
+          log({
+            toolName,
+            paymentType: "402_rejected",
+            payer,
+            revenueUsdc: 0,
+            latencyMs: Date.now() - t0,
+            detail: "nonce_in_use",
+            client: clientUA,
+            internal: isInternal,
+          });
+          return buildPaymentRequiredResponse(
+            config,
+            id,
+            reason,
+            mcpDiscoveryFields(toolName, price.payPerCallStr)
+          ) as JsonRpcResponse;
+        }
+        if (reservation.kind === "unavailable") {
+          // Fail closed: without the reservation the replay guard is gone, and
+          // every paid tool has a real cost. Nothing ran, nothing is charged.
+          log({
+            toolName,
+            paymentType: "tool_error",
+            payer,
+            revenueUsdc: 0,
+            latencyMs: Date.now() - t0,
+            detail: `nonce_reservation_unavailable: ${reservation.reason}`,
+            client: clientUA,
+            internal: isInternal,
+          });
+          return successResponse(id, {
+            content: [
+              {
+                type: "text",
+                text: "Payment could not be processed right now (temporary database problem). The tool did not run and nothing was charged; your authorization was not used. Retry in a few minutes.",
+              },
+            ],
+            isError: true,
+          });
+        }
+
         // Step 3: check first-call-free (per payer address).
         // COGS tools (screenshot_url) are excluded — they always settle, so a
         // free call can't be used to drain the screenshot provider's quota.
-        const payer = verifyResult.payer!;
         const freeCallKey = `first_free:${payer.toLowerCase()}`;
         const hasUsedFreeCall = await env.X402_NONCES.get(freeCallKey);
         const isFreeCall = hasUsedFreeCall === null && firstCallFreeEligible(toolName);
@@ -1267,7 +1335,10 @@ export async function dispatch(
           );
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
-          // Tool failed → do NOT settle or consume free call, return error
+          // Tool failed → do NOT settle or consume free call, return error.
+          // Give the authorization back: nothing was charged and the client
+          // may retry with the same signature.
+          await releaseCallNonce(env.PREPAID_DB, payer, nonce);
           log({
             toolName,
             paymentType: "tool_error",
@@ -1286,6 +1357,8 @@ export async function dispatch(
 
         // Step 5: handle free call — mark used, skip settlement
         if (isFreeCall) {
+          // The authorization was not spent (nothing settles): give it back.
+          await releaseCallNonce(env.PREPAID_DB, payer, nonce);
           // Best-effort (Fase 25.14): the tool already ran and the caller is
           // owed its result. If the marker can't be written the payer may get
           // one more free call later — cheaper than a 500 after doing the work.
@@ -1328,22 +1401,48 @@ export async function dispatch(
           // Keep the "cdp verify unavailable" note when the relayer settled.
           if (cdpRequest) settleDetail = s.detail;
         } catch (err) {
-          // Settlement failure BEFORE the transfer was submitted: log but still
-          // return the tool result. The nonce has NOT been written to KV, so the
-          // client could retry settlement, but we surface the error in _meta so
-          // the caller is aware. (A KV failure after the transfer no longer
-          // lands here: it comes back as nonceRecorded=false.)
+          // Settlement failed. The D1 reservation stays: this authorization is
+          // spent for us (and may be on-chain if a tx is in flight), so a
+          // retry needs a new signature. (A KV failure after the transfer no
+          // longer lands here: it comes back as nonceRecorded=false.)
           const settleErr = err instanceof Error ? err.message : String(err);
+          const inFlight = err instanceof SettleError && err.inFlight;
+          // Tools with a real per-call cost (fal.ai, dynamic price) never hand
+          // out an unpaid result: that is what made a failing or replayed
+          // settlement worth provoking. Exception: a tx that may still land,
+          // where withholding could leave an honest payer charged for nothing.
+          const withhold = withholdResultUnlessSettled(toolName) && !inFlight;
           log({
             toolName,
             paymentType: "settle_failed",
             payer,
             revenueUsdc: 0,
             latencyMs: Date.now() - t0,
-            detail: settleErr,
+            detail: `${settleErr}${withhold ? " (result withheld)" : ""}`,
             client: clientUA,
             internal: isInternal,
           });
+          if (withhold) {
+            return successResponse(id, {
+              content: [
+                {
+                  type: "text",
+                  text: `Payment settlement failed, so the result of this call is withheld: ${toolName} has a real per-call cost and is only delivered once paid. You were not charged. Sign a new payment authorization (new nonce) and retry. Settlement error: ${settleErr}`,
+                },
+              ],
+              isError: true,
+              _meta: {
+                [MCP_PAYMENT_RESPONSE_META_KEY]: {
+                  success: false,
+                  network: "eip155:8453",
+                  transaction: "",
+                  errorReason: `Settlement failed after tool execution: ${settleErr}`,
+                  payer,
+                  result_withheld: true,
+                },
+              },
+            });
+          }
           return successResponse(id, {
             content: [{ type: "text", text: toolResult }],
             _meta: {

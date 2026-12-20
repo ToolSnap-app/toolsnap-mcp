@@ -15,6 +15,7 @@ import { handleX402HttpTool } from "../src/x402/http-door.js";
 import { buildCdpRequest, cdpJwt, cdpEnabled } from "../src/x402/cdp.js";
 import { getToolPrice, USDC_ADDRESS, USDC_EIP712_NAME, USDC_EIP712_VERSION } from "../src/x402/middleware.js";
 import type { Env } from "../src/index.js";
+import { makeSqliteD1 } from "./_support/sqlite-d1.js";
 
 let failures = 0;
 function assert(cond: boolean, msg: string): void {
@@ -92,6 +93,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 // Env
 // ---------------------------------------------------------------------------
 const kv = new Map<string, string>();
+// Real SQLite with the repo's migrations: the pay-per-call gate reserves the
+// authorization nonce in D1 (x402_call_nonces) before running the tool.
+const d1 = makeSqliteD1();
 function makeEnv(over: Partial<Record<string, unknown>> = {}): Env {
   return {
     X402_PAY_TO_ADDRESS: PAY_TO,
@@ -112,7 +116,7 @@ function makeEnv(over: Partial<Record<string, unknown>> = {}): Env {
     },
     ABUSE_RL: { limit: async () => ({ success: true }) },
     FREE_FETCH_RL: { limit: async () => ({ success: true }) },
-    PREPAID_DB: { prepare: () => ({ bind: () => ({ run: async () => ({}), first: async () => null }) }) },
+    PREPAID_DB: d1.db,
     ...over,
   } as unknown as Env;
 }

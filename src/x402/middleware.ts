@@ -281,6 +281,18 @@ export function firstCallFreeEligible(toolName: string): boolean {
 }
 
 /**
+ * Whether the pay-per-call gate must withhold the tool result when settlement
+ * fails (security review 2026-12-20, finding 2). True for dynamically-priced
+ * tools (the fal.ai media tools): each call has a real, per-call provider cost
+ * that is already spent when settlement runs, so an unsettled call must not
+ * deliver what was bought. Flat-priced tools keep the historical behaviour
+ * (result delivered with success:false in the payment response).
+ */
+export function withholdResultUnlessSettled(toolName: string): boolean {
+  return toolName in DYNAMIC_PRICERS;
+}
+
+/**
  * Best-effort estimated COGS (USD) for a dynamically-priced tool call, for
  * analytics/margin auditing only (never used to charge). Approximated as
  * payPerCall / 2 — exact per the pricing formula (payPerCall = max(2×COGS,

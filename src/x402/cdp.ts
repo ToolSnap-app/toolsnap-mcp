@@ -237,7 +237,12 @@ export async function cdpVerify(env: CdpEnv, req: CdpRequest): Promise<CdpVerify
 
 export type CdpSettleResult =
   | { kind: "settled"; txHash: string; pending: boolean; bazaar?: string }
-  | { kind: "failed"; reason: string }
+  /**
+   * inFlight: the first answer was settlement_pending and the resend got no
+   * usable answer, so a transaction may still land. The pay-per-call gate
+   * then never withholds the result (the payer may well have paid).
+   */
+  | { kind: "failed"; reason: string; inFlight?: boolean }
   | { kind: "unavailable"; reason: string };
 
 export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettleResult> {
@@ -248,7 +253,7 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
         ? { kind: "unavailable", reason: r.reason }
         // The first answer said pending: a tx is in flight, so this is not
         // "unavailable" (that would trigger the relayer fallback).
-        : { kind: "failed", reason: r.reason };
+        : { kind: "failed", reason: r.reason, inFlight: true };
     }
     const d = r.data;
     if (d.success === true && typeof d.transaction === "string" && d.transaction) {
@@ -264,7 +269,7 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
     if (typeof d.success !== "boolean") {
       return attempt === 0
         ? { kind: "unavailable", reason: `CDP settle HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}` }
-        : { kind: "failed", reason: `CDP settle HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}` };
+        : { kind: "failed", reason: `CDP settle HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}`, inFlight: true };
     }
     const reason = [d.errorReason, d.errorMessage].filter(Boolean).join(": ") || "settlement failed";
     return { kind: "failed", reason: `CDP settle: ${reason}` };

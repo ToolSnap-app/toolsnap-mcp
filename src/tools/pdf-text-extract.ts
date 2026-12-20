@@ -1,5 +1,5 @@
 import type { McpTool } from "../mcp/types.js";
-import { PdfDocument, Lexer, LATIN1, isDict, isName, isOp, isStr, isStream, type PdfDict, type PdfStream, type PdfValue } from "./pdf-objects.js";
+import { PdfDocument, Budget, PdfBudgetError, inflateCapped, Lexer, LATIN1, isDict, isName, isOp, isStr, isStream, type PdfDict, type PdfStream, type PdfValue } from "./pdf-objects.js";
 import { fontDecoder, RAW_DECODER, type FontDecoder } from "./pdf-fonts.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv, httpUrlArgError } from "./safe-fetch.js";
 
@@ -35,30 +35,6 @@ function indexOfBytes(hay: Uint8Array, needle: number[], from = 0): number {
 // `stream` and `endstream` keyword byte patterns.
 const STREAM = [0x73, 0x74, 0x72, 0x65, 0x61, 0x6d]; // "stream"
 const ENDSTREAM = [0x65, 0x6e, 0x64, 0x73, 0x74, 0x72, 0x65, 0x61, 0x6d]; // "endstream"
-
-// ---------------------------------------------------------------------------
-// Decompression (zlib/FlateDecode)
-// ---------------------------------------------------------------------------
-
-async function decompressZlib(data: Uint8Array): Promise<Uint8Array | null> {
-  const tryWith = async (
-    format: "deflate" | "deflate-raw",
-  ): Promise<Uint8Array | null> => {
-    try {
-      const ab = toPlainArrayBuffer(data);
-      const blob = new Blob([ab]);
-      const ds = new DecompressionStream(format);
-      const decompressed = blob.stream().pipeThrough(ds);
-      const buf = await new Response(decompressed).arrayBuffer();
-      return new Uint8Array(buf);
-    } catch {
-      return null;
-    }
-  };
-
-  // Most PDF FlateDecode streams carry a zlib header → "deflate". Some are raw.
-  return (await tryWith("deflate")) ?? (await tryWith("deflate-raw"));
-}
 
 // ---------------------------------------------------------------------------
 // Encryption (Standard security handler, RC4, empty user password)
@@ -579,7 +555,7 @@ function nearestDictionary(region: string): string {
 /** Find the object number for the object enclosing a stream at `streamPos`. */
 function objectNumberBefore(text: string, streamPos: number): { num: number; gen: number } | null {
   const region = text.slice(Math.max(0, streamPos - 4000), streamPos);
-  const matches = [...region.matchAll(/(\d+)\s+(\d+)\s+obj\b/g)];
+  const matches = [...region.matchAll(/(?<!\d)(\d{1,10})\s+(\d{1,5})\s+obj\b/g)];
   if (matches.length === 0) return null;
   const last = matches[matches.length - 1];
   return { num: parseInt(last[1], 10), gen: parseInt(last[2], 10) };
@@ -614,12 +590,18 @@ function assertPdfHeader(bytes: Uint8Array): void {
  * read as latin1, no fonts, no page boundaries. Kept as the fallback for files
  * whose page tree cannot be read.
  */
-async function extractLegacyText(bytes: Uint8Array, encryption: EncryptionInfo | null): Promise<string[]> {
+async function extractLegacyText(
+  bytes: Uint8Array,
+  encryption: EncryptionInfo | null,
+  budget: Budget,
+  charLimit: number,
+): Promise<string[]> {
   // Whole-file latin1 view is used only for *text* operations (dict parsing,
   // object lookup). Stream bytes are always sliced from `bytes` directly.
   const text = LATIN1.decode(bytes);
 
   const allTexts: string[] = [];
+  let produced = 0;
 
   let searchFrom = 0;
   while (true) {
@@ -683,52 +665,26 @@ async function extractLegacyText(bytes: Uint8Array, encryption: EncryptionInfo |
 
     let decoded: string;
     if (hasFlateDecode(dict)) {
-      const decompressed = await decompressZlib(streamBytes);
+      const decompressed = await inflateCapped(streamBytes, budget.streamCap());
       if (!decompressed) continue;
+      budget.chargeBytes(decompressed.byteLength);
       decoded = LATIN1.decode(decompressed);
     } else {
       decoded = LATIN1.decode(streamBytes);
     }
 
     const extracted = extractTextFromStream(decoded);
-    if (extracted.trim()) allTexts.push(extracted.trim());
+    if (extracted.trim()) {
+      allTexts.push(extracted.trim());
+      produced += extracted.length + 2;
+      if (produced > charLimit) break; // enough to fill the output cap
+    }
   }
 
   return allTexts;
 }
 
 const NO_TEXT = "(No readable text found. The PDF may be scanned/image-based, AES-encrypted, or use unsupported encoding.)";
-
-interface Extraction {
-  /** Text of each page, in page order; null when the page tree could not be read. */
-  pages: string[] | null;
-  /** Legacy whole-document text, used when `pages` is null. */
-  legacy: string[];
-}
-
-async function extractPdf(buffer: ArrayBuffer): Promise<Extraction> {
-  const bytes = new Uint8Array(buffer);
-  assertPdfHeader(bytes);
-
-  // Detect (and key) Standard RC4 encryption with empty user password.
-  let encryption: EncryptionInfo | null = null;
-  try {
-    encryption = await getEncryptionInfo(bytes);
-  } catch {
-    encryption = null;
-  }
-
-  let pages: string[] | null = null;
-  try {
-    pages = await extractPageTexts(bytes, encryption);
-  } catch {
-    pages = null;
-  }
-  // No page tree, or a page tree with no text at all (text living only in
-  // streams the pages never draw): fall back to the stream-order scan.
-  if (pages && pages.some((p) => p.trim())) return { pages, legacy: [] };
-  return { pages, legacy: await extractLegacyText(bytes, encryption) };
-}
 
 function joinTexts(texts: string[]): string {
   return texts.filter((t) => t.trim()).map((t) => t.trim()).join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -739,7 +695,9 @@ function joinTexts(texts: string[]): string {
 // ---------------------------------------------------------------------------
 
 const MAX_FORM_DEPTH = 8;
-const MAX_PAGES = 5_000;
+/** Bytes of one string operand decoded at most (output is capped far lower). */
+const MAX_SHOWN_BYTES = 1_000_000;
+const MAX_PAGES = 100_000;
 
 /** Pages of the document in order, each with the resources it inherits. */
 function collectPages(doc: PdfDocument): PdfDict[] {
@@ -749,10 +707,17 @@ function collectPages(doc: PdfDocument): PdfDict[] {
   const out: PdfDict[] = [];
   const seen = new Set<PdfDict>();
   const walk = (node: PdfDict, depth: number) => {
-    if (seen.has(node) || depth > 64 || out.length >= MAX_PAGES) return;
+    if (seen.has(node) || depth > 64) return;
+    if (out.length >= MAX_PAGES) {
+      throw new PdfBudgetError(`PDF too complex to extract: more than ${MAX_PAGES.toLocaleString("en-US")} pages.`);
+    }
     seen.add(node);
     const kids = doc.resolve(node.map.get("Kids"));
-    if (Array.isArray(kids) && !isName(doc.resolve(node.map.get("Type")), "Page")) {
+    const type = doc.resolve(node.map.get("Type"));
+    // An intermediate /Pages node (even an empty one) is not a page: counting
+    // it would shift every page number after it.
+    if (isName(type, "Pages") || (Array.isArray(kids) && !isName(type, "Page"))) {
+      if (!Array.isArray(kids)) return;
       for (const k of kids) {
         const d = doc.dictOf(k);
         if (d) {
@@ -812,9 +777,20 @@ interface GState {
  * baseline starts a new line, a horizontal gap wider than a fraction of the
  * font size becomes a space. Runs are kept in content-stream order.
  */
+/** Signals that enough text was collected to fill the output cap. */
+class OutputFull extends Error {}
+
+/** Characters of output collected so far, across pages. */
+class OutputMeter {
+  used = 0;
+  constructor(readonly limit: number) {}
+}
+
 class PageTextBuilder {
   private lines: string[] = [];
   private cur = "";
+  private committed = 0;
+  constructor(private meter: OutputMeter) {}
   private last: { x: number; y: number; size: number; dirX: number; dirY: number } | null = null;
 
   add(text: string, x0: number, y0: number, x1: number, y1: number, size: number) {
@@ -837,12 +813,25 @@ class PageTextBuilder {
     }
     this.cur += text;
     this.last = { x: x1, y: y1, size, dirX, dirY };
+    if (this.meter.used + this.committed + this.cur.length > this.meter.limit) {
+      // Count what the output will hold: runs of whitespace collapse.
+      this.cur = this.cur.replace(/\s+/g, " ");
+      if (this.meter.used + this.committed + this.cur.length > this.meter.limit) throw new OutputFull();
+    }
+  }
+
+  /** Characters that still fit under the output cap. */
+  room(): number {
+    return this.meter.limit - this.meter.used - this.committed - this.cur.length;
   }
 
   /** Force a break (a new form or content stream that restarts layout). */
   newLine() {
     const t = this.cur.replace(/\s+/g, " ").trim();
-    if (t) this.lines.push(t);
+    if (t) {
+      this.lines.push(t);
+      this.committed += t.length + 1;
+    }
     this.cur = "";
   }
 
@@ -879,7 +868,11 @@ async function runContent(
     tm = tlm;
   };
 
-  const show = (bytes: string) => {
+  const show = (raw: string) => {
+    // Never decode more of one string than could still reach the output.
+    const room = out.room();
+    const maxBytes = Math.min(MAX_SHOWN_BYTES, Number.isFinite(room) ? Math.max(0, room) * 4 + 1024 : MAX_SHOWN_BYTES);
+    const bytes = raw.length > maxBytes ? raw.slice(0, maxBytes) : raw;
     const glyphs = gs.font.glyphs(bytes);
     let text = "";
     let adv = 0;
@@ -902,6 +895,7 @@ async function runContent(
       if (stack.length > 4096) stack.length = 0; // runaway operands: drop
       continue;
     }
+    doc.budget.op();
     switch (v.op) {
       case "q": saved.push({ ...gs }); break;
       case "Q": gs = saved.pop() ?? gs; break;
@@ -956,6 +950,7 @@ async function runContent(
         if (!isName(name) || !xobjRes || depth >= MAX_FORM_DEPTH) break;
         const xo = doc.resolve(xobjRes.map.get(name.name));
         if (!isStream(xo) || active.has(xo) || !isName(doc.resolve(xo.dict.map.get("Subtype")), "Form")) break;
+        doc.budget.formCall();
         const data = await doc.decodeStream(xo);
         if (!data) break;
         const formRes = doc.dictOf(xo.dict.map.get("Resources")) ?? resources;
@@ -979,32 +974,47 @@ async function runContent(
   }
 }
 
-/** Text of each page in order. Throws when the page tree cannot be read. */
-async function extractPageTexts(bytes: Uint8Array, encryption: EncryptionInfo | null): Promise<string[]> {
-  const decrypt = encryption
-    ? (data: Uint8Array, num: number, gen: number) => rc4(objectKey(encryption, num, gen), data)
-    : null;
-  const doc = new PdfDocument(bytes, decrypt);
-  await doc.loadObjectStreams();
-  const pages = collectPages(doc);
+/**
+ * Text of the selected pages (0-based indices), in order. A page that fails to
+ * parse yields "" instead of sinking the document; running out of budget
+ * still ends everything. Stops early, returning fewer entries, once the
+ * output cap is full.
+ */
+async function extractPageTexts(
+  doc: PdfDocument,
+  pages: PdfDict[],
+  indices: number[],
+  meter: OutputMeter,
+): Promise<string[]> {
   const fonts = new Map<unknown, FontDecoder>();
   const texts: string[] = [];
-  for (const page of pages) {
-    const resources = doc.dictOf(inherited(doc, page, "Resources"));
-    const contents = doc.resolve(page.map.get("Contents"));
-    const streams = (Array.isArray(contents) ? contents.map((c) => doc.resolve(c)) : [contents]).filter(isStream);
-    const out = new PageTextBuilder();
-    // Split content streams are one program: join them so state carries over.
-    const parts: string[] = [];
-    for (const st of streams) {
-      const data = await doc.decodeStream(st);
-      if (data) parts.push(LATIN1.decode(data));
+  for (const i of indices) {
+    const page = pages[i];
+    const out = new PageTextBuilder(meter);
+    let full = false;
+    try {
+      const resources = doc.dictOf(inherited(doc, page, "Resources"));
+      const contents = doc.resolve(page.map.get("Contents"));
+      const streams = (Array.isArray(contents) ? contents.map((c) => doc.resolve(c)) : [contents]).filter(isStream);
+      // Split content streams are one program: join them so state carries over.
+      const parts: string[] = [];
+      for (const st of streams) {
+        const data = await doc.decodeStream(st);
+        if (data) parts.push(LATIN1.decode(data));
+      }
+      const initial: GState = {
+        ctm: IDENTITY, font: RAW_DECODER, size: 1, charSpace: 0, wordSpace: 0, hScale: 1, leading: 0, rise: 0,
+      };
+      await runContent(doc, parts.join("\n"), resources, out, fonts, 0, new Set(), initial);
+    } catch (e) {
+      if (e instanceof PdfBudgetError) throw e;
+      if (e instanceof OutputFull) full = true;
+      // Any other error: keep what this page produced before it.
     }
-    const initial: GState = {
-      ctm: IDENTITY, font: RAW_DECODER, size: 1, charSpace: 0, wordSpace: 0, hScale: 1, leading: 0, rise: 0,
-    };
-    await runContent(doc, parts.join("\n"), resources, out, fonts, 0, new Set(), initial);
-    texts.push(out.text());
+    const t = out.text();
+    texts.push(t);
+    meter.used += t.length + 2;
+    if (full) break;
   }
   return texts;
 }
@@ -1042,6 +1052,7 @@ function decodeBase64Pdf(data: string, maxBytes: number): ArrayBuffer {
  * Bounds against the document are checked after extraction.
  */
 export function parsePageSpec(spec: string): number[] {
+  if (spec.length > 1_000) throw new Error("Invalid `pages`: too long. Use ranges such as \"10-200\".");
   const out = new Set<number>();
   for (const part of spec.split(",")) {
     const p = part.trim();
@@ -1053,6 +1064,7 @@ export function parsePageSpec(spec: string): number[] {
     if (a < 1 || b < 1) throw new Error("Invalid `pages`: page numbers start at 1.");
     if (b < a) throw new Error(`Invalid \`pages\`: range "${p}" runs backwards.`);
     if (b - a > MAX_PAGES) throw new Error(`Invalid \`pages\`: range "${p}" is too long.`);
+    if (out.size + (b - a + 1) > MAX_PAGES) throw new Error("Invalid `pages`: too many pages selected.");
     for (let n = a; n <= b; n++) out.add(n);
   }
   if (out.size === 0) throw new Error("Invalid `pages`: no page numbers given.");
@@ -1061,25 +1073,62 @@ export function parsePageSpec(spec: string): number[] {
 
 /**
  * Extract text from a PDF. Without `pages`, the whole document as one text;
- * with `pages`, only those pages, each headed "[Page N]".
+ * with `pages`, only those pages, each headed "[Page N]". Extraction stops
+ * once more than `charLimit` characters are collected (the caller cuts the
+ * output there anyway), so a huge document never builds a huge string.
  */
-export async function extractPDFText(buffer: ArrayBuffer, pages: number[] | null = null): Promise<string> {
-  const ex = await extractPdf(buffer);
+export async function extractPDFText(
+  buffer: ArrayBuffer,
+  pages: number[] | null = null,
+  charLimit = Number.POSITIVE_INFINITY,
+): Promise<string> {
+  const bytes = new Uint8Array(buffer);
+  assertPdfHeader(bytes);
+
+  // Detect (and key) Standard RC4 encryption with empty user password.
+  let encryption: EncryptionInfo | null = null;
+  try {
+    encryption = await getEncryptionInfo(bytes);
+  } catch {
+    encryption = null;
+  }
+  const enc = encryption;
+  const decrypt = enc ? (data: Uint8Array, num: number, gen: number) => rc4(objectKey(enc, num, gen), data) : null;
+
+  // One budget for everything this PDF can make us do, fallback included.
+  const budget = new Budget();
+  let doc: PdfDocument | null = null;
+  let pageDicts: PdfDict[] | null = null;
+  try {
+    doc = new PdfDocument(bytes, decrypt, budget);
+    await doc.loadObjectStreams();
+    pageDicts = collectPages(doc);
+  } catch (e) {
+    if (e instanceof PdfBudgetError) throw e;
+    pageDicts = null;
+  }
+  const meter = new OutputMeter(charLimit);
+
   if (pages) {
-    if (!ex.pages) {
+    if (!doc || !pageDicts) {
       throw new Error("This PDF's page structure could not be read, so `pages` cannot be applied. Call again without `pages` to get the whole text.");
     }
-    const total = ex.pages.length;
-    const bad = pages.filter((n) => n > total);
-    if (bad.length) {
-      throw new Error(`Page ${bad[0]} is out of range: the document has ${total} page${total === 1 ? "" : "s"}.`);
+    const total = pageDicts.length;
+    const bad = pages.find((n) => n > total);
+    if (bad !== undefined) {
+      throw new Error(`Page ${bad} is out of range: the document has ${total} page${total === 1 ? "" : "s"}.`);
     }
-    return pages
-      .map((n) => `[Page ${n}]\n${ex.pages![n - 1].trim() || "(no text on this page)"}`)
-      .join("\n\n");
+    const texts = await extractPageTexts(doc, pageDicts, pages.map((n) => n - 1), meter);
+    return texts.map((t, i) => `[Page ${pages[i]}]\n${t.trim() || "(no text on this page)"}`).join("\n\n");
   }
-  const text = ex.pages && ex.pages.some((p) => p.trim()) ? joinTexts(ex.pages) : joinTexts(ex.legacy);
-  return text || NO_TEXT;
+
+  if (doc && pageDicts) {
+    const texts = await extractPageTexts(doc, pageDicts, pageDicts.map((_, i) => i), meter);
+    // A page tree with no text at all (text living only in streams the pages
+    // never draw) falls through to the stream-order scan.
+    if (texts.some((t) => t.trim())) return joinTexts(texts);
+  }
+  return joinTexts(await extractLegacyText(bytes, encryption, budget, charLimit)) || NO_TEXT;
 }
 
 export const pdfTextExtractTool: McpTool = {
@@ -1152,7 +1201,8 @@ export const pdfTextExtractTool: McpTool = {
       }
     }
 
-    let text = await extractPDFText(buf, pages);
+    // Collect a little past maxChars so the cut lands where the full text would.
+    let text = await extractPDFText(buf, pages, maxChars + 64);
 
     if (text.length > maxChars) {
       text = text.slice(0, maxChars) + `\n\n[Truncated at ${maxChars} chars]`;

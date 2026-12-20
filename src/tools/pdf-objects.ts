@@ -58,6 +58,7 @@ export function isOp(v: PdfValue | undefined): v is PdfOp {
 
 export class Lexer {
   pos: number;
+  private depth = 0;
   constructor(public src: string, pos = 0, public end = src.length) {
     this.pos = pos;
   }
@@ -93,33 +94,22 @@ export class Lexer {
     if (c === 0x3c) {
       if (s.charCodeAt(this.pos + 1) === 0x3c) {
         this.pos += 2;
-        return this.readDict();
+        if (++this.depth > MAX_NESTING) throw new PdfSyntaxError("PDF object nested too deeply.");
+        try {
+          return this.readDict();
+        } finally {
+          this.depth--;
+        }
       }
       return { kind: "str", bytes: this.readHex() };
     }
     if (c === 0x5b) {
       this.pos++;
-      const arr: PdfValue[] = [];
-      for (;;) {
-        this.skipWs();
-        if (this.pos >= this.end) return arr;
-        if (s.charCodeAt(this.pos) === 0x5d) {
-          this.pos++;
-          return arr;
-        }
-        const v = this.next();
-        if (v === undefined) return arr;
-        if (isOp(v) && v.op === "R" && arr.length >= 2) {
-          const gen = arr.pop();
-          const num = arr.pop();
-          if (typeof num === "number" && typeof gen === "number") {
-            arr.push({ kind: "ref", num, gen });
-            continue;
-          }
-          if (num !== undefined) arr.push(num);
-          if (gen !== undefined) arr.push(gen);
-        }
-        arr.push(v);
+      if (++this.depth > MAX_NESTING) throw new PdfSyntaxError("PDF object nested too deeply.");
+      try {
+        return this.readArray();
+      } finally {
+        this.depth--;
       }
     }
     if (c === 0x5d || c === 0x3e || c === 0x29 || c === 0x7b || c === 0x7d) {
@@ -166,6 +156,33 @@ export class Lexer {
       this.pos = save;
     }
     return v;
+  }
+
+
+  private readArray(): PdfValue[] {
+    const s = this.src;
+    const arr: PdfValue[] = [];
+    for (;;) {
+      this.skipWs();
+      if (this.pos >= this.end) return arr;
+      if (s.charCodeAt(this.pos) === 0x5d) {
+        this.pos++;
+        return arr;
+      }
+      const v = this.next();
+      if (v === undefined) return arr;
+      if (isOp(v) && v.op === "R" && arr.length >= 2) {
+        const gen = arr.pop();
+        const num = arr.pop();
+        if (typeof num === "number" && typeof gen === "number") {
+          arr.push({ kind: "ref", num, gen });
+          continue;
+        }
+        if (num !== undefined) arr.push(num);
+        if (gen !== undefined) arr.push(gen);
+      }
+      arr.push(v);
+    }
   }
 
   private readName(): PdfName {
@@ -274,37 +291,154 @@ export class Lexer {
 }
 
 // ---------------------------------------------------------------------------
+// Extraction budget: one place that bounds the work a single PDF can cause
+// ---------------------------------------------------------------------------
+
+/**
+ * A PDF is attacker-controlled input to a free, anonymous tool running in a
+ * 128 MB Worker. A few KB can describe gigabytes of work (Flate bombs, form
+ * XObjects that call each other, CMap ranges, object-stream entries that all
+ * point at the same big array). Every such amplifier charges this budget,
+ * and running out ends the extraction with a clear error.
+ */
+export interface BudgetLimits {
+  /** Inflated bytes of one stream. */
+  streamBytes: number;
+  /** Inflated bytes across the whole extraction. */
+  totalBytes: number;
+  /** Content-stream operators executed. */
+  ops: number;
+  /** Form XObject executions (each `Do` that runs a form). */
+  formCalls: number;
+  /** ToUnicode CMap entries across all fonts. */
+  cmapEntries: number;
+  /** Objects unpacked from /ObjStm streams. */
+  objStmObjects: number;
+}
+
+export const DEFAULT_BUDGET: Readonly<BudgetLimits> = Object.freeze({
+  streamBytes: 16 * 1024 * 1024,
+  totalBytes: 64 * 1024 * 1024,
+  ops: 3_000_000,
+  formCalls: 20_000,
+  cmapEntries: 1_000_000,
+  objStmObjects: 500_000,
+});
+
+/** Thrown when a PDF exceeds the extraction budget. Never caught internally. */
+export class PdfBudgetError extends Error {}
+
+/** Hard nesting limit for arrays and dictionaries. */
+const MAX_NESTING = 64;
+
+export class PdfSyntaxError extends Error {}
+
+export class Budget {
+  bytes = 0;
+  ops = 0;
+  formCalls = 0;
+  cmapEntries = 0;
+  objStmObjects = 0;
+  constructor(readonly limits: BudgetLimits = DEFAULT_BUDGET) {}
+
+  private over(what: string, limit: number): never {
+    throw new PdfBudgetError(
+      `PDF too complex to extract: more than ${limit.toLocaleString("en-US")} ${what}. ` +
+        "If you only need part of it, call again with `pages` (e.g. \"1-10\").",
+    );
+  }
+  chargeBytes(n: number) {
+    this.bytes += n;
+    if (this.bytes > this.limits.totalBytes) this.over("bytes of decompressed streams", this.limits.totalBytes);
+  }
+  /** Room left for one stream's inflated bytes. */
+  streamCap(): number {
+    return Math.max(0, Math.min(this.limits.streamBytes, this.limits.totalBytes - this.bytes));
+  }
+  op() {
+    if (++this.ops > this.limits.ops) this.over("content operators", this.limits.ops);
+  }
+  formCall() {
+    if (++this.formCalls > this.limits.formCalls) this.over("form XObject calls", this.limits.formCalls);
+  }
+  cmapEntry() {
+    if (++this.cmapEntries > this.limits.cmapEntries) this.over("font map entries", this.limits.cmapEntries);
+  }
+  objStmObject() {
+    if (++this.objStmObjects > this.limits.objStmObjects) this.over("compressed objects", this.limits.objStmObjects);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Document: object index, resolution, stream decoding
 // ---------------------------------------------------------------------------
 
 export type Decrypt = (data: Uint8Array, num: number, gen: number) => Uint8Array;
 
-async function inflate(data: Uint8Array): Promise<Uint8Array | null> {
-  const tryWith = async (format: "deflate" | "deflate-raw"): Promise<Uint8Array | null> => {
+/**
+ * Inflate (zlib, then raw deflate) reading the output in chunks and stopping
+ * as soon as it passes `cap` bytes: a Flate bomb never gets materialised.
+ * Returns null when the data does not inflate (same as before: a stream that
+ * errors at its end is dropped, not half-read).
+ */
+export async function inflateCapped(data: Uint8Array, cap: number): Promise<Uint8Array | null> {
+  for (const format of ["deflate", "deflate-raw"] as const) {
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
-      const ab = new ArrayBuffer(data.byteLength);
-      new Uint8Array(ab).set(data);
       const ds = new DecompressionStream(format);
-      const buf = await new Response(new Blob([ab]).stream().pipeThrough(ds)).arrayBuffer();
-      return new Uint8Array(buf);
-    } catch {
-      return null;
+      const writer = ds.writable.getWriter();
+      const input = new Uint8Array(data.byteLength);
+      input.set(data);
+      writer.write(input).catch(() => {});
+      writer.close().catch(() => {});
+      reader = ds.readable.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > cap) {
+          reader.cancel().catch(() => {});
+          throw new PdfBudgetError(
+            `PDF too complex to extract: a compressed stream expands past ${cap.toLocaleString("en-US")} bytes.`,
+          );
+        }
+        chunks.push(value);
+      }
+      const out = new Uint8Array(total);
+      let o = 0;
+      for (const c of chunks) {
+        out.set(c, o);
+        o += c.byteLength;
+      }
+      return out;
+    } catch (e) {
+      if (e instanceof PdfBudgetError) throw e;
+      reader?.cancel().catch(() => {});
     }
-  };
-  return (await tryWith("deflate")) ?? (await tryWith("deflate-raw"));
+  }
+  return null;
 }
+
+/** Decoded streams kept for reuse (fonts, forms drawn on many pages). */
+const CACHE_ENTRY_MAX = 2 * 1024 * 1024;
+const CACHE_TOTAL_MAX = 16 * 1024 * 1024;
 
 export class PdfDocument {
   readonly text: string;
   private offsets = new Map<number, { off: number; gen: number }>(); // offset just after "obj"
-  private compressed = new Map<number, number>(); // obj num -> its /ObjStm
+  private compressed = new Map<number, { stm: number; pos: number }>(); // obj num -> its /ObjStm and that stream's file offset
   private cache = new Map<number, PdfValue | undefined>();
+  private resolving = new Set<number>();
   private objStmCache = new Map<number, Map<number, PdfValue>>();
   private decodedCache = new Map<PdfStream, Uint8Array | null>();
+  private decodedCacheBytes = 0;
 
-  constructor(readonly bytes: Uint8Array, readonly decrypt: Decrypt | null) {
+  constructor(readonly bytes: Uint8Array, readonly decrypt: Decrypt | null, readonly budget: Budget = new Budget()) {
     this.text = LATIN1.decode(bytes);
-    const re = /(\d+)\s+(\d+)\s+obj\b/g;
+    // Bounded counts and a digit lookbehind keep this linear on long digit runs.
+    const re = /(?<!\d)(\d{1,10})\s+(\d{1,5})\s+obj\b/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(this.text)) !== null) {
       this.offsets.set(parseInt(m[1], 10), { off: m.index + m[0].length, gen: parseInt(m[2], 10) });
@@ -318,7 +452,7 @@ export class PdfDocument {
 
   /** The trailer's /Root, or the first /Type /Catalog object. */
   root(): PdfDict | null {
-    const all = [...this.text.matchAll(/\/Root\s+(\d+)\s+(\d+)\s+R/g)];
+    const all = [...this.text.matchAll(/\/Root\s+(\d{1,10})\s+(\d{1,5})\s+R/g)];
     for (let i = all.length - 1; i >= 0; i--) {
       const v = this.get(parseInt(all[i][1], 10));
       if (isDict(v)) return v;
@@ -344,11 +478,20 @@ export class PdfDocument {
 
   get(num: number): PdfValue | undefined {
     if (this.cache.has(num)) return this.cache.get(num);
+    // A reference cycle (e.g. two streams whose /Length point at each other)
+    // reads as a missing object instead of recursing forever.
+    if (this.resolving.has(num)) return undefined;
+    this.resolving.add(num);
     let v: PdfValue | undefined;
-    if (this.offsets.has(num)) v = this.getPlain(num);
-    else {
-      const stm = this.compressed.get(num);
-      if (stm !== undefined) v = this.objStmCache.get(stm)?.get(num);
+    try {
+      const c = this.compressed.get(num);
+      if (c) v = this.objStmCache.get(c.stm)?.get(num);
+      else if (this.offsets.has(num)) v = this.getPlain(num);
+    } catch (e) {
+      if (e instanceof PdfBudgetError) throw e;
+      v = undefined; // one malformed object must not sink the document
+    } finally {
+      this.resolving.delete(num);
     }
     this.cache.set(num, v);
     return v;
@@ -356,26 +499,49 @@ export class PdfDocument {
 
   /** Open every /ObjStm and index the objects packed inside. Call once, before get(). */
   async loadObjectStreams(): Promise<void> {
-    for (const [stm] of this.offsets) {
-      const v = this.getPlain(stm);
+    for (const [stm, entry] of [...this.offsets]) {
+      let v: PdfValue | undefined;
+      try {
+        v = this.getPlain(stm);
+      } catch {
+        continue;
+      }
       if (!isStream(v) || !isName(v.dict.map.get("Type"), "ObjStm")) continue;
       const data = await this.decodeStream(v);
       if (!data) continue;
       const src = LATIN1.decode(data);
-      const n = this.num(v.dict.map.get("N"));
+      const n = Math.min(this.num(v.dict.map.get("N")), 1_000_000);
       const first = this.num(v.dict.map.get("First"));
-      const head = new Lexer(src, 0, first);
+      const head = new Lexer(src, 0, Math.min(first, src.length));
       const objs = new Map<number, PdfValue>();
+      let lastOff = -1;
       for (let i = 0; i < n; i++) {
         const on = head.next();
         const off = head.next();
         if (typeof on !== "number" || typeof off !== "number") break;
-        // A plain definition of the same number wins (usually a later update).
-        if (this.offsets.has(on) || this.compressed.has(on)) continue;
-        const val = new Lexer(src, first + off).nextObject();
+        // Offsets must increase: entries that point back (at the same big
+        // object, say) would make one byte range parse once per entry.
+        if (off <= lastOff) continue;
+        lastOff = off;
+        // The most recent definition wins: the one further into the file
+        // (an incremental update appends, whether plain or packed).
+        const plain = this.offsets.get(on);
+        if (plain && plain.off > entry.off) continue;
+        const prev = this.compressed.get(on);
+        if (prev && prev.pos > entry.off) continue;
+        this.budget.objStmObject();
+        let val: PdfValue | undefined;
+        try {
+          val = new Lexer(src, first + off).nextObject();
+        } catch (e) {
+          if (e instanceof PdfBudgetError) throw e;
+          continue;
+        }
         if (val === undefined) continue;
         objs.set(on, val);
-        this.compressed.set(on, stm);
+        if (prev) this.objStmCache.get(prev.stm)?.delete(on);
+        this.compressed.set(on, { stm, pos: entry.off });
+        if (plain) this.offsets.delete(on);
       }
       this.objStmCache.set(stm, objs);
     }
@@ -401,8 +567,8 @@ export class PdfDocument {
     // Length may be direct or an indirect reference; validate against endstream.
     let end = -1;
     const lenV = v.map.get("Length");
-    const len = typeof lenV === "number" ? lenV : isRef(lenV) && lenV.num !== num ? this.num(lenV) : -1;
-    if (len >= 0) {
+    const len = typeof lenV === "number" ? lenV : isRef(lenV) ? this.num(lenV) : -1;
+    if (len >= 0 && start + len <= this.text.length) {
       const probe = this.text.indexOf("endstream", start + len);
       if (probe !== -1 && probe - (start + len) <= 4) end = start + len;
     }
@@ -427,10 +593,17 @@ export class PdfDocument {
     let out: Uint8Array | null = data;
     for (const flt of filters) {
       if (!out) break;
-      if (isName(flt, "FlateDecode") || isName(flt, "Fl")) out = await inflate(out);
-      else out = null; // DCT, LZW, ASCII85… hold no text we can read here
+      if (isName(flt, "FlateDecode") || isName(flt, "Fl")) {
+        out = await inflateCapped(out, this.budget.streamCap());
+        if (out) this.budget.chargeBytes(out.byteLength);
+      } else out = null; // DCT, LZW, ASCII85… hold no text we can read here
     }
-    this.decodedCache.set(st, out);
+    // Keep small results for reuse; never let the cache grow with the input.
+    const size = out?.byteLength ?? 0;
+    if (size <= CACHE_ENTRY_MAX && this.decodedCacheBytes + size <= CACHE_TOTAL_MAX) {
+      this.decodedCache.set(st, out);
+      this.decodedCacheBytes += size;
+    }
     return out;
   }
 }

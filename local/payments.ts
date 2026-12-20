@@ -38,8 +38,8 @@ export interface PaymentConfig {
   walletKey(): string | null;
   /** Where dist/wallet.mjs lives. */
   walletModule: string;
-  /** List price (micro-USDC, the balance price) of each paid tool. */
-  listPrices(): Promise<Map<string, bigint>>;
+  /** The server's price list: balance price (micro-USDC) of each paid tool, and the free tools. */
+  listPrices(): Promise<PriceList>;
   log(msg: string): void;
 }
 
@@ -77,11 +77,24 @@ function reportedCharge(resp: RpcResponse): bigint | null {
   }
 }
 
+export interface PriceList {
+  paid: Map<string, bigint>;
+  free: Set<string>;
+}
+
+/**
+ * Tools whose price depends on their arguments (fal.ai media). With an API
+ * key the server debits whatever the arguments cost, so no local cap can bound
+ * one call: they are refused here (review of PR #179, decision 12) until the
+ * server enforces a maximum sent by the client on the account rail.
+ */
+export const DYNAMIC_PRICE_TOOLS: ReadonlySet<string> = new Set(["image_generate", "image_upscale", "audio_transcribe", "text_to_speech", "video_generate"]);
+
 const refusal = (text: string): RpcResponse => ({ result: { content: [{ type: "text", text }], isError: true } });
 
 export class Payer {
   private wallet: Promise<Wallet | null> | null = null;
-  private prices: Promise<Map<string, bigint>> | null = null;
+  private prices: Promise<PriceList> | null = null;
   private deposited = false;
   /** Spent (or authorized) this session, micro-USDC. */
   spentMicro = 0n;
@@ -92,25 +105,29 @@ export class Payer {
   depositCall: (payment: unknown) => Promise<RpcResponse | null> = async () => null;
 
   /** Null when a charge of `price` fits both caps; otherwise the reason, with how to raise the cap. */
-  private overCap(price: bigint, tool: string): string | null {
+  private overCap(price: bigint, tool: string, known = true): string | null {
     if (price > this.cfg.maxPriceMicro) {
       return `Not run: ${tool} costs ${microToUsdc(price)} USDC, above the per-call limit TOOLSNAP_MAX_PRICE_USDC=${microToUsdc(this.cfg.maxPriceMicro)}. Raise it in the companion's environment to allow it. Nothing was sent.`;
     }
     if (this.spentMicro + price > this.cfg.maxSessionMicro) {
-      return `Not run: this session has spent ${microToUsdc(this.spentMicro)} USDC and ${tool} costs ${microToUsdc(price)}, which would pass the session limit TOOLSNAP_MAX_SESSION_USDC=${microToUsdc(this.cfg.maxSessionMicro)}. Raise it in the companion's environment (or restart the companion) to allow more. Nothing was sent.`;
+      const cost = known ? `costs ${microToUsdc(price)}` : `has no known price, so it counts as the per-call limit (${microToUsdc(price)})`;
+      return `Not run: this session has spent or reserved ${microToUsdc(this.spentMicro)} USDC and ${tool} ${cost}, which would pass the session limit TOOLSNAP_MAX_SESSION_USDC=${microToUsdc(this.cfg.maxSessionMicro)}. Raise it in the companion's environment (or restart the companion) to allow more. Nothing was sent.`;
     }
     return null;
   }
 
-  private async listPrice(tool: string): Promise<bigint> {
+  /** The tool's price: a number for a paid tool, 0n for a free one, null when unknown (not in the list, or no list). */
+  private async listPrice(tool: string): Promise<bigint | null> {
     if (!this.prices) {
       this.prices = this.cfg.listPrices().catch((err) => {
-        this.cfg.log(`could not read ToolSnap's price list (${err instanceof Error ? err.message : String(err)}); paid calls are counted by what the server reports`);
+        this.cfg.log(`could not read ToolSnap's price list (${err instanceof Error ? err.message : String(err)}); every call counts as the per-call limit until it can`);
         this.prices = null;
-        return new Map<string, bigint>();
+        return { paid: new Map<string, bigint>(), free: new Set<string>() };
       });
     }
-    return (await this.prices).get(tool) ?? 0n;
+    const list = await this.prices;
+    if (list.free.has(tool)) return 0n;
+    return list.paid.get(tool) ?? null;
   }
 
   /** Loads the wallet module only if a key exists. Never twice, never with an API key. */
@@ -139,23 +156,43 @@ export class Payer {
    */
   async call(send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, tool: string): Promise<RpcResponse> {
     const balanceMode = this.cfg.apiKey || (this.cfg.prepaid && this.cfg.walletEnabled);
-    const list = balanceMode ? await this.listPrice(tool) : 0n;
-    if (list > 0n) {
-      const why = this.overCap(list, tool);
-      if (why) return refusal(why);
+    if (this.cfg.apiKey && DYNAMIC_PRICE_TOOLS.has(tool)) {
+      return refusal(
+        `Not run: ${tool} is priced by its arguments, and with an API key the server charges whatever they cost, so the companion cannot hold one call to TOOLSNAP_MAX_PRICE_USDC. ` +
+          `Use it with a prepaid wallet balance (TOOLSNAP_PREPAID=1, where each call carries a maximum), or connect to ToolSnap's server directly. Nothing was sent.`,
+      );
+    }
+    // Decisions 10 and 11: in balance mode every call that may cost reserves
+    // its price (an unknown price counts as the per-call limit) before it is
+    // sent, synchronously, so calls in parallel cannot pass the cap together.
+    let reserved = 0n;
+    let known = true;
+    if (balanceMode) {
+      const price = await this.listPrice(tool);
+      if (price === null) known = false;
+      const toReserve = price ?? this.cfg.maxPriceMicro;
+      if (toReserve > 0n) {
+        const why = this.overCap(toReserve, tool, known);
+        if (why) return refusal(why);
+        this.spentMicro += toReserve; // no await between the check and this line
+        reserved = toReserve;
+      }
     }
 
     let meta: Record<string, unknown> | undefined;
-    if (this.cfg.prepaid && list > 0n) {
+    if (this.cfg.prepaid && reserved > 0n) {
       const w = await this.getWallet();
-      if (w) meta = { "x402/prepaid-spend": await w.signSpend(tool, list) };
+      if (w) meta = { "x402/prepaid-spend": await w.signSpend(tool, reserved) };
     }
+    // If send throws, the body may have reached the server: the reservation stays.
     const resp = await send(meta);
     const pr = paymentRequired(resp);
     if (!pr) {
-      this.count(resp, list);
+      this.settle(resp, reserved, known);
       return resp;
     }
+    // Asked to pay: nothing was charged on the balance.
+    this.spentMicro -= reserved;
     if (this.cfg.apiKey) return resp; // insufficient balance: shown as is, never paid by a wallet
     const accept = pr.accepts?.[0];
     if (!accept) return resp;
@@ -169,19 +206,26 @@ export class Payer {
     const payTo = accept.payTo as string;
     const why = this.overCap(amount, tool);
     if (why) return note(resp, why.replace("Not run:", "Not paid:"));
-    const w = await this.getWallet();
-    if (!w) return resp; // no wallet: the server's notice, untouched
-    const payment = await w.signPayment({ amount, payTo, validSeconds: Number(accept.maxTimeoutSeconds ?? 300) || PAY_MAX_VALID_SECONDS });
-    // Counted when signed: a signed authorization can be settled.
+    // Reserved before any await: a signed authorization can be settled.
     this.spentMicro += amount;
+    const w = await this.getWallet();
+    if (!w) {
+      this.spentMicro -= amount;
+      return resp; // no wallet: the server's notice, untouched
+    }
+    const payment = await w.signPayment({ amount, payTo, validSeconds: Number(accept.maxTimeoutSeconds ?? 300) || PAY_MAX_VALID_SECONDS });
     this.cfg.log(`paying ${microToUsdc(amount)} USDC for ${tool} (session total ${microToUsdc(this.spentMicro)})`);
     return send({ "x402/payment": payment });
   }
 
-  private count(resp: RpcResponse, list: bigint): void {
+  /** Replaces the reservation by what the server reports it charged; if it says nothing, a known price stays and an unknown one is released. */
+  private settle(resp: RpcResponse, reserved: bigint, known: boolean): void {
     const reported = reportedCharge(resp);
-    if (reported !== null) this.spentMicro += reported;
-    else if (list > 0n && !resp.error && !resp.result?.isError) this.spentMicro += list;
+    let actual: bigint;
+    if (reported !== null) actual = reported;
+    else if (resp.error || resp.result?.isError) actual = 0n;
+    else actual = known ? reserved : 0n;
+    this.spentMicro += actual - reserved;
   }
 
   private async deposit(resp: RpcResponse, accept: AcceptLike, send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, tool: string): Promise<RpcResponse> {
@@ -198,10 +242,14 @@ export class Payer {
     if (this.spentMicro + amount > this.cfg.maxSessionMicro) {
       return note(resp, `Not deposited: ${microToUsdc(amount)} USDC would pass the session limit TOOLSNAP_MAX_SESSION_USDC=${microToUsdc(this.cfg.maxSessionMicro)}.`);
     }
-    const w = await this.getWallet();
-    if (!w) return resp;
     this.deposited = true;
-    this.spentMicro += amount;
+    this.spentMicro += amount; // reserved before any await
+    const w = await this.getWallet();
+    if (!w) {
+      this.deposited = false;
+      this.spentMicro -= amount;
+      return resp;
+    }
     this.cfg.log(`prepaid balance empty: depositing ${microToUsdc(amount)} USDC (non-refundable)`);
     const dep = await this.depositCall(await w.signPayment({ amount, payTo: accept.payTo as string, validSeconds: PAY_MAX_VALID_SECONDS }));
     if (!dep || paymentRequired(dep) || dep.result?.isError) {
@@ -209,7 +257,7 @@ export class Payer {
       return resp;
     }
     const list = await this.listPrice(tool);
-    return send({ "x402/prepaid-spend": await w.signSpend(tool, list > 0n ? list : this.cfg.maxPriceMicro) });
+    return send({ "x402/prepaid-spend": await w.signSpend(tool, list && list > 0n ? list : this.cfg.maxPriceMicro) });
   }
 }
 
@@ -219,16 +267,21 @@ function note(resp: RpcResponse, text: string): RpcResponse {
   return { ...resp, result: { ...result, content: [...(result.content ?? []), { type: "text", text }] } };
 }
 
-/** Reads the server's free `pricing` tool: tool → balance price in micro-USDC, paid tools only. */
-export function parsePriceList(resp: RpcResponse): Map<string, bigint> {
+/** Reads the server's free `pricing` tool: balance price in micro-USDC of each paid tool, and the free tools. */
+export function parsePriceList(resp: RpcResponse): PriceList {
   if (resp.error || resp.result?.isError) throw new Error(resp.error?.message ?? "pricing failed");
   const text = (resp.result?.content ?? []).map((c) => c.text ?? "").join("");
   const data = JSON.parse(text) as { tools?: { name?: unknown; tier?: unknown; prepaid_price_usdc?: unknown; price_usdc?: unknown }[] };
-  const out = new Map<string, bigint>();
+  const out: PriceList = { paid: new Map(), free: new Set() };
   for (const t of data.tools ?? []) {
-    if (typeof t.name !== "string" || t.tier !== "paid") continue;
+    if (typeof t.name !== "string") continue;
+    if (t.tier === "free") {
+      out.free.add(t.name);
+      continue;
+    }
+    if (t.tier !== "paid") continue;
     const p = typeof t.prepaid_price_usdc === "number" ? t.prepaid_price_usdc : typeof t.price_usdc === "number" ? t.price_usdc : null;
-    if (p !== null && p > 0) out.set(t.name, usdcToMicro(p.toFixed(6)));
+    if (p !== null && p > 0) out.paid.set(t.name, usdcToMicro(p.toFixed(6)));
   }
   return out;
 }

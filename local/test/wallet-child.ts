@@ -22,7 +22,7 @@ const payer = new Payer({
   autoDepositMicro: 0n,
   walletKey: () => process.env.TEST_WALLET_KEY ?? null,
   walletModule: path.join(repo, "local/dist/wallet.mjs"),
-  listPrices: async () => new Map(),
+  listPrices: async () => ({ paid: new Map(), free: new Set() }),
   log: (m) => process.stderr.write(`[payer] ${m}\n`),
 });
 const out: string[] = [];

@@ -63,19 +63,22 @@ export function decide(name: string, args: Record<string, unknown>): Decision {
 
 /** A string that names a file on this machine. */
 const LOCAL_SHAPE = /^(\/|~|\.\.?[\\/]|[A-Za-z]:[\\/]|\\\\)/;
-const PATH_KEYS = new Set(["path", "file", "output_path"]);
+/** Keys whose value is checked for a local path: any name containing path, file or dir (plurals too), and src. */
+const isPathKey = (k: string) => /path|file|dir/i.test(k) || k.toLowerCase() === "src";
 
 /**
  * Decision 8 of the review of PR #179: a local path never travels to the
- * server inside the arguments. Anywhere in them, at any depth: a file: URL,
- * or a value under a path / file / output_path key shaped like a local path.
+ * server inside the arguments. Anywhere in them, at any depth (arrays too):
+ * a file: URL, or a value shaped like a local path under a key whose name
+ * contains path, file or dir (filePath, filename, files, outDir…) or is src
+ * (decision 14 of the second pass).
  * Returns the offending key path, or null.
  */
 export function localReference(v: unknown, at = "arguments", key = ""): string | null {
   if (typeof v === "string") {
     const t = v.trim();
     if (/^file:/i.test(t)) return at;
-    if (PATH_KEYS.has(key.toLowerCase()) && LOCAL_SHAPE.test(t)) return at;
+    if (isPathKey(key) && LOCAL_SHAPE.test(t)) return at;
     return null;
   }
   if (Array.isArray(v)) {

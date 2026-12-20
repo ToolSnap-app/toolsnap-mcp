@@ -170,6 +170,16 @@ export function createServer(opts: ServerOptions) {
     opts.send(JSON.stringify({ jsonrpc: "2.0", id, method: "roots/list" }));
   }
 
+  // Work on local files runs one at a time: the local tools, and the text
+  // extraction of doc_find / doc_ask / doc_extract (review of PR #179,
+  // decision 13), so memory stays bounded whatever the client sends at once.
+  let lock: Promise<unknown> = Promise.resolve();
+  function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = lock.then(fn, fn);
+    lock = run.catch(() => {});
+    return run;
+  }
+
   async function waitRoots(): Promise<void> {
     if (clientHasRoots && explicitRoots.length === 0) {
       await Promise.race([rootsReady, new Promise((r) => setTimeout(r, opts.rootsWaitMs ?? 3000))]);
@@ -205,11 +215,14 @@ export function createServer(opts: ServerOptions) {
     let sent: PagesResult | undefined;
     if (d.pagesFrom !== undefined) {
       try {
-        await waitRoots();
-        await guard.roots();
-        const all = await documentPages(reader, d.pagesFrom, env.limits as { localFileBytes: number; localPdfBytes: number });
+        const from = d.pagesFrom;
         const q = [args.about, args.question, args.query].find((v) => typeof v === "string") as string | undefined;
-        sent = fitPages(d.tool, all, q);
+        sent = await exclusive(async () => {
+          await waitRoots();
+          await guard.roots();
+          const all = await documentPages(reader, from, env.limits as { localFileBytes: number; localPdfBytes: number });
+          return fitPages(d.tool, all, q);
+        });
       } catch (err) {
         return ok(text(err instanceof Error ? err.message : String(err), true));
       }
@@ -348,7 +361,7 @@ export function createServer(opts: ServerOptions) {
         return queue;
       }
       if (isLocalCall(msg)) {
-        queue = queue.then(() => handle(msg)).catch(logErr);
+        queue = exclusive(() => handle(msg)).catch(logErr);
         return queue;
       }
       const p: Promise<void> = handle(msg)
@@ -360,6 +373,7 @@ export function createServer(opts: ServerOptions) {
     idle: async () => {
       while (inflight.size) await Promise.all([...inflight]);
       await queue;
+      await lock;
     },
   };
 }

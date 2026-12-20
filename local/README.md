@@ -64,11 +64,17 @@ Limits, with the API key and with the wallet alike:
   refused here, before anything is sent.
 - `TOOLSNAP_MAX_SESSION_USDC` (default 1.00): once a session has spent that,
   paid calls are refused here until you raise it or restart the companion.
-  With an API key the companion checks the server's list price (its free
-  `pricing` tool) before the call and counts what the server reports it
-  charged. Media tools priced by their arguments are checked against a
-  representative price, so one call can end above the per-call limit; the
-  session total still counts what was really charged.
+  With an API key, each call first reserves its list price (from the server's
+  free `pricing` tool) against this limit, before anything is sent, so calls
+  made at once cannot pass it together; the reservation is then replaced by
+  what the server reports it charged. A tool with no known price (missing
+  from the list, or the list could not be read) reserves the per-call limit.
+- With an API key, the media tools priced by their arguments
+  (`image_generate`, `image_upscale`, `audio_transcribe`, `text_to_speech`,
+  `video_generate`) are refused here: the server would charge whatever the
+  arguments cost, so no local limit can bound one call. Use them with a
+  prepaid wallet balance (`TOOLSNAP_PREPAID=1`, where each call carries a
+  maximum), or connect to ToolSnap's server directly.
 
 ToolSnap's credential files are never read by the tools, with any option
 (`--allow-hidden` included): `~/.toolsnap/` and `~/.config/toolsnap/`. A
@@ -90,8 +96,9 @@ This table is about each tool on its own (see the note on sessions above).
 `use_tool` is routed by its inner tool, with the same table; `use_tool`
 inside `use_tool` is refused. A local path is never sent to the server: a
 `file:` URL anywhere in the arguments, or a value shaped like a local path
-under a `path`, `file` or `output_path` key at any depth, makes the call fail
-here. `output_path` works only with the tools that run here. The table is
+under a key whose name contains `path`, `file` or `dir` (`filePath`,
+`files`, `outDir`…) or is `src`, at any depth and in arrays, makes the call
+fail here. `output_path` works only with the tools that run here. The table is
 `routing.ts`.
 
 For `doc_find`, `doc_ask` and `doc_extract`, the companion extracts the text

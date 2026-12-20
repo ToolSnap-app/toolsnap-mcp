@@ -6,7 +6,8 @@ import { pathToFileURL } from "node:url";
 import { recoverTypedDataAddress } from "viem";
 import { check, done, here, initialized, onlineEnv, startClient, tmpDir } from "./_support.js";
 import { basics, rpcResult, startFake, startRemote } from "./_remote.js";
-import { Payer, usdcToMicro } from "../payments.js";
+import { parsePriceList, Payer, usdcToMicro } from "../payments.js";
+import { spawn } from "node:child_process";
 import { Remote } from "../remote.js";
 import { createServer } from "../server.js";
 import { ALLOWED_PAY_TO, PAY_ASSET, UNKNOWN_PAY_TO } from "../x402-fixed.js";
@@ -30,7 +31,7 @@ function inProcess(url: string, cfg: Partial<ConstructorParameters<typeof Payer>
     autoDepositMicro: 0n,
     walletKey: () => WALLET,
     walletModule,
-    listPrices: async () => new Map(),
+    listPrices: async () => ({ paid: new Map(), free: new Set() }),
     log: () => {},
     ...cfg,
   });
@@ -135,11 +136,11 @@ const good = { scheme: "exact", network: "eip155:8453", asset: PAY_ASSET, payTo:
     }
     return { json: { jsonrpc: "2.0", id: b.id, result: { isError: true, content: [{ type: "text", text: "deposit" }], structuredContent: { x402Version: 2, resource: { url: "mcp://tool/account_deposit" }, accepts: [{ ...good, amount: "500000" }] } } } };
   });
-  const dep = inProcess(fake3.url, { prepaid: true, autoDepositMicro: usdcToMicro("0.60"), listPrices: async () => new Map([["any_tool", 10_000n]]) });
+  const dep = inProcess(fake3.url, { prepaid: true, autoDepositMicro: usdcToMicro("0.60"), listPrices: async () => ({ paid: new Map([["any_tool", 10_000n]]), free: new Set<string>() }) });
   for (let i = 0; i < 25; i++) await dep.call("any_tool");
   check(deposits.length === 1 && deposits[0].value === "600000", `25 deposit requests: ${deposits.length} deposit, of the local amount (${deposits[0]?.value} micro), not the server's`);
   check(dep.payer.spentMicro >= 600_000n, "the deposit counts in the session total");
-  const big = inProcess(fake3.url, { prepaid: true, autoDepositMicro: usdcToMicro("1.50"), listPrices: async () => new Map([["any_tool", 10_000n]]) });
+  const big = inProcess(fake3.url, { prepaid: true, autoDepositMicro: usdcToMicro("1.50"), listPrices: async () => ({ paid: new Map([["any_tool", 10_000n]]), free: new Set<string>() }) });
   const nDep = deposits.length;
   await big.call("any_tool");
   check(deposits.length === nDep, "a deposit above the session cap is not made");
@@ -347,6 +348,116 @@ const good = { scheme: "exact", network: "eip155:8453", asset: PAY_ASSET, payTo:
   check(r2.isError && /lost the session twice/.test(r2.text), "a server that keeps losing it: one retry, then a clear error");
   await fake.close();
   await fake2.close();
+}
+
+// =========================== Second pass (decisions 10 to 14) ===========================
+
+/** A fake remote like the reviewer's pay2: pricing (or not), API-key charges reported, 402s for the wallet. */
+async function payServer(opts: { pricing: "ok" | "down"; charge?: string; mode: "key" | "wallet" }) {
+  let charged = 0;
+  let signedN = 0;
+  const fake = await startFake(async (b) => {
+    const base = basics(b);
+    if (base) return base;
+    const name = b.params.name;
+    if (name === "pricing") {
+      if (opts.pricing === "down") return rpcResult(b.id, { isError: true, content: [{ type: "text", text: "down" }] });
+      return rpcResult(b.id, { content: [{ type: "text", text: JSON.stringify({ tools: [{ name: "paid_tool", tier: "paid", prepaid_price_usdc: 0.1 }, { name: "video_generate", tier: "paid", prepaid_price_usdc: 0.05 }, { name: "fetch_extract", tier: "free" }] }) }] });
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    if (opts.mode === "key") {
+      if (name === "fetch_extract") return rpcResult(b.id, { content: [{ type: "text", text: "free" }] });
+      const c = name === "video_generate" ? "5.00" : (opts.charge ?? "0.10");
+      charged += Number(c);
+      return rpcResult(b.id, { content: [{ type: "text", text: "ok" }], _meta: { "x402/payment-response": { success: true, charged_usdc: c } } });
+    }
+    if (b.params._meta?.["x402/payment"]) {
+      signedN++;
+      return rpcResult(b.id, { content: [{ type: "text", text: "paid" }] });
+    }
+    return { json: { jsonrpc: "2.0", id: b.id, ...tx({ ...good, amount: "100000" }) } };
+  });
+  return { fake, charged: () => charged, signed: () => signedN };
+}
+function keyed(url: string) {
+  const remote = new Remote({ url, version: "test", apiKey: "sk_test_" + "Z".repeat(43), fetch });
+  return inProcess(url, { apiKey: true, listPrices: async () => parsePriceList(await remote.callTool("pricing", {})) }, { apiKey: "sk_test_" + "Z".repeat(43) });
+}
+const thirty = (s: ReturnType<typeof inProcess>, name: string, parallel: boolean, args: Record<string, unknown> = {}) =>
+  parallel ? Promise.all(Array.from({ length: 30 }, () => s.call(name, args))) : (async () => { const r = []; for (let i = 0; i < 30; i++) r.push(await s.call(name, args)); return r; })();
+
+{
+  console.log("\n[A] no list price");
+  const srv = await payServer({ pricing: "down", mode: "key" });
+  const s = keyed(srv.fake.url);
+  const r = await thirty(s, "paid_tool", false);
+  check(srv.charged() <= 1.0 + 1e-9, `pricing down, 30 calls at 0.10 in series: the server charged ${srv.charged().toFixed(2)} (cap 1.00)`);
+  check(/no known price/.test(r.at(-1)!.text), "past the cap, the refusal says the price was unknown and counted as the per-call limit");
+  check((await s.call("fetch_extract", { url: "https://example.com" })).isError, "with no price list, even a tool the server would not charge counts once the cap is reached");
+  await srv.fake.close();
+  const srv2 = await payServer({ pricing: "ok", mode: "key" });
+  const s2 = keyed(srv2.fake.url);
+  await thirty(s2, "not_in_the_list", false);
+  check(srv2.charged() <= 1.0 + 1e-9, `a tool missing from the list, 30 calls: ${srv2.charged().toFixed(2)} charged`);
+  const free = await s2.call("fetch_extract", { url: "https://example.com" });
+  check(!free.isError, "a tool the list marks free still runs past the cap");
+  await srv2.fake.close();
+}
+{
+  console.log("\n[B] in parallel");
+  const srv = await payServer({ pricing: "ok", mode: "key" });
+  await thirty(keyed(srv.fake.url), "paid_tool", true);
+  check(srv.charged() <= 1.0 + 1e-9 && srv.charged() >= 0.9, `API key, 30 calls at 0.10 at once: ${srv.charged().toFixed(2)} charged (cap 1.00)`);
+  await srv.fake.close();
+  const srvU = await payServer({ pricing: "down", mode: "key" });
+  await thirty(keyed(srvU.fake.url), "paid_tool", true);
+  check(srvU.charged() <= 1.0 + 1e-9, `API key, no list price, 30 at once: ${srvU.charged().toFixed(2)} charged`);
+  await srvU.fake.close();
+  const srvW = await payServer({ pricing: "ok", mode: "wallet" });
+  await thirty(inProcess(srvW.fake.url), "paid_tool", true);
+  check(srvW.signed() <= 10, `wallet, 30 calls at 0.10 at once: ${srvW.signed()} payments signed (cap 1.00)`);
+  await srvW.fake.close();
+}
+{
+  console.log("\n[C] dynamic prices");
+  for (const parallel of [false, true]) {
+    const srv = await payServer({ pricing: "ok", mode: "key" });
+    const s = keyed(srv.fake.url);
+    const r = await thirty(s, "video_generate", parallel);
+    const viaUse = await s.call("use_tool", { name: "video_generate", args: { prompt: "x" } });
+    check(srv.charged() === 0 && srv.fake.calls().every((c) => c.name === "pricing"), `API key, 30 video_generate ${parallel ? "at once" : "in series"} (+ one by use_tool): nothing sent, nothing charged`);
+    check(/priced by its arguments/.test(r[0].text) && /TOOLSNAP_PREPAID=1/.test(viaUse.text), "the refusal explains why and how to use it");
+    await srv.fake.close();
+  }
+}
+{
+  console.log("\n[D] memory with documents at once");
+  const big = path.join(dir, "big.txt");
+  const line = "alpha beta gamma delta epsilon zeta eta theta iota kappa\n";
+  await writeFile(big, line.repeat(Math.ceil(45_000_000 / line.length)));
+  const peakOf = (n: number) =>
+    new Promise<number>((resolve) => {
+      const p = spawn(process.execPath, ["--import", "tsx", path.join(here, "docmem-child.ts"), String(n), dir, big]);
+      let out = "";
+      p.stdout.on("data", (d) => (out += d));
+      p.on("exit", () => resolve(Number(out.trim())));
+    });
+  const one = await peakOf(1);
+  const eight = await peakOf(8);
+  check(eight > 0 && eight < one + 250, `8 doc_ask at once on 45 MB: peak ${eight} MB, against ${one} MB for one (the reviewer measured 852 MB)`);
+}
+{
+  console.log("\n[E] wider path filter");
+  const fake = await startFake((b) => basics(b) ?? rpcResult(b.id, { content: [{ type: "text", text: "ran" }] }));
+  const s = inProcess(fake.url);
+  for (const extra of [{ filePath: "/etc/hosts" }, { filename: "~/x" }, { files: ["ok", "/etc/passwd"] }, { src: "./secret" }, { outDir: "C:\\x" }, { opts: { PATHS: ["../a"] } }, { sourceFile: "/a" }, { Dirs: ["~/b"] }]) {
+    const n = fake.calls().length;
+    const r = await s.call("fetch_extract", { url: "https://example.com", ...extra });
+    check(r.isError && fake.calls().length === n, `${JSON.stringify(extra)}: refused, nothing sent`);
+  }
+  const fine = await s.call("fetch_extract", { url: "https://example.com", filename: "report.pdf", src: "https://example.com/a.js" });
+  check(!fine.isError, "non-local values under those keys are sent");
+  await fake.close();
 }
 
 void pathToFileURL;

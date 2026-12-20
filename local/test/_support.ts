@@ -33,6 +33,8 @@ export async function tmpDir(): Promise<string> {
 export interface Client {
   child: ChildProcessWithoutNullStreams;
   stderr: string[];
+  /** Every line the companion wrote to stdout. */
+  stdout: string[];
   call(method: string, params?: unknown): Promise<any>;
   tool(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }>;
   notify(method: string, params?: unknown): void;
@@ -41,14 +43,16 @@ export interface Client {
 
 export function startClient(
   args: string[],
-  opts: { nodeArgs?: string[]; cwd?: string; roots?: string[]; rootUris?: string[]; noRootsReply?: boolean; script?: string } = {},
+  opts: { nodeArgs?: string[]; cwd?: string; roots?: string[]; rootUris?: string[]; noRootsReply?: boolean; script?: string; env?: NodeJS.ProcessEnv } = {},
 ): Client {
-  const child = spawn(process.execPath, [...(opts.nodeArgs ?? []), opts.script ?? BUNDLE, ...args], { cwd: opts.cwd ?? repo, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [...(opts.nodeArgs ?? []), opts.script ?? BUNDLE, ...args], { cwd: opts.cwd ?? repo, stdio: ["pipe", "pipe", "pipe"], ...(opts.env ? { env: opts.env } : {}) });
   const stderr: string[] = [];
   child.stderr.on("data", (d) => stderr.push(String(d)));
   const waiting = new Map<number, (m: any) => void>();
+  const stdout: string[] = [];
   const rl = createInterface({ input: child.stdout });
   rl.on("line", (line) => {
+    stdout.push(line);
     const msg = JSON.parse(line); // stdout must be pure JSON-RPC
     if (msg.method === "roots/list") {
       if (opts.noRootsReply) return;
@@ -72,6 +76,7 @@ export function startClient(
   return {
     child,
     stderr,
+    stdout,
     call,
     notify: (method, params) => void child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n"),
     async tool(name, a) {
@@ -90,4 +95,15 @@ export function startClient(
 export async function initialized(c: Client, withRoots = false): Promise<void> {
   await c.call("initialize", { protocolVersion: "2025-06-18", capabilities: withRoots ? { roots: {} } : {}, clientInfo: { name: "test", version: "1" } });
   c.notify("notifications/initialized");
+}
+
+/**
+ * A clean environment for an online companion: HOME points at an empty temp
+ * folder (so no real ~/.config/toolsnap/api-key or wallet is ever read), no
+ * keychain, no TOOLSNAP_* from the developer's shell.
+ */
+export function onlineEnv(home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, TOOLSNAP_NO_KEYCHAIN: "1", ...extra };
+  if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
+  return env;
 }

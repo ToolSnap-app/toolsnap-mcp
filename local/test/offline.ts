@@ -4,7 +4,7 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { check, done, here, initialized, startClient, tmpDir } from "./_support.js";
+import { check, done, here, initialized, onlineEnv, startClient, tmpDir } from "./_support.js";
 
 const dir = await tmpDir();
 await writeFile(path.join(dir, "a.csv"), "a,b\n1,2\n");
@@ -32,7 +32,14 @@ await c.close();
 const attempts = c.stderr.join("").split("\n").filter((l) => l.startsWith("NETATTEMPT"));
 check(attempts.length === 0, `no network attempt recorded (${attempts.length}${attempts.length ? ": " + attempts.join("; ") : ""})`);
 
-const bad = startClient([], {});
-const code = await new Promise<number | null>((r) => bad.child.once("exit", r));
-check(code === 2, "without --offline the companion refuses to start (this release is offline only)");
+// Phase 3: online is the default. Without --offline the companion starts and
+// answers even when the server cannot be reached (here, a closed port): the
+// local tools are listed, the remote ones are not.
+const online = startClient(["--root", dir], { env: onlineEnv(await tmpDir(), { TOOLSNAP_REMOTE: "http://127.0.0.1:9/mcp" }) });
+await initialized(online);
+const onlineList = await online.call("tools/list");
+check(onlineList.result.tools.length === 8, "without --offline it starts online; with the server unreachable it lists the local tools");
+const unreachable = await online.tool("fetch_extract", { url: "https://example.com" });
+check(unreachable.isError && /Could not reach ToolSnap/.test(unreachable.text), "a remote tool with the server unreachable gives a clear error");
+await online.close();
 done();

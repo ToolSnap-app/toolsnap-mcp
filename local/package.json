@@ -8,8 +8,12 @@
   },
   "files": [
     "dist/toolsnap.mjs",
+    "dist/wallet.mjs",
     "README.md"
   ],
+  "scripts": {
+    "prepublishOnly": "node release-check.mjs"
+  },
   "engines": {
     "node": ">=20"
   },

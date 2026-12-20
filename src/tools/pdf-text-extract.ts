@@ -1,4 +1,6 @@
 import type { McpTool } from "../mcp/types.js";
+import { PdfDocument, Lexer, LATIN1, isDict, isName, isOp, isStr, isStream, type PdfDict, type PdfStream, type PdfValue } from "./pdf-objects.js";
+import { fontDecoder, RAW_DECODER, type FontDecoder } from "./pdf-fonts.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv, httpUrlArgError } from "./safe-fetch.js";
 
 const FETCH_TIMEOUT_MS = 15_000;
@@ -7,7 +9,6 @@ const MAX_INLINE_PDF_BYTES = 5_000_000; // 5 MB decoded — inline base64 cap (m
 const DEFAULT_MAX_CHARS = 20_000;
 const HARD_MAX_CHARS = 100_000;
 
-const LATIN1 = new TextDecoder("latin1");
 
 // ---------------------------------------------------------------------------
 // Byte helpers
@@ -588,10 +589,9 @@ function objectNumberBefore(text: string, streamPos: number): { num: number; gen
 // Main extraction
 // ---------------------------------------------------------------------------
 
-async function extractPDFText(buffer: ArrayBuffer): Promise<string> {
-  if (buffer.byteLength < 4) throw new Error("Not a valid PDF (too small).");
-
-  const bytes = new Uint8Array(buffer);
+/** Validate the %PDF- header; throws a helpful error otherwise. */
+function assertPdfHeader(bytes: Uint8Array): void {
+  if (bytes.byteLength < 4) throw new Error("Not a valid PDF (too small).");
   const magic = LATIN1.decode(bytes.slice(0, 5));
   if (!magic.startsWith("%PDF-")) {
     // Fase 25.6 — "Not a valid PDF file." was a dead end: the caller had no
@@ -607,18 +607,17 @@ async function extractPDFText(buffer: ArrayBuffer): Promise<string> {
         : "Not a valid PDF file: the response does not start with the %PDF- header. Check that the URL points at the file itself rather than a viewer page."
     );
   }
+}
 
+/**
+ * Legacy extraction: every content-like stream in file order, string literals
+ * read as latin1, no fonts, no page boundaries. Kept as the fallback for files
+ * whose page tree cannot be read.
+ */
+async function extractLegacyText(bytes: Uint8Array, encryption: EncryptionInfo | null): Promise<string[]> {
   // Whole-file latin1 view is used only for *text* operations (dict parsing,
   // object lookup). Stream bytes are always sliced from `bytes` directly.
   const text = LATIN1.decode(bytes);
-
-  // Detect (and key) Standard RC4 encryption with empty user password.
-  let encryption: EncryptionInfo | null = null;
-  try {
-    encryption = await getEncryptionInfo(bytes);
-  } catch {
-    encryption = null;
-  }
 
   const allTexts: string[] = [];
 
@@ -695,11 +694,319 @@ async function extractPDFText(buffer: ArrayBuffer): Promise<string> {
     if (extracted.trim()) allTexts.push(extracted.trim());
   }
 
-  if (allTexts.length === 0) {
-    return "(No readable text found. The PDF may be scanned/image-based, AES-encrypted, or use unsupported encoding.)";
+  return allTexts;
+}
+
+const NO_TEXT = "(No readable text found. The PDF may be scanned/image-based, AES-encrypted, or use unsupported encoding.)";
+
+interface Extraction {
+  /** Text of each page, in page order; null when the page tree could not be read. */
+  pages: string[] | null;
+  /** Legacy whole-document text, used when `pages` is null. */
+  legacy: string[];
+}
+
+async function extractPdf(buffer: ArrayBuffer): Promise<Extraction> {
+  const bytes = new Uint8Array(buffer);
+  assertPdfHeader(bytes);
+
+  // Detect (and key) Standard RC4 encryption with empty user password.
+  let encryption: EncryptionInfo | null = null;
+  try {
+    encryption = await getEncryptionInfo(bytes);
+  } catch {
+    encryption = null;
   }
 
-  return allTexts.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+  let pages: string[] | null = null;
+  try {
+    pages = await extractPageTexts(bytes, encryption);
+  } catch {
+    pages = null;
+  }
+  // No page tree, or a page tree with no text at all (text living only in
+  // streams the pages never draw): fall back to the stream-order scan.
+  if (pages && pages.some((p) => p.trim())) return { pages, legacy: [] };
+  return { pages, legacy: await extractLegacyText(bytes, encryption) };
+}
+
+function joinTexts(texts: string[]): string {
+  return texts.filter((t) => t.trim()).map((t) => t.trim()).join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// ---------------------------------------------------------------------------
+// Page-aware extraction: page tree, fonts (ToUnicode / Differences), forms
+// ---------------------------------------------------------------------------
+
+const MAX_FORM_DEPTH = 8;
+const MAX_PAGES = 5_000;
+
+/** Pages of the document in order, each with the resources it inherits. */
+function collectPages(doc: PdfDocument): PdfDict[] {
+  const root = doc.root();
+  const pagesRoot = root ? doc.dictOf(root.map.get("Pages")) : null;
+  if (!pagesRoot) throw new Error("no page tree");
+  const out: PdfDict[] = [];
+  const seen = new Set<PdfDict>();
+  const walk = (node: PdfDict, depth: number) => {
+    if (seen.has(node) || depth > 64 || out.length >= MAX_PAGES) return;
+    seen.add(node);
+    const kids = doc.resolve(node.map.get("Kids"));
+    if (Array.isArray(kids) && !isName(doc.resolve(node.map.get("Type")), "Page")) {
+      for (const k of kids) {
+        const d = doc.dictOf(k);
+        if (d) {
+          // Remember the parent so inherited /Resources can be found.
+          if (!d.map.has("__parent")) d.map.set("__parent", node);
+          walk(d, depth + 1);
+        }
+      }
+    } else {
+      out.push(node);
+    }
+  };
+  walk(pagesRoot, 0);
+  if (out.length === 0) throw new Error("empty page tree");
+  return out;
+}
+
+function inherited(doc: PdfDocument, page: PdfDict, key: string): PdfValue | undefined {
+  let node: PdfDict | null = page;
+  for (let i = 0; node && i < 64; i++) {
+    const v = node.map.get(key);
+    if (v !== undefined) return doc.resolve(v);
+    const parent = node.map.get("__parent");
+    node = isDict(parent) ? parent : doc.dictOf(node.map.get("Parent"));
+  }
+  return undefined;
+}
+
+type Matrix = [number, number, number, number, number, number];
+const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
+
+/** m1 × m2 in PDF's row-vector convention (apply m1, then m2). */
+function mul(m1: Matrix, m2: Matrix): Matrix {
+  return [
+    m1[0] * m2[0] + m1[1] * m2[2],
+    m1[0] * m2[1] + m1[1] * m2[3],
+    m1[2] * m2[0] + m1[3] * m2[2],
+    m1[2] * m2[1] + m1[3] * m2[3],
+    m1[4] * m2[0] + m1[5] * m2[2] + m2[4],
+    m1[4] * m2[1] + m1[5] * m2[3] + m2[5],
+  ];
+}
+
+interface GState {
+  ctm: Matrix;
+  font: FontDecoder;
+  size: number; // Tfs
+  charSpace: number; // Tc
+  wordSpace: number; // Tw
+  hScale: number; // Tz / 100
+  leading: number; // TL
+  rise: number; // Ts
+}
+
+/**
+ * Lays shown text out into lines from where it is drawn: a jump in the
+ * baseline starts a new line, a horizontal gap wider than a fraction of the
+ * font size becomes a space. Runs are kept in content-stream order.
+ */
+class PageTextBuilder {
+  private lines: string[] = [];
+  private cur = "";
+  private last: { x: number; y: number; size: number; dirX: number; dirY: number } | null = null;
+
+  add(text: string, x0: number, y0: number, x1: number, y1: number, size: number) {
+    if (!text) return;
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    const dirX = len > 0 ? (x1 - x0) / len : 1;
+    const dirY = len > 0 ? (y1 - y0) / len : 0;
+    const prev = this.last;
+    if (prev) {
+      const dx = x0 - prev.x, dy = y0 - prev.y;
+      // Offset across the baseline and along it, in the previous run's direction.
+      const across = Math.abs(-prev.dirY * dx + prev.dirX * dy);
+      const along = prev.dirX * dx + prev.dirY * dy;
+      const em = Math.max(size, prev.size, 0.01);
+      if (across > em * 0.5 || along < -em * 1.5) {
+        this.newLine();
+      } else if (along > em * 0.18 && !this.cur.endsWith(" ") && !text.startsWith(" ")) {
+        this.cur += " ";
+      }
+    }
+    this.cur += text;
+    this.last = { x: x1, y: y1, size, dirX, dirY };
+  }
+
+  /** Force a break (a new form or content stream that restarts layout). */
+  newLine() {
+    const t = this.cur.replace(/\s+/g, " ").trim();
+    if (t) this.lines.push(t);
+    this.cur = "";
+  }
+
+  text(): string {
+    this.newLine();
+    return this.lines.join("\n");
+  }
+}
+
+async function runContent(
+  doc: PdfDocument,
+  src: string,
+  resources: PdfDict | null,
+  out: PageTextBuilder,
+  fonts: Map<unknown, FontDecoder>,
+  depth: number,
+  active: Set<PdfStream>,
+  initial: GState,
+): Promise<void> {
+  const lx = new Lexer(src);
+  const stack: PdfValue[] = [];
+  let gs: GState = { ...initial };
+  const saved: GState[] = [];
+  let tm: Matrix = IDENTITY; // text matrix
+  let tlm: Matrix = IDENTITY; // text line matrix
+  const fontRes = resources ? doc.dictOf(resources.map.get("Font")) : null;
+  const xobjRes = resources ? doc.dictOf(resources.map.get("XObject")) : null;
+  const num = (i: number) => {
+    const v = stack[stack.length - i];
+    return typeof v === "number" ? v : 0;
+  };
+  const moveLine = (tx: number, ty: number) => {
+    tlm = mul([1, 0, 0, 1, tx, ty], tlm);
+    tm = tlm;
+  };
+
+  const show = (bytes: string) => {
+    const glyphs = gs.font.glyphs(bytes);
+    let text = "";
+    let adv = 0;
+    for (const g of glyphs) {
+      text += g.text;
+      adv += ((g.w / 1000) * gs.size + gs.charSpace + (g.space ? gs.wordSpace : 0)) * gs.hScale;
+    }
+    const trm0 = mul(mul([gs.size * gs.hScale, 0, 0, gs.size, 0, gs.rise], tm), gs.ctm);
+    tm = mul([1, 0, 0, 1, adv, 0], tm);
+    const trm1 = mul(mul([gs.size * gs.hScale, 0, 0, gs.size, 0, gs.rise], tm), gs.ctm);
+    const size = Math.hypot(trm0[2], trm0[3]);
+    out.add(text, trm0[4], trm0[5], trm1[4], trm1[5], size);
+  };
+
+  for (;;) {
+    const v = lx.next();
+    if (v === undefined) break;
+    if (!isOp(v)) {
+      stack.push(v);
+      if (stack.length > 4096) stack.length = 0; // runaway operands: drop
+      continue;
+    }
+    switch (v.op) {
+      case "q": saved.push({ ...gs }); break;
+      case "Q": gs = saved.pop() ?? gs; break;
+      case "cm": gs.ctm = mul([num(6), num(5), num(4), num(3), num(2), num(1)], gs.ctm); break;
+      case "BT": tm = IDENTITY; tlm = IDENTITY; break;
+      case "Tc": gs.charSpace = num(1); break;
+      case "Tw": gs.wordSpace = num(1); break;
+      case "Tz": gs.hScale = num(1) / 100; break;
+      case "TL": gs.leading = num(1); break;
+      case "Ts": gs.rise = num(1); break;
+      case "Tf": {
+        const name = stack[stack.length - 2];
+        gs.size = num(1);
+        if (isName(name) && fontRes) gs.font = await fontDecoder(doc, fontRes.map.get(name.name), fonts);
+        break;
+      }
+      case "Td": moveLine(num(2), num(1)); break;
+      case "TD": gs.leading = -num(1); moveLine(num(2), num(1)); break;
+      case "Tm": tlm = [num(6), num(5), num(4), num(3), num(2), num(1)]; tm = tlm; break;
+      case "T*": moveLine(0, -gs.leading); break;
+      case "Tj": {
+        const s = stack[stack.length - 1];
+        if (isStr(s)) show(s.bytes);
+        break;
+      }
+      case "'": {
+        moveLine(0, -gs.leading);
+        const s = stack[stack.length - 1];
+        if (isStr(s)) show(s.bytes);
+        break;
+      }
+      case "\"": {
+        gs.wordSpace = num(3);
+        gs.charSpace = num(2);
+        moveLine(0, -gs.leading);
+        const s = stack[stack.length - 1];
+        if (isStr(s)) show(s.bytes);
+        break;
+      }
+      case "TJ": {
+        const arr = stack[stack.length - 1];
+        if (Array.isArray(arr)) {
+          for (const e of arr) {
+            if (isStr(e)) show(e.bytes);
+            else if (typeof e === "number") tm = mul([1, 0, 0, 1, (-e / 1000) * gs.size * gs.hScale, 0], tm);
+          }
+        }
+        break;
+      }
+      case "Do": {
+        const name = stack[stack.length - 1];
+        if (!isName(name) || !xobjRes || depth >= MAX_FORM_DEPTH) break;
+        const xo = doc.resolve(xobjRes.map.get(name.name));
+        if (!isStream(xo) || active.has(xo) || !isName(doc.resolve(xo.dict.map.get("Subtype")), "Form")) break;
+        const data = await doc.decodeStream(xo);
+        if (!data) break;
+        const formRes = doc.dictOf(xo.dict.map.get("Resources")) ?? resources;
+        const fm = doc.resolve(xo.dict.map.get("Matrix"));
+        const formMatrix: Matrix = Array.isArray(fm) && fm.length === 6 ? (fm.map((x) => doc.num(x)) as Matrix) : IDENTITY;
+        active.add(xo);
+        await runContent(doc, LATIN1.decode(data), formRes, out, fonts, depth + 1, active, { ...gs, ctm: mul(formMatrix, gs.ctm) });
+        active.delete(xo);
+        break;
+      }
+      case "ID": {
+        // Inline image data: skip raw bytes up to the EI that ends it.
+        const re = /\sEI(?=[\s\/\[<(]|$)/g;
+        re.lastIndex = lx.pos;
+        const m = re.exec(src);
+        lx.pos = m ? m.index + m[0].length : src.length;
+        break;
+      }
+    }
+    stack.length = 0;
+  }
+}
+
+/** Text of each page in order. Throws when the page tree cannot be read. */
+async function extractPageTexts(bytes: Uint8Array, encryption: EncryptionInfo | null): Promise<string[]> {
+  const decrypt = encryption
+    ? (data: Uint8Array, num: number, gen: number) => rc4(objectKey(encryption, num, gen), data)
+    : null;
+  const doc = new PdfDocument(bytes, decrypt);
+  await doc.loadObjectStreams();
+  const pages = collectPages(doc);
+  const fonts = new Map<unknown, FontDecoder>();
+  const texts: string[] = [];
+  for (const page of pages) {
+    const resources = doc.dictOf(inherited(doc, page, "Resources"));
+    const contents = doc.resolve(page.map.get("Contents"));
+    const streams = (Array.isArray(contents) ? contents.map((c) => doc.resolve(c)) : [contents]).filter(isStream);
+    const out = new PageTextBuilder();
+    // Split content streams are one program: join them so state carries over.
+    const parts: string[] = [];
+    for (const st of streams) {
+      const data = await doc.decodeStream(st);
+      if (data) parts.push(LATIN1.decode(data));
+    }
+    const initial: GState = {
+      ctm: IDENTITY, font: RAW_DECODER, size: 1, charSpace: 0, wordSpace: 0, hScale: 1, leading: 0, rise: 0,
+    };
+    await runContent(doc, parts.join("\n"), resources, out, fonts, 0, new Set(), initial);
+    texts.push(out.text());
+  }
+  return texts;
 }
 
 /** Trim a trailing EOL (CRLF/LF/CR) preceding `endstream` at `es`. */
@@ -730,15 +1037,61 @@ function decodeBase64Pdf(data: string, maxBytes: number): ArrayBuffer {
   return bytes.buffer;
 }
 
+/**
+ * Parse a 1-based page selection like "3,7,10-12" into sorted unique numbers.
+ * Bounds against the document are checked after extraction.
+ */
+export function parsePageSpec(spec: string): number[] {
+  const out = new Set<number>();
+  for (const part of spec.split(",")) {
+    const p = part.trim();
+    if (!p) continue;
+    const m = /^(\d+)\s*(?:-\s*(\d+))?$/.exec(p);
+    if (!m) throw new Error(`Invalid \`pages\`: "${p}". Use page numbers and ranges such as "12-14" or "3,7,10-12".`);
+    const a = parseInt(m[1], 10);
+    const b = m[2] !== undefined ? parseInt(m[2], 10) : a;
+    if (a < 1 || b < 1) throw new Error("Invalid `pages`: page numbers start at 1.");
+    if (b < a) throw new Error(`Invalid \`pages\`: range "${p}" runs backwards.`);
+    if (b - a > MAX_PAGES) throw new Error(`Invalid \`pages\`: range "${p}" is too long.`);
+    for (let n = a; n <= b; n++) out.add(n);
+  }
+  if (out.size === 0) throw new Error("Invalid `pages`: no page numbers given.");
+  return [...out].sort((x, y) => x - y);
+}
+
+/**
+ * Extract text from a PDF. Without `pages`, the whole document as one text;
+ * with `pages`, only those pages, each headed "[Page N]".
+ */
+export async function extractPDFText(buffer: ArrayBuffer, pages: number[] | null = null): Promise<string> {
+  const ex = await extractPdf(buffer);
+  if (pages) {
+    if (!ex.pages) {
+      throw new Error("This PDF's page structure could not be read, so `pages` cannot be applied. Call again without `pages` to get the whole text.");
+    }
+    const total = ex.pages.length;
+    const bad = pages.filter((n) => n > total);
+    if (bad.length) {
+      throw new Error(`Page ${bad[0]} is out of range: the document has ${total} page${total === 1 ? "" : "s"}.`);
+    }
+    return pages
+      .map((n) => `[Page ${n}]\n${ex.pages![n - 1].trim() || "(no text on this page)"}`)
+      .join("\n\n");
+  }
+  const text = ex.pages && ex.pages.some((p) => p.trim()) ? joinTexts(ex.pages) : joinTexts(ex.legacy);
+  return text || NO_TEXT;
+}
+
 export const pdfTextExtractTool: McpTool = {
   name: "pdf_text_extract",
   description:
-    "Free, read-only. Extract plain text from a PDF given as a URL (max 20 MB) or inline base64 (max 5 MB), one of the two. Returns text, cut at maxChars with a marker. Text-layer PDFs only: scans return little or nothing (no OCR). Layout and tables are not preserved. Fails if the URL serves HTML, not a PDF.",
+    "Free, read-only. Extract plain text from a PDF given as a URL (max 20 MB) or inline base64 (max 5 MB), one of the two. Returns text, cut at maxChars with a marker; `pages` limits it to a page range and labels each page. Text-layer PDFs only: scans return little or nothing (no OCR). Layout and tables are not preserved. Fails if the URL serves HTML, not a PDF.",
   inputSchema: {
     type: "object",
     properties: {
       url: { type: "string", description: "Direct link to the .pdf file, not a viewer page. Not with data." },
       data: { type: "string", description: "Base64 PDF, max 5 MB decoded. Not with url." },
+      pages: { type: "string", description: 'Pages to extract, 1-based: "12-14" or "3,7,10-12". Each page is headed "[Page N]". Default: whole document, no page markers.' },
       maxChars: { type: "number", description: `Output cap, chars. Default ${DEFAULT_MAX_CHARS}, max ${HARD_MAX_CHARS}.` },
       headers: HEADERS_SCHEMA_PROPERTY,
     },
@@ -752,6 +1105,10 @@ export const pdfTextExtractTool: McpTool = {
 
     if (!hasUrl && !hasData) throw new Error("Provide either `url` or `data`.");
     if (hasUrl && hasData) throw new Error("Provide either `url` or `data`, not both.");
+
+    const pages = args.pages !== undefined && args.pages !== null && String(args.pages).trim() !== ""
+      ? parsePageSpec(String(args.pages))
+      : null;
 
     const rawMax = args.maxChars !== undefined ? Number(args.maxChars) : DEFAULT_MAX_CHARS;
     const maxChars = Math.min(Math.max(1, Math.floor(rawMax)), HARD_MAX_CHARS);
@@ -795,7 +1152,7 @@ export const pdfTextExtractTool: McpTool = {
       }
     }
 
-    let text = await extractPDFText(buf);
+    let text = await extractPDFText(buf, pages);
 
     if (text.length > maxChars) {
       text = text.slice(0, maxChars) + `\n\n[Truncated at ${maxChars} chars]`;

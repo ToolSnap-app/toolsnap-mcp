@@ -5,6 +5,10 @@
 // --legal-comments=none, so this file is what carries the notices the MIT
 // licences ask for. Fails on a bundled package without a licence file or with
 // a licence outside the allowlist, so a new dependency cannot slip in unseen.
+// Each package is read from the directory esbuild actually bundled (the last
+// node_modules/ in the path, so a nested copy counts on its own).
+// With --check, writes nothing and fails unless the file exists and names
+// every bundled package (prepublishOnly and build:local:release run it).
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,27 +23,43 @@ const fail = (msg) => {
   process.exit(1);
 };
 
-const pkgs = new Set();
+const dirs = new Set();
 for (const meta of ["main.meta.json", "wallet.meta.json"]) {
   const file = path.join(dist, meta);
   if (!existsSync(file)) fail(`no ${file}: run npm run build:local`);
   for (const input of Object.keys(JSON.parse(readFileSync(file, "utf8")).inputs)) {
-    const m = /node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(input);
-    if (m) pkgs.add(m[1]);
+    const m = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(input);
+    if (m) dirs.add(path.resolve(repo, m[1]));
   }
+}
+
+const pkgs = new Map(); // name@version -> { license, dir }
+for (const dir of dirs) {
+  const pj = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
+  pkgs.set(`${pj.name}@${pj.version}`, { license: pj.license, dir });
+}
+const keys = [...pkgs.keys()].sort();
+const out = path.join(dist, "THIRD_PARTY_LICENSES.txt");
+
+if (process.argv.includes("--check")) {
+  if (!existsSync(out)) fail(`no ${out}: run npm run build:local`);
+  const text = readFileSync(out, "utf8");
+  const missing = keys.filter((k) => !text.includes(`\n${k} (`));
+  if (missing.length) fail(`THIRD_PARTY_LICENSES.txt does not name ${missing.join(", ")}: rebuild`);
+  process.stdout.write(`licenses: check ok (${keys.length} bundled packages)\n`);
+  process.exit(0);
 }
 
 const parts = [
   "Third-party software bundled in dist/toolsnap.mjs and dist/wallet.mjs.",
   "Each package keeps its own licence, reproduced below.",
 ];
-for (const name of [...pkgs].sort()) {
-  const dir = path.join(repo, "node_modules", name);
-  const pj = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
-  if (!ALLOWED.has(pj.license)) fail(`${name}: licence "${pj.license}" is not in the allowlist`);
+for (const key of keys) {
+  const { license, dir } = pkgs.get(key);
+  if (!ALLOWED.has(license)) fail(`${key}: licence "${license}" is not in the allowlist`);
   const lic = readdirSync(dir).find((f) => /^licen[cs]e(\.(md|txt))?$/i.test(f));
-  if (!lic) fail(`${name}: no LICENSE file`);
-  parts.push(`${"=".repeat(72)}\n${name}@${pj.version} (${pj.license})\n${"=".repeat(72)}\n\n${readFileSync(path.join(dir, lic), "utf8").trim()}`);
+  if (!lic) fail(`${key}: no LICENSE file in ${path.relative(repo, dir)}`);
+  parts.push(`${"=".repeat(72)}\n${key} (${license})\n${"=".repeat(72)}\n\n${readFileSync(path.join(dir, lic), "utf8").trim()}`);
 }
-writeFileSync(path.join(dist, "THIRD_PARTY_LICENSES.txt"), parts.join("\n\n") + "\n");
-process.stdout.write(`licenses: ok (${pkgs.size} bundled packages)\n`);
+writeFileSync(out, parts.join("\n\n") + "\n");
+process.stdout.write(`licenses: ok (${keys.length} bundled packages)\n`);

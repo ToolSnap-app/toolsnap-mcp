@@ -1,75 +1,76 @@
-// Fase 4 — Claude Haiku 5.5 for doc_ask and doc_extract.
+// Fase 4 — Claude Haiku 5.5 for doc_ask and doc_extract, with the official
+// SDK (decision 9).
 //
-// Thin client over POST /v1/messages and /v1/messages/count_tokens. The
-// request and response shapes are the official SDK's own types, imported as
-// types only (they add nothing to the Worker bundle); see HALLAZGOS.md, fase 4,
-// for why the SDK runtime is not bundled (+23,6 % to +83 % of the Worker).
+// Only the minimal client is bundled: BaseAnthropic plus the Messages
+// resource (create and countTokens). Importing the default `Anthropic` class
+// pulls every resource (beta, batches, files, models…) and grows the Worker
+// by 83 %; this way it grows by about 24 % (HALLAZGOS.md, fase 4, decided by
+// the orchestrator on 2026-12-20). Do not import from "@anthropic-ai/sdk"
+// itself or from its helpers.
 //
-// No automatic retries: every attempt is an outbound subrequest counted by the
-// Budget, and a failed call is simply not charged. Errors are typed
-// (AiToolError kinds) so the tool can tell a refusal from a provider outage.
+// Every attempt the SDK makes, retries included, goes through a fetch that
+// first takes a slot of the call's subrequest Budget, so the SDK's own retry
+// can never push an invocation past MAX_SUBREQUESTS. Errors are mapped from
+// the SDK's typed classes to AiToolError kinds (never echoing the provider's
+// message, which can quote the request); a refusal or an answer cut by
+// max_tokens also throws. Every throw means "not charged".
 
-import type { MessageCreateParamsNonStreaming, Message, MessageCountTokensParams } from "@anthropic-ai/sdk/resources/messages/messages";
-import { AiToolError, ANTHROPIC_BASE, ANTHROPIC_VERSION, HAIKU_IN_USD, HAIKU_OUT_USD, type AiEnv } from "./config.js";
+import { BaseAnthropic } from "@anthropic-ai/sdk/client";
+import { Messages, type Message, type MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resources/messages/messages";
+import { APIConnectionError, APIError, RateLimitError } from "@anthropic-ai/sdk/core/error";
+import { AiToolError, HAIKU_IN_USD, HAIKU_OUT_USD, type AiEnv } from "./config.js";
 import type { Budget } from "./budget.js";
 
+/** One retry per request (the SDK's backoff), counted against the Budget. */
+const MAX_RETRIES = 1;
 const TIMEOUT_MS = 60_000;
 
-/**
- * Request body. `output_config` (effort, structured-output format) and
- * `thinking: disabled` are typed loosely here so the module does not depend
- * on which SDK minor version is installed for the type import.
- */
-export type CreateBody = Omit<MessageCreateParamsNonStreaming, "thinking"> & {
-  thinking?: { type: "disabled" } | { type: "adaptive" };
-  output_config?: { effort?: "low" | "medium" | "high"; format?: { type: "json_schema"; schema: Record<string, unknown> } };
-};
-
-async function post(env: AiEnv, path: string, body: unknown): Promise<Response> {
-  try {
-    return await fetch(`${ANTHROPIC_BASE}${path}`, {
-      method: "POST",
-      headers: {
-        "x-api-key": env.ANTHROPIC_API_KEY ?? "",
-        "anthropic-version": ANTHROPIC_VERSION,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-  } catch (err) {
-    throw new AiToolError(`The model provider (Anthropic) could not be reached; not charged. ${err instanceof Error ? err.message : ""}`.trim(), "provider");
-  }
+class HaikuClient extends BaseAnthropic {
+  messages = new Messages(this);
 }
 
-async function failure(res: Response): Promise<AiToolError> {
-  let type = "";
-  try {
-    const j = (await res.json()) as { error?: { type?: string } };
-    type = j.error?.type ?? "";
-  } catch {
-    /* body not JSON */
-  }
-  // Never echo the provider's message: it can quote the request.
-  const what =
-    res.status === 429 || res.status === 529
-      ? "is busy (rate limited or overloaded)"
-      : res.status >= 500
-        ? `failed (HTTP ${res.status})`
-        : `rejected the request (HTTP ${res.status}${type ? `, ${type}` : ""})`;
-  return new AiToolError(`The model provider (Anthropic) ${what}; not charged. Try again.`, "provider");
+export type CreateBody = MessageCreateParamsNonStreaming;
+
+function client(env: AiEnv, budget: Budget): HaikuClient {
+  const counted = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    budget.take(1, "Anthropic");
+    // Looked up at call time so a test can replace globalThis.fetch.
+    return globalThis.fetch(input, init);
+  };
+  return new HaikuClient({
+    apiKey: env.ANTHROPIC_API_KEY,
+    maxRetries: MAX_RETRIES,
+    timeout: TIMEOUT_MS,
+    fetch: counted as typeof fetch,
+  });
 }
 
-/** Input tokens of the assembled request, as Anthropic counts them. One subrequest. */
+function mapError(err: unknown): AiToolError {
+  if (err instanceof AiToolError) return err;
+  // A Budget refusal thrown inside our fetch surfaces wrapped by the SDK.
+  const cause = (err as { cause?: unknown } | null)?.cause;
+  if (cause instanceof AiToolError) return cause;
+  if (err instanceof RateLimitError) return new AiToolError("The model provider (Anthropic) is busy (rate limited); not charged. Try again.", "provider");
+  if (err instanceof APIConnectionError) return new AiToolError("The model provider (Anthropic) could not be reached; not charged. Try again.", "provider");
+  if (err instanceof APIError) {
+    const status = err.status ?? 0;
+    const type = (err.error as { error?: { type?: string } } | undefined)?.error?.type;
+    const what =
+      status === 529 ? "is overloaded" : status >= 500 ? `failed (HTTP ${status})` : `rejected the request (HTTP ${status}${type ? `, ${type}` : ""})`;
+    return new AiToolError(`The model provider (Anthropic) ${what}; not charged. Try again.`, "provider");
+  }
+  return new AiToolError("The model call failed; not charged.", "provider");
+}
+
+/** Input tokens of the assembled request, as Anthropic counts them. */
 export async function countTokens(env: AiEnv, budget: Budget, body: CreateBody): Promise<number> {
-  budget.take(1, "count_tokens");
-  const { model, system, messages } = body;
-  const req: MessageCountTokensParams = { model, messages, ...(system ? { system } : {}) };
-  const res = await post(env, "/v1/messages/count_tokens", req);
-  if (!res.ok) throw await failure(res);
-  const j = (await res.json()) as { input_tokens?: unknown };
-  if (typeof j.input_tokens !== "number") throw new AiToolError("The model provider returned no token count; not charged.", "provider");
-  return j.input_tokens;
+  const { model, system, messages, output_config } = body;
+  try {
+    const r = await client(env, budget).messages.countTokens({ model, messages, ...(system ? { system } : {}), ...(output_config ? { output_config } : {}) });
+    return r.input_tokens;
+  } catch (err) {
+    throw mapError(err);
+  }
 }
 
 /**
@@ -77,10 +78,12 @@ export async function countTokens(env: AiEnv, budget: Budget, body: CreateBody):
  * answer cut by max_tokens; returns the message otherwise.
  */
 export async function messagesCreate(env: AiEnv, budget: Budget, body: CreateBody): Promise<Message> {
-  budget.take(1, "messages");
-  const res = await post(env, "/v1/messages", body);
-  if (!res.ok) throw await failure(res);
-  const msg = (await res.json()) as Message;
+  let msg: Message;
+  try {
+    msg = await client(env, budget).messages.create(body);
+  } catch (err) {
+    throw mapError(err);
+  }
   if (msg.stop_reason === "refusal") {
     throw new AiToolError("The model declined to process this document; not charged.", "refusal");
   }

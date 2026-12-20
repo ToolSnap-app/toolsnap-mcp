@@ -427,6 +427,7 @@ console.log("Subrequest ceiling");
     ["Jev always 429 (every call retried)", { jev: "429" }, "doc_ask", { url: DOC_URL, question: "parties delivery schedules governing law refund" }],
     ["Jev always 500 on doc_find", { jev: "500" }, "doc_find", { url: DOC_URL, about: "parties delivery schedules governing law" }],
     ["20 candidates judged, Haiku reads 5", { jev: "relevant" }, "doc_ask", { url: DOC_URL, question: "parties delivery schedules governing law refund" }],
+    ["20 candidates judged, Haiku 500 (SDK retry counted)", { jev: "relevant", claude: "500" }, "doc_ask", { url: DOC_URL, question: "parties delivery schedules governing law refund" }],
     ["extract over the bound (count_tokens + messages)", { claude: "extract", count: 50_000 }, "doc_extract", { url: DOC_URL, schema: { a: "string" } }],
   ] as const) {
     reset(m as Partial<Mode>);
@@ -434,6 +435,7 @@ console.log("Subrequest ceiling");
     const n = outbound().length;
     const jev = calls.filter((c) => c.url === JEV).length;
     assert(n <= MAX_SUBREQUESTS, `${label}: ${n} outbound requests, ${jev} to Jev (max ${MAX_SUBREQUESTS})`);
+    if ((m as Partial<Mode>).claude === "500") assert(modelCalls().length === 2, `${label}: the SDK retries the model call exactly once (${modelCalls().length} attempts)`);
   }
 }
 

@@ -6,7 +6,7 @@ import type {
 } from "./types.js";
 import type { Env } from "../index.js";
 import { listTools, callTool, tools } from "../tools/index.js";
-import { isHiddenTool } from "../ai/config.js";
+import { isHiddenTool, AI_TOOL_NAMES } from "../ai/config.js";
 import { FAMILIES } from "../tools/catalog.js";
 import {
   requiresPayment,
@@ -1126,6 +1126,35 @@ export async function dispatch(
                 payer: v.payer,
               },
             },
+          });
+        }
+
+        // ---------------------------------------------------------------------
+        // Fase 4 (review of PR #180, decision 2) — the AI document tools are
+        // balance-only. They never reach PATH B: per-call x402 executes before
+        // it settles, so a reused or parallel authorization could run a paid
+        // model call many times for one settlement. The balance rails above
+        // debit atomically BEFORE running. Nothing is executed or charged here.
+        // ---------------------------------------------------------------------
+        if (AI_TOOL_NAMES.has(toolName)) {
+          log({
+            toolName,
+            paymentType: "402_rejected",
+            payer: anonPayer,
+            revenueUsdc: 0,
+            latencyMs: Date.now() - t0,
+            detail: "ai_balance_only",
+            client: clientUA,
+            internal: isInternal,
+          });
+          return successResponse(id, {
+            content: [
+              {
+                type: "text",
+                text: `${toolName} is paid from a balance only (per-call x402 payment is not accepted for it). Either deposit once with account_deposit (>= $${env.X402_MIN_DEPOSIT_USDC} USDC on Base) and sign each call with _meta["x402/prepaid-spend"], or buy credits with a card at https://mcp.toolsnap.app/checkout and call with the API key. Nothing was run or charged.`,
+              },
+            ],
+            isError: true,
           });
         }
 

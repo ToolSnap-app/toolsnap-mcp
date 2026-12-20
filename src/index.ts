@@ -6,7 +6,7 @@ import { aiToolsEnabled } from "./ai/config.js";
 const AI_SKILL_PRIVACY =
   "\nThe AI document tools (doc_find, doc_ask, doc_extract) are the other exception: they send\npassages of the document to TypeSafe (Jev) and Anthropic (Claude Haiku) to answer.\nToolSnap stores none of it; see tool_catalog(family='ai') for the full data_handling note.";
 import { requiresPayment, getToolPrice, firstCallFreeEligible, DYNAMIC_PRICERS } from "./x402/middleware.js";
-import { PRICING_DATA } from "./tools/pricing.js";
+import { pricingData } from "./tools/pricing.js";
 import { getDashboardData } from "./analytics/queries.js";
 import { PANEL_HTML } from "./analytics/panel.js";
 import { checkUsageAlerts } from "./alerts/usage-alerts.js";
@@ -834,7 +834,7 @@ const handler = {
 
     // Pricing menu (machine-readable)
     if (method === "GET" && url.pathname === "/.well-known/pricing.json") {
-      return jsonResponse(PRICING_DATA);
+      return jsonResponse(pricingData(env));
     }
 
     // Glama connector claim file

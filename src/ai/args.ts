@@ -34,8 +34,9 @@ export interface ExtractArgs {
   fields: ExtractField[];
 }
 
-export const MAX_TOPIC_CHARS = 500;
-export const MAX_QUESTION_CHARS = 1_000;
+/** The topic goes to Jev as data; bounded (review of PR #180, decision 4). doc_ask's question is the topic too. */
+export const MAX_TOPIC_CHARS = 300;
+export const MAX_QUESTION_CHARS = 300;
 
 export function parseFindArgs(args: Record<string, unknown>): FindArgs {
   return { source: parseDocSource(args), about: str(args.about, "about", MAX_TOPIC_CHARS), k: int(args.k, "k", 1, 10, 3) };
@@ -65,6 +66,8 @@ export interface ExtractField {
 
 export const MAX_FIELDS = 30;
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+/** Names that collide with Object.prototype (review of PR #180, decision 7). */
+const RESERVED_FIELDS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 const TYPES: ReadonlySet<string> = new Set(["string", "number", "boolean", "date"]);
 
 function parseType(raw: string, field: string): { type: FieldType; optional: boolean } {
@@ -82,6 +85,7 @@ export function parseSchema(raw: unknown): ExtractField[] {
   if (entries.length === 0) throw new AiToolError("schema needs at least one field.", "input");
   if (entries.length > MAX_FIELDS) throw new AiToolError(`schema has ${entries.length} fields (max ${MAX_FIELDS}).`, "input");
   return entries.map(([name, spec]) => {
+    if (RESERVED_FIELDS.has(name)) throw new AiToolError(`schema field name "${name}" is reserved; use another name.`, "input");
     if (!FIELD_NAME.test(name)) throw new AiToolError(`schema field name "${name.slice(0, 40)}" must be letters, digits and _ (max 64).`, "input");
     if (typeof spec === "string") return { name, ...parseType(spec, name) };
     if (spec && typeof spec === "object" && !Array.isArray(spec) && typeof (spec as Record<string, unknown>).type === "string") {

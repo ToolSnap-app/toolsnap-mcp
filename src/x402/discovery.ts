@@ -27,6 +27,7 @@
  */
 
 import { listTools } from "../tools/index.js";
+import { AI_TOOL_NAMES } from "../ai/config.js";
 import type { McpToolDefinition } from "../mcp/types.js";
 import type { Env } from "../index.js";
 import {
@@ -128,8 +129,14 @@ const MAX_PRICE_ARGS: Record<string, Record<string, unknown>> = {
 };
 
 /** Paid tool definitions, in registry order. */
+/**
+ * Paid tools sold by per-call x402 (the HTTP door, /.well-known/x402,
+ * OpenAPI, the Bazaar). The AI document tools are left out: they are
+ * balance-only (review of PR #180, decision 8) and listed in pricing.json
+ * and the catalog instead.
+ */
 export function paidToolDefinitions(env?: unknown): McpToolDefinition[] {
-  return listTools("full", env).filter(({ name }) => requiresPayment(name));
+  return listTools("full", env).filter(({ name }) => requiresPayment(name) && !AI_TOOL_NAMES.has(name));
 }
 
 /**

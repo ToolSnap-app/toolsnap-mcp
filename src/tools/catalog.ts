@@ -125,7 +125,7 @@ export const FAMILIES: Record<string, Family> = {
   ai: {
     label: "Ask a document (AI)",
     oneLiner:
-      "Find pages, get a quoted answer, or extract typed fields from a long document without reading it. Paid, AI-backed (Jev + Claude Haiku).",
+      "Find pages, get a quoted answer, or extract typed fields from a long document without reading it. AI-backed (Jev + Claude Haiku); paid from a balance only (API key, OAuth or prepaid deposit), not per-call x402.",
     tools: ["doc_find", "doc_ask", "doc_extract"],
     dataHandling:
       "Exception to in-memory-only processing: to answer, these tools send passages of the document (and your question or field list) to TypeSafe (Jev, the relevance judge: doc_find, doc_ask) and to Anthropic (Claude Haiku: doc_ask, doc_extract). ToolSnap does not store the document, the question or the answer; analytics keep only counts (tool, latency, tokens, cost). Anthropic deletes API inputs and outputs within 30 days and does not train on them (Commercial Terms). TypeSafe does not train on inputs or outputs without consent and publishes no retention period. Send only public or non-confidential documents if that matters to you.",

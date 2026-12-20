@@ -10,10 +10,12 @@
 //
 // Every attempt the SDK makes, retries included, goes through a fetch that
 // first takes a slot of the call's subrequest Budget, so the SDK's own retry
-// can never push an invocation past MAX_SUBREQUESTS. Errors are mapped from
-// the SDK's typed classes to AiToolError kinds (never echoing the provider's
-// message, which can quote the request); a refusal or an answer cut by
-// max_tokens also throws. Every throw means "not charged".
+// can never push an invocation past MAX_SUBREQUESTS. HTTP and network errors
+// are mapped from the SDK's typed classes to AiToolError (never echoing the
+// provider's message, which can quote the request) and throw: no answer came
+// back, so the call is not charged. A message that DID come back is returned
+// as is, refusal and max_tokens included: the tool reports those and they are
+// charged (review of PR #180, decision 1).
 
 import { BaseAnthropic } from "@anthropic-ai/sdk/client";
 import { Messages, type Message, type MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resources/messages/messages";
@@ -74,23 +76,16 @@ export async function countTokens(env: AiEnv, budget: Budget, body: CreateBody):
 }
 
 /**
- * One Messages call. Throws (no charge) on a provider error, a refusal, or an
- * answer cut by max_tokens; returns the message otherwise.
+ * One Messages call. Throws (no charge) only when no message came back
+ * (provider or network error); returns every message, refusals and answers
+ * cut by max_tokens included: the caller reads stop_reason.
  */
 export async function messagesCreate(env: AiEnv, budget: Budget, body: CreateBody): Promise<Message> {
-  let msg: Message;
   try {
-    msg = await client(env, budget).messages.create(body);
+    return await client(env, budget).messages.create(body);
   } catch (err) {
     throw mapError(err);
   }
-  if (msg.stop_reason === "refusal") {
-    throw new AiToolError("The model declined to process this document; not charged.", "refusal");
-  }
-  if (msg.stop_reason === "max_tokens") {
-    throw new AiToolError("The model's answer was cut off before it finished; not charged. Ask for fewer fields or a shorter answer.", "provider");
-  }
-  return msg;
 }
 
 /** Real cost of a message from its usage (Haiku 5.5, prompts up to 100k tokens). */

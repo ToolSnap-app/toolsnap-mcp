@@ -17,7 +17,7 @@
 
 import type { ToolPrice } from "../x402/middleware.js";
 import { priceFromCogsMicro } from "../fal/pricing.js";
-import { parseAskArgs, parseExtractArgs, parseFindArgs, MAX_QUESTION_CHARS } from "./args.js";
+import { parseAskArgs, parseExtractArgs, parseFindArgs, MAX_QUESTION_CHARS, MAX_TOPIC_CHARS } from "./args.js";
 import { type DocSource } from "./doc-input.js";
 import {
   ASK_MAX_TOKENS,
@@ -81,7 +81,7 @@ export function docExtractCogsUsd(args: Record<string, unknown>): number {
 
 /** Representative args for a quote with no call to price (discovery, catalog): the worst case, a URL. */
 const QUOTE_ARGS: Record<string, Record<string, unknown>> = {
-  doc_find: { url: "https://example.com/doc.pdf", about: "x".repeat(500) },
+  doc_find: { url: "https://example.com/doc.pdf", about: "x".repeat(MAX_TOPIC_CHARS) },
   doc_ask: { url: "https://example.com/doc.pdf", question: "x".repeat(MAX_QUESTION_CHARS) },
   doc_extract: { url: "https://example.com/doc.pdf", schema: { field: "string" } },
 };

@@ -16,6 +16,10 @@ import { buildCdpRequest, cdpJwt, cdpEnabled } from "../src/x402/cdp.js";
 import { getToolPrice, USDC_ADDRESS, USDC_EIP712_NAME, USDC_EIP712_VERSION } from "../src/x402/middleware.js";
 import type { Env } from "../src/index.js";
 import { makeSqliteD1 } from "./_support/sqlite-d1.js";
+import { setChainPollDelaysForTest } from "../src/x402/onchain.js";
+
+// Settlement outcomes are now confirmed on-chain; poll without real waits.
+setChainPollDelaysForTest([0, 0]);
 
 let failures = 0;
 function assert(cond: boolean, msg: string): void {

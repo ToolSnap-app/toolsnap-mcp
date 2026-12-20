@@ -281,16 +281,41 @@ export function firstCallFreeEligible(toolName: string): boolean {
 }
 
 /**
- * Whether the pay-per-call gate must withhold the tool result when settlement
- * fails (security review 2026-12-20, finding 2). True for dynamically-priced
- * tools (the fal.ai media tools): each call has a real, per-call provider cost
- * that is already spent when settlement runs, so an unsettled call must not
- * deliver what was bought. Flat-priced tools keep the historical behaviour
- * (result delivered with success:false in the payment response).
+ * Paid tools whose marginal cost is near zero: the "_xl" file-size tiers (see
+ * TOOL_PRICE_OVERRIDES). Every OTHER paid tool spends real money per call
+ * (fal.ai, screenshot/render/keyword providers), including any paid tool added
+ * later, which is the safe default.
  */
-export function withholdResultUnlessSettled(toolName: string): boolean {
-  return toolName in DYNAMIC_PRICERS;
+const NEAR_ZERO_COGS_PAID_TOOLS = new Set(["csv_query_xl", "json_query_xl"]);
+
+/**
+ * Whether a paid tool has its own per-call cost (security review of PR #181,
+ * finding 4). The pay-per-call gate lets each payer run only one such call at
+ * a time, so N authorizations from a wallet holding the price of one cannot
+ * buy N provider calls.
+ */
+export function hasOwnCost(toolName: string): boolean {
+  return requiresPayment(toolName) && !NEAR_ZERO_COGS_PAID_TOOLS.has(toolName);
 }
+
+/**
+ * Validity window accepted for an EIP-3009 authorization.
+ *
+ * MAX: at most one hour ahead, for every caller (pay-per-call and deposits).
+ * x402 clients sign validBefore = now + maxTimeoutSeconds (300 in our
+ * requirements), so this rejects nobody legitimate, and it bounds how long a
+ * reserved nonce can matter, so x402_call_nonces rows with valid_before < now
+ * can be purged safely.
+ *
+ * PAY_PER_CALL_MIN: the authorization must outlive the tool run plus
+ * settlement. Signing validBefore = now + 7 s used to make settlement fail on
+ * purpose (the tool takes longer) and get the result for free. The longest
+ * paid tool run is ~60 s (fal.ai sync timeout) plus re-hosting; 120 s covers
+ * it. Not 300: a standard x402 client signs exactly now + 300, which is
+ * already < 300 by the time it reaches us.
+ */
+export const MAX_AUTHORIZATION_VALIDITY_SEC = 3_600;
+export const PAY_PER_CALL_MIN_REMAINING_SEC = 120;
 
 /**
  * Best-effort estimated COGS (USD) for a dynamically-priced tool call, for
@@ -517,7 +542,8 @@ export async function verifyPayment(
   paymentPayload: unknown,
   config: PaymentConfig,
   env: X402Env,
-  minValueMicro: bigint = PRICE_MICRO_USDC
+  minValueMicro: bigint = PRICE_MICRO_USDC,
+  opts: { minRemainingSec?: number } = {}
 ): Promise<VerifyResult> {
   // --- 1. Parse payload ---
   if (!paymentPayload || typeof paymentPayload !== "object") {
@@ -635,11 +661,19 @@ export async function verifyPayment(
       reason: `Authorization not yet valid (validAfter=${validAfter}, now=${nowSec})`,
     };
   }
-  // 6-second buffer for block time (matching x402 reference impl)
-  if (validBeforeBig < nowSec + 6n) {
+  // 6-second buffer for block time (matching x402 reference impl); callers
+  // that run something before settling ask for more (minRemainingSec).
+  const minRemaining = BigInt(Math.max(6, Math.floor(opts.minRemainingSec ?? 6)));
+  if (validBeforeBig < nowSec + minRemaining) {
     return {
       ok: false,
-      reason: `Authorization expired or expiring too soon (validBefore=${validBefore}, now=${nowSec})`,
+      reason: `Authorization expired or expiring too soon (validBefore=${validBefore}, now=${nowSec}, need at least ${minRemaining}s left)`,
+    };
+  }
+  if (validBeforeBig > nowSec + BigInt(MAX_AUTHORIZATION_VALIDITY_SEC)) {
+    return {
+      ok: false,
+      reason: `Authorization valid for too long (validBefore=${validBefore}, now=${nowSec}, at most ${MAX_AUTHORIZATION_VALIDITY_SEC}s ahead)`,
     };
   }
 

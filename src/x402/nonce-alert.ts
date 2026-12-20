@@ -54,3 +54,39 @@ export function alertNonceNotRecorded(
   );
   return true;
 }
+
+export interface DepositUnconfirmedInfo {
+  payer: string;
+  amountMicro: string;
+  nonce: string;
+  txHash: string | null;
+  reason: string;
+}
+
+/**
+ * Page for a deposit that could not be confirmed on-chain (RPC down, or our
+ * transfer not mined yet): the balance was NOT credited and someone has to
+ * look the transfer up and credit it by hand if it landed. Not throttled:
+ * deposits are rare and each one is money owed. Never throws.
+ */
+export function alertDepositUnconfirmed(
+  env: TelegramEnv,
+  ctx: Pick<ExecutionContext, "waitUntil">,
+  info: DepositUnconfirmedInfo
+): void {
+  const text = [
+    "⚠️ *x402: depósito sin confirmar, saldo NO abonado*",
+    `payer: \`${info.payer}\``,
+    `importe: ${Number(info.amountMicro) / 1_000_000} USDC`,
+    `tx: \`${info.txHash ?? "(ninguna enviada por nosotros)"}\``,
+    `nonce: \`${info.nonce}\``,
+    `motivo: ${info.reason.slice(0, 200)}`,
+    "Mirar en Basescan si la transferencia entró (evento AuthorizationUsed) y, si entró, abonar a mano. El nonce está reservado: no se abonará dos veces.",
+  ].join("\n");
+  ctx.waitUntil(
+    sendTelegram(env, text).catch((err) => {
+      console.warn("deposit alert failed:", err instanceof Error ? err.message : String(err));
+      return false;
+    })
+  );
+}

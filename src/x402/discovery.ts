@@ -128,8 +128,17 @@ const MAX_PRICE_ARGS: Record<string, Record<string, unknown>> = {
 };
 
 /** Paid tool definitions, in registry order. */
-export function paidToolDefinitions(): McpToolDefinition[] {
-  return listTools("full").filter(({ name }) => requiresPayment(name));
+export function paidToolDefinitions(env?: unknown): McpToolDefinition[] {
+  return listTools("full", env).filter(({ name }) => requiresPayment(name));
+}
+
+/**
+ * Lookup by name of a tool the payment gate already admitted (so the AI
+ * switch was checked there). Unlike the public listings above, it sees the
+ * AI tools, so their 402 challenges carry the same metadata as the rest.
+ */
+function paidDefinition(toolName: string): McpToolDefinition | undefined {
+  return paidToolDefinitions({ AI_TOOLS_ENABLED: "true" }).find((d) => d.name === toolName);
 }
 
 function listingFor(def: McpToolDefinition) {
@@ -151,7 +160,7 @@ export function httpResourceUrl(toolName: string): string {
 
 /** MCP-flavoured `bazaar` declaration (createMcpDiscoveryExtension shape). */
 export function bazaarMcpExtension(toolName: string): Record<string, unknown> | null {
-  const def = paidToolDefinitions().find((d) => d.name === toolName);
+  const def = paidDefinition(toolName);
   if (!def) return null;
   const { summary, example } = listingFor(def);
   return {
@@ -190,7 +199,7 @@ export function bazaarMcpExtension(toolName: string): Record<string, unknown> | 
 
 /** HTTP-flavoured `bazaar` declaration for POST + JSON body (createBodyDiscoveryExtension shape). */
 export function bazaarHttpExtension(toolName: string): Record<string, unknown> | null {
-  const def = paidToolDefinitions().find((d) => d.name === toolName);
+  const def = paidDefinition(toolName);
   if (!def) return null;
   const { example } = listingFor(def);
   return {
@@ -220,14 +229,14 @@ export function bazaarHttpExtension(toolName: string): Record<string, unknown> |
 
 /** Listing description for the 402 `resource` object (CDP caps it at 500 chars). */
 export function resourceDescription(toolName: string, priceUSDC: string): string {
-  const def = paidToolDefinitions().find((d) => d.name === toolName);
+  const def = paidDefinition(toolName);
   const summary = def ? listingFor(def).summary : toolName;
   return `${summary} $${Number(priceUSDC)} USDC on Base per call.`.slice(0, 500);
 }
 
 /** Bazaar service metadata for one tool's 402 `resource` object. */
 export function resourceMetadata(toolName: string): Record<string, unknown> {
-  const def = paidToolDefinitions().find((d) => d.name === toolName);
+  const def = paidDefinition(toolName);
   const tags = def ? listingFor(def).tags.slice(0, 5) : [];
   return { ...SERVICE_METADATA, ...(tags.length ? { tags } : {}) };
 }
@@ -315,7 +324,7 @@ function priceInfo(toolName: string, env: Env): Record<string, unknown> {
 /** GET /openapi.json (x402scan DISCOVERY.md §A). */
 export function buildOpenApi(env: Env): Record<string, unknown> {
   const paths: Record<string, unknown> = {};
-  for (const def of paidToolDefinitions()) {
+  for (const def of paidToolDefinitions(env)) {
     const { summary, example } = listingFor(def);
     paths[`${HTTP_TOOL_PREFIX}${def.name}`] = {
       post: {

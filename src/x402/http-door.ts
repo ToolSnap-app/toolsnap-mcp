@@ -14,6 +14,7 @@
 import type { Env } from "../index.js";
 import { dispatch } from "../mcp/server.js";
 import { requiresPayment, getToolPrice, isPaymentRequiredResult, type ToolPrice } from "./middleware.js";
+import { isHiddenTool } from "../ai/config.js";
 import { HTTP_TOOL_PREFIX, buildHttpPaymentRequired } from "./discovery.js";
 
 
@@ -67,7 +68,8 @@ export async function handleX402HttpTool(
 ): Promise<Response> {
   const url = new URL(request.url);
   const toolName = url.pathname.slice(HTTP_TOOL_PREFIX.length);
-  if (!requiresPayment(toolName)) {
+  // Fase 4: an AI tool behind AI_TOOLS_ENABLED does not exist here while it is off.
+  if (!requiresPayment(toolName) || isHiddenTool(toolName, env)) {
     return jsonOut({ error: "not_found", hint: "Only paid tools are served here; see /.well-known/x402." }, 404);
   }
 

@@ -1,5 +1,10 @@
 import { handleMcpRequest } from "./mcp/server.js";
 import { tools, listTools } from "./tools/index.js";
+import { aiToolsEnabled } from "./ai/config.js";
+
+/** SKILL.md privacy addendum, only while the AI tools are on (see FAMILIES.ai.dataHandling). */
+const AI_SKILL_PRIVACY =
+  "\nThe AI document tools (doc_find, doc_ask, doc_extract) are the other exception: they send\npassages of the document to TypeSafe (Jev) and Anthropic (Claude Haiku) to answer.\nToolSnap stores none of it; see tool_catalog(family='ai') for the full data_handling note.";
 import { requiresPayment, getToolPrice, firstCallFreeEligible, DYNAMIC_PRICERS } from "./x402/middleware.js";
 import { PRICING_DATA } from "./tools/pricing.js";
 import { getDashboardData } from "./analytics/queries.js";
@@ -139,6 +144,13 @@ export interface Env {
 
   // fal.ai API key for remove_background and the Fase 13.1 media tools (set via: wrangler secret put FAL_API_KEY).
   FAL_API_KEY?: string;
+
+  // Fase 4 — AI document tools (doc_find, doc_ask, doc_extract; src/ai/).
+  // Off unless AI_TOOLS_ENABLED is "true"/"1": then hidden and uncallable.
+  // Keys set by Unai via `wrangler secret put` (never in wrangler.jsonc).
+  AI_TOOLS_ENABLED?: string;
+  ANTHROPIC_API_KEY?: string;
+  TYPESAFE_API_KEY?: string;
 
   // Fase 13.1 — daily spend circuit breaker for fal.ai media tools (src/fal/budget.ts).
   // Plain var (not a secret); defaults to "5" ($5/day) if unset.
@@ -477,7 +489,7 @@ export async function handleFileUpload(request: Request, env: Env, ctx: Executio
 }
 
 function buildSkillMd(env: Env): string {
-  const full = listTools("full");
+  const full = listTools("full", env);
   const paid = full.filter(({ name }) => requiresPayment(name));
   const paidLines = paid
     .map(({ name }) => {
@@ -576,7 +588,7 @@ metadata (tool name, latency, pseudonymous payer). Exceptions are declared, not 
 screenshot_url/remove_background outputs are stored in R2 at a public URL (that IS the
 deliverable); anything you explicitly send to POST /upload or upload_file is stored for
 ≤24h then auto-deleted (or sooner, once a tool consumes it) — inline args and your own
-hosted URLs are more private than either, since nothing is ever written to storage.
+hosted URLs are more private than either, since nothing is ever written to storage.${aiToolsEnabled(env) ? AI_SKILL_PRIVACY : ""}
 
 ## Habits
 
@@ -764,7 +776,7 @@ const handler = {
         mcp_endpoint: "/mcp",
         well_known: "/.well-known/mcp.json",
         pricing: "/.well-known/pricing.json",
-        tools: tools.length,
+        tools: listTools("full", env).length,
         docs: "https://mcp.toolsnap.app",
       });
     }
@@ -777,7 +789,7 @@ const handler = {
         name: "toolsnap-mcp",
         version: "0.1.0",
         description:
-          `Deterministic, context-efficient microtools for AI agents — free tools and crypto payment need no account. ${tools.length} tools total. Extraction is pure parsing (no LLM in the loop): exact quotes, stable output, zero added inference cost. Free flagships fetch_extract (median 98.1% token reduction, 53,820 → 2,001 tokens, 11 real pages) and fetch_html, plus a wide free utility catalog (CSV/JSON/PDF query, HTML→Markdown, RSS, sitemap, metadata, token count, and more). Paid: screenshot_url, fetch_rendered, keyword_research, remove_background, plus fal.ai media tools (image_generate, image_upscale, audio_transcribe, text_to_speech — priced dynamically per call from your own args) — real per-call COGS tools, USDC on Base via x402 (no first-call-free), or fiat credits with a card (API key) at /checkout. Prepaid balances (deposit once, debit off-chain, no per-call gas) work either way.`,
+          `Deterministic, context-efficient microtools for AI agents — free tools and crypto payment need no account. ${listTools("full", env).length} tools total. Extraction is pure parsing (no LLM in the loop): exact quotes, stable output, zero added inference cost. Free flagships fetch_extract (median 98.1% token reduction, 53,820 → 2,001 tokens, 11 real pages) and fetch_html, plus a wide free utility catalog (CSV/JSON/PDF query, HTML→Markdown, RSS, sitemap, metadata, token count, and more). Paid: screenshot_url, fetch_rendered, keyword_research, remove_background, plus fal.ai media tools (image_generate, image_upscale, audio_transcribe, text_to_speech — priced dynamically per call from your own args) — real per-call COGS tools, USDC on Base via x402 (no first-call-free), or fiat credits with a card (API key) at /checkout. Prepaid balances (deposit once, debit off-chain, no per-call gas) work either way.`,
         transport: "streamable-http",
         endpoint: "/mcp",
         skill: "https://mcp.toolsnap.app/SKILL.md",
@@ -801,7 +813,7 @@ const handler = {
             non_refundable: true,
           },
         },
-        tools: listTools("full").map(({ name, title, description, annotations }) => {
+        tools: listTools("full", env).map(({ name, title, description, annotations }) => {
           const paid = requiresPayment(name);
           if (!paid) return { name, title, description, annotations, tier: "free" };
           const p = getToolPrice(name, env);
@@ -831,7 +843,7 @@ const handler = {
         $schema: "https://glama.ai/mcp/schemas/connector.json",
         name: "ToolSnap MCP",
         description:
-          `Deterministic, context-efficient microtools for AI agents — free tools need no account. ${tools.length} tools total. Flagship: fetch_extract converts raw HTML to clean text with a median 98.1% token reduction (53,820 → 2,001 tokens, 11 real pages) via pure parsing, no LLM in the loop — free, like fetch_html and most of the catalog. Paid: screenshot_url, fetch_rendered, keyword_research, remove_background — real per-call COGS, $0.02–$0.04 USDC on Base via x402, or fiat credits with a card. Prepaid: deposit once ($0.50 min), debit off-chain at a discount.`,
+          `Deterministic, context-efficient microtools for AI agents — free tools need no account. ${listTools("full", env).length} tools total. Flagship: fetch_extract converts raw HTML to clean text with a median 98.1% token reduction (53,820 → 2,001 tokens, 11 real pages) via pure parsing, no LLM in the loop — free, like fetch_html and most of the catalog. Paid: screenshot_url, fetch_rendered, keyword_research, remove_background — real per-call COGS, $0.02–$0.04 USDC on Base via x402, or fiat credits with a card. Prepaid: deposit once ($0.50 min), debit off-chain at a discount.`,
         categories: ["developer-tools", "web-scraping", "data-extraction", "paid"],
         transport: "streamable-http",
         homepage: "https://mcp.toolsnap.app",

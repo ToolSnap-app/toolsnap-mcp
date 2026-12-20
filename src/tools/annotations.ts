@@ -90,6 +90,11 @@ export const TOOL_SPECS: Record<string, Spec> = {
   },
   upload_file: create("Upload temporary file", false),
 
+  // Ask a document (AI, Fase 4): read-only, but the text goes to two outside providers.
+  doc_find: web("Find pages in a document (AI)"),
+  doc_ask: web("Ask a document (AI)"),
+  doc_extract: web("Extract fields from a document (AI)"),
+
   // Local utilities
   uuid_generate: local("Generate UUID"),
   hash_text: local("Hash text"),

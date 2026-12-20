@@ -6,6 +6,7 @@ import type {
 } from "./types.js";
 import type { Env } from "../index.js";
 import { listTools, callTool, tools } from "../tools/index.js";
+import { isHiddenTool } from "../ai/config.js";
 import { FAMILIES } from "../tools/catalog.js";
 import {
   requiresPayment,
@@ -585,7 +586,7 @@ export async function dispatch(
         return successResponse(id, { tools: core });
       }
       const coreNames = new Set(core.map((t) => t.name));
-      const extra = listTools("full").filter(
+      const extra = listTools("full", env).filter(
         (t) =>
           !coreNames.has(t.name) &&
           expandedFamilyIds.some((fid) => FAMILIES[fid]?.tools.includes(t.name))
@@ -626,7 +627,7 @@ export async function dispatch(
           });
         }
         const innerExists =
-          tools.some((t) => t.name === trimmedInner) ||
+          (tools.some((t) => t.name === trimmedInner) && !isHiddenTool(trimmedInner, env)) ||
           trimmedInner === "account_balance" ||
           trimmedInner === "account_deposit";
         if (!innerExists) {
@@ -646,6 +647,16 @@ export async function dispatch(
           innerArgs && typeof innerArgs === "object" && !Array.isArray(innerArgs)
             ? (innerArgs as Record<string, unknown>)
             : {};
+      }
+
+      // Fase 4 — AI tools behind AI_TOOLS_ENABLED: while it is off, a direct
+      // call gets the same answer as a tool that does not exist, BEFORE any
+      // account lookup or payment path runs (nothing can be charged).
+      if (isHiddenTool(toolName, env)) {
+        return successResponse(id, {
+          content: [{ type: "text", text: `Unknown tool "${toolName}". Call tool_catalog() to discover valid tool names.` }],
+          isError: true,
+        });
       }
 
       // -----------------------------------------------------------------------
@@ -1471,7 +1482,7 @@ export async function dispatch(
  * Returns { response, status } where status is 200, 202, or 400.
  */
 export function buildServerInstructions(env: Env): string {
-  return `ToolSnap MCP — ${tools.length} tools total; tools/list shows a curated core, full catalog one call away.
+  return `ToolSnap MCP — ${listTools("full", env).length} tools total; tools/list shows a curated core, full catalog one call away.
 
 DISCOVER: tool_catalog() → families. tool_catalog(family|tool=...) → detail+schema. Run anything via use_tool(name, args). task_recipes → ready multi-tool plans (clone a site, SEO audit).
 

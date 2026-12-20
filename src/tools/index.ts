@@ -42,6 +42,8 @@ import { walletSetupTool } from "./wallet-setup.js";
 import { toolCatalogTool } from "./tool-catalog.js";
 import { useToolTool } from "./use-tool.js";
 import { memorySnippetTool } from "./memory-snippet.js";
+import { aiDocTools } from "./ai-doc.js";
+import { isHiddenTool } from "../ai/config.js";
 import { CORE_TOOLS } from "./catalog.js";
 import { annotationsFor, titleFor } from "./annotations.js";
 
@@ -93,6 +95,8 @@ const registry: McpTool[] = [
   sitemapParseTool,
   linkCheckTool,
   htmlTableExtractTool,
+  // Fase 4 — paid AI document tools, hidden unless AI_TOOLS_ENABLED (see listTools/callTool).
+  ...aiDocTools,
 ];
 
 /**
@@ -114,7 +118,7 @@ export const tools: McpTool[] = registry.map((t) => ({
  * order — used by /.well-known/mcp.json and pricing.json, which must stay
  * complete for registries/directories that crawl the whole catalog.
  */
-export function listTools(scope: "core" | "full" = "full"): McpToolDefinition[] {
+export function listTools(scope: "core" | "full" = "full", env?: unknown): McpToolDefinition[] {
   const defs = ({ name, title, description, inputSchema, annotations }: McpTool): McpToolDefinition => ({
     name,
     ...(title ? { title } : {}),
@@ -132,7 +136,9 @@ export function listTools(scope: "core" | "full" = "full"): McpToolDefinition[] 
     });
   }
 
-  return tools.map(defs);
+  // Fail closed: without an env that turns AI_TOOLS_ENABLED on, the AI tools
+  // are left out of every full listing (well-known, pricing.json, SKILL.md, discovery).
+  return tools.filter((t) => !isHiddenTool(t.name, env)).map(defs);
 }
 
 /**
@@ -149,7 +155,7 @@ export async function callTool(
   env?: Env
 ): Promise<string> {
   const tool = tools.find((t) => t.name === name);
-  if (!tool) {
+  if (!tool || isHiddenTool(name, env)) {
     throw new Error(`Tool not found: ${name}`);
   }
   if (tool.runWithEnv) {

@@ -33,8 +33,8 @@ import {
   CITATION_OVERHEAD,
   EXTRACT_MAX_TOKENS,
   HAIKU_MODEL,
-  JEV_CANDIDATES,
-  JEV_THRESHOLD,
+  jevCandidates,
+  jevThreshold,
   MAX_INPUT_TOKENS,
   UNTRUSTED_NOTE,
   type AiEnv,
@@ -162,12 +162,15 @@ async function assertUnderCap(env: AiEnv, budget: Budget, body: CreateBody, boun
 async function findPassages(env: ToolEnv, budget: Budget, spend: Spend, source: Parameters<typeof loadDocPages>[0], topic: string, reserve: number) {
   const pages = await loadDocPages(source, budget);
   const passages = passagesOf(pages);
-  const candidates = bm25Top(passages, topic, JEV_CANDIDATES);
+  const candidates = bm25Top(passages, topic, jevCandidates(env));
   if (env.AI_FIND_JUDGE !== "haiku") spend.jevCalls = candidates.length;
   const judged = await judgePassages(env, budget, topic, candidates, reserve);
   spend.jevTokens = judged.jevTokens;
   spend.inTokens += judged.haikuIn;
   spend.outTokens += judged.haikuOut;
+  if (env.AI_EVAL_TRACE === "1") {
+    console.log(JSON.stringify({ event: "ai_eval_trace", scores: judged.scores.map((x) => [x.passage.page, x.score === null ? null : Number(x.score.toFixed(3))]) }));
+  }
   return { pages, passages, candidates, judged, ranked: rank(judged.scores) };
 }
 
@@ -205,7 +208,7 @@ export const docFindTool: McpTool = {
     return metered("doc_find", e, payerOf(args), docFindCogsUsd(args), async (spend) => {
       const budget = new Budget();
       const { pages, passages, candidates, judged, ranked } = await findPassages(e, budget, spend, a.source, a.about, 0);
-      const results = byPage(ranked.filter((s) => s.score !== null && s.score >= JEV_THRESHOLD))
+      const results = byPage(ranked.filter((s) => s.score !== null && s.score >= jevThreshold(e)))
         .slice(0, a.k)
         .map((s) => ({ page: s.passage.page, level: levelOf(s.score!), snippet: snippetOf(s.passage.text) }));
       spend.outcome = results.length ? "ok" : "none_relevant";
@@ -263,7 +266,7 @@ export const docAskTool: McpTool = {
     return metered("doc_ask", e, payerOf(args), docAskCogsUsd(args), async (spend) => {
       const budget = new Budget();
       const { pages, candidates, ranked } = await findPassages(e, budget, spend, a.source, a.question, ASK_RESERVE);
-      const chosen = ranked.filter((s) => (s.score ?? 0) >= JEV_THRESHOLD).slice(0, ASK_PASSAGES);
+      const chosen = ranked.filter((s) => (s.score ?? 0) >= jevThreshold(e)).slice(0, ASK_PASSAGES);
 
       // Lesson of fase D2: never hand the model an empty package (it answers from memory).
       if (chosen.length === 0) {

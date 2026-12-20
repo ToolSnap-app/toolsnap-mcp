@@ -7,7 +7,7 @@
  *
  * Quotas (120 cases): doc_find 60, doc_ask 40, doc_extract 20; 12 questions
  * without an answer in the document (6 find + 6 ask); at least 12 in Spanish.
- * Split: stratified by tool, with the no-answer questions pooled and the rest by (document, language), exactly
+ * Split: stratified by tool and by (no-answer, document, language), exactly
  * 40 % calibration per tool, seed 20261220.
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -66,7 +66,7 @@ for (const tool of ["find", "ask", "extract"] as const) {
   const target = Math.round(0.4 * cs.length);
   const groups = new Map<string, Case[]>();
   for (const c of cs) {
-    const k = c.no_answer ? "1" : `0|${c.doc}|${c.lang ?? ""}`;
+    const k = `${c.no_answer ? 1 : 0}|${c.doc}|${c.lang ?? ""}`;
     groups.set(k, [...(groups.get(k) ?? []), c]);
   }
   const keys = [...groups.keys()].sort();

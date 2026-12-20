@@ -20,6 +20,8 @@ export interface SqliteD1 {
   sqlite: DatabaseSync;
   /** When set, every query throws this message (simulates a D1 outage). */
   failWith: string | null;
+  /** When set, only statements whose SQL matches throw (a targeted failure). */
+  failMatching: { sql: RegExp; message: string } | null;
   /** SQL of every statement run, in order. */
   log: string[];
 }
@@ -29,11 +31,12 @@ export function makeSqliteD1(): SqliteD1 {
   for (const f of readdirSync(MIGRATIONS_DIR).filter((n) => n.endsWith(".sql")).sort()) {
     sqlite.exec(readFileSync(join(MIGRATIONS_DIR, f), "utf8"));
   }
-  const state: SqliteD1 = { db: undefined as unknown as D1Database, sqlite, failWith: null, log: [] };
+  const state: SqliteD1 = { db: undefined as unknown as D1Database, sqlite, failWith: null, failMatching: null, log: [] };
 
   const guard = (sql: string) => {
     state.log.push(sql);
     if (state.failWith) throw new Error(state.failWith);
+    if (state.failMatching?.sql.test(sql)) throw new Error(state.failMatching.message);
   };
   const norm = (args: unknown[]) => args.map((a) => (a === undefined ? null : typeof a === "boolean" ? Number(a) : a)) as never[];
 

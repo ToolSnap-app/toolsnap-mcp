@@ -1689,10 +1689,13 @@ export async function dispatch(
               paidTx = null;
             } else if (accepted.kind === "error") {
               // Paid is proven (by CDP or on-chain); a D1 hiccup here must not
-              // cost the payer its result. The in-flight block expires alone.
+              // cost the payer its result.
               console.warn(`x402 accepted-tx record failed: ${accepted.reason}`);
             }
-            resolved = true;
+            // That UPDATE also resolved the in-flight block, but only if it
+            // went through: otherwise the finally below still resolves it, so a
+            // failed record never leaves the payer blocked (review 4, N2).
+            if (accepted.kind === "recorded") resolved = true;
           }
 
           if (paidTx === null) {

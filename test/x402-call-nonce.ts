@@ -958,6 +958,53 @@ console.log("AI. doc_find / doc_ask / doc_extract never enter the per-call x402 
   }
 }
 
+console.log("N2b. Recording the accepted tx fails: the payer is not left blocked (review 4)");
+{
+  reset();
+  const h = makeHarness();
+  const acct = privateKeyToAccount(generatePrivateKey());
+  // Only the UPDATE that records the accepted tx fails (a D1 hiccup).
+  h.d1.failMatching = { sql: /SET tx_hash = \?/, message: "D1_ERROR: Network connection lost." };
+  const r1 = await imageCall(h.env, await signedPayload(IMAGE_PRICE, acct));
+  h.d1.failMatching = null;
+  const row = h.d1.sqlite.prepare("SELECT resolved, tx_hash FROM x402_call_nonces WHERE payer = ?").get(acct.address.toLowerCase()) as { resolved: number; tx_hash: string | null };
+  assert(hasImage(r1) && meta(r1)?.success === true, "paid call still delivered (payment proven)");
+  assert(row.resolved === 1 && row.tx_hash === null, "the finally resolved the reservation although the record failed", JSON.stringify(row));
+  const r2 = await imageCall(h.env, await signedPayload(IMAGE_PRICE, acct));
+  assert(hasImage(r2) && !/Payment in progress/.test(text(r2)), "the same wallet's next call runs right away", text(r2).slice(0, 120));
+}
+
+console.log("H9. Odd calldata encodings (review 4)");
+{
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  const a: Auth = { from: "0x" + "12".repeat(20), to: PAY_TO, value: 20_000n, validAfter: now - 60n, validBefore: now + 300n, nonce: "0x" + "34".repeat(32) };
+  const want = { ...a, payTo: PAY_TO };
+  const base = twaInput(a).toLowerCase();
+  const sel = toFunctionSelector("transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,bytes)");
+  const head = base.slice(10, 10 + 64 * 6); // the six authorization words
+  const w = (n: bigint) => n.toString(16).padStart(64, "0");
+  const sigA = "aa".repeat(65).padEnd(64 * 3, "0");
+  const sigB = "bb".repeat(65).padEnd(64 * 3, "0");
+  const normal = (sel + head + w(0xe0n) + w(65n) + sigA) as Hex;
+  // The signature offset skips the first copy and points into appended data.
+  // The six parameters are static words at fixed positions, so what we decode
+  // is what USDC executes: accepted (and only paid if the receipt succeeds).
+  const shifted = (sel + head + w(0xe0n + 0x80n) + w(65n) + sigA + w(65n) + sigB) as Hex;
+  assert(isExactAuthorizationCall({ to: USDC_ADDRESS, input: normal }, want), "bytes variant, normal encoding: accepted");
+  assert(isExactAuthorizationCall({ to: USDC_ADDRESS, input: shifted }, want), "bytes variant, signature offset into appended data: accepted (same six parameters)");
+  assert(!isExactAuthorizationCall({ to: USDC_ADDRESS, input: (sel + head + w(0xfffffn)) as Hex }, want), "bytes variant, signature offset out of range: refused");
+  assert(!isExactAuthorizationCall({ to: USDC_ADDRESS, input: base.slice(0, base.length - 64 * 4) as Hex }, want), "truncated calldata (nonce cut): refused");
+  // Dirty upper 12 bytes in the `from` word: the decoder keeps the low 20
+  // bytes, as USDC's ABI v1 decoder (Solidity 0.6.12) does, so both read the
+  // same payer. A decoder that reverted instead would leave no success receipt.
+  const dirty = (base.slice(0, 10) + "ff".repeat(12) + base.slice(10 + 24)) as Hex;
+  assert(isExactAuthorizationCall({ to: USDC_ADDRESS, input: dirty }, want), "dirty upper bits in the from word: read as the same payer, as USDC does");
+  const otherPayer = (base.slice(0, 10) + "00".repeat(12) + "56".repeat(20) + base.slice(10 + 64)) as Hex;
+  assert(!isExactAuthorizationCall({ to: USDC_ADDRESS, input: otherPayer }, want), "another payer in the from word: refused");
+  assert(isExactAuthorizationCall({ to: USDC_ADDRESS.toUpperCase().replace("0X", "0x"), input: base }, want), "tx.to in another letter case: accepted");
+  assert(!isExactAuthorizationCall({ to: null, input: base }, want), "contract creation (tx.to null): refused");
+}
+
 console.log("S. Subrequests per invocation, worst cases, production polling (4 attempts)");
 {
   await presign(IMAGE_PRICE, 5);

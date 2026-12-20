@@ -3,13 +3,14 @@
 // attempt may be recorded. Also: the fetch the tools see is disabled.
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { check, done, here, initialized, startClient, tmpDir } from "./_support.js";
 
 const dir = await tmpDir();
 await writeFile(path.join(dir, "a.csv"), "a,b\n1,2\n");
 await writeFile(path.join(dir, "a.txt"), "hello world\nsecond line\n");
 
-const c = startClient(["--offline", "--root", dir], { nodeArgs: ["--import", path.join(here, "net-spy.mjs")] });
+const c = startClient(["--offline", "--root", dir], { nodeArgs: ["--import", pathToFileURL(path.join(here, "net-spy.mjs")).href] });
 await initialized(c);
 
 const list = await c.call("tools/list");

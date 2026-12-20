@@ -138,8 +138,11 @@ export const docFindTool: McpTool = {
         about: a.about,
         results,
         looked_at: { pages: pages.length, passages: passages.length, judged: candidates.length },
-        ...(candidates.length === 0 ? { note: "No passage shares words with the query; try other wording." } : {}),
-        ...(judged.failed ? { note: `${judged.failed} passages could not be judged and are ranked by keywords only.` } : {}),
+        ...(candidates.length === 0
+          ? { note: "No passage shares words with the query; try other wording." }
+          : judged.failed
+            ? { note: `${judged.failed} passages could not be judged and are ranked by keywords only.` }
+            : {}),
       },
       null,
       2

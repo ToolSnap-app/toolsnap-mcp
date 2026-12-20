@@ -1085,13 +1085,13 @@ export async function extractPDFText(buffer: ArrayBuffer, pages: number[] | null
 export const pdfTextExtractTool: McpTool = {
   name: "pdf_text_extract",
   description:
-    "Free, read-only. Extract plain text from a PDF given as a URL (max 20 MB) or inline base64 (max 5 MB), one of the two. Returns text, cut at maxChars with a marker; `pages` limits it to a page range and labels each page. Text-layer PDFs only: scans return little or nothing (no OCR). Layout and tables are not preserved. Fails if the URL serves HTML, not a PDF.",
+    "Free, read-only. Extract plain text from a PDF given as a URL (max 20 MB) or inline base64 (max 5 MB), one of the two. Returns text, cut at maxChars with a marker. Text-layer PDFs only: scans return little or nothing (no OCR). Layout and tables are not preserved. Fails if the URL serves HTML, not a PDF.",
   inputSchema: {
     type: "object",
     properties: {
       url: { type: "string", description: "Direct link to the .pdf file, not a viewer page. Not with data." },
       data: { type: "string", description: "Base64 PDF, max 5 MB decoded. Not with url." },
-      pages: { type: "string", description: 'Pages to extract, 1-based: "12-14" or "3,7,10-12". Each page is headed "[Page N]". Default: whole document, no page markers.' },
+      pages: { type: "string", description: 'e.g. "12-14" or "3,7". Each page headed [Page N]. Default: all.' },
       maxChars: { type: "number", description: `Output cap, chars. Default ${DEFAULT_MAX_CHARS}, max ${HARD_MAX_CHARS}.` },
       headers: HEADERS_SCHEMA_PROPERTY,
     },

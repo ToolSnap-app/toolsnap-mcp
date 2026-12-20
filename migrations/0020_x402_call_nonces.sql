@@ -47,3 +47,18 @@ CREATE TABLE IF NOT EXISTS x402_call_nonces (
 -- historial del pagador (las filas leídas son el presupuesto escaso de D1).
 CREATE INDEX IF NOT EXISTS idx_x402_call_nonces_in_flight
   ON x402_call_nonces (payer, created_at) WHERE resolved = 0;
+
+-- Abono de depósitos x402, uno por (pagador, nonce) (revisión de la PR #181,
+-- decisión 10). El abono inserta aquí en la misma transacción (batch de D1)
+-- que suma el saldo y escribe el ledger: si la fila ya existe, la transacción
+-- entera se deshace y no se abona dos veces, venga el segundo intento de una
+-- repetición, de una conciliación a mano o de un futuro cron.
+CREATE TABLE IF NOT EXISTS x402_deposit_credits (
+  payer        TEXT    NOT NULL,   -- authorization.from, minúsculas
+  nonce        TEXT    NOT NULL,   -- authorization.nonce, minúsculas
+  credited_to  TEXT    NOT NULL,   -- dirección o cuenta abonada (credit_to)
+  amount_micro INTEGER NOT NULL,
+  tx_hash      TEXT    NOT NULL,   -- transacción que nos pagó (comprobada en cadena)
+  created_at   INTEGER NOT NULL,
+  PRIMARY KEY (payer, nonce)
+) WITHOUT ROWID;

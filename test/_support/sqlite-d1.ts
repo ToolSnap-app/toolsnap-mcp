@@ -39,6 +39,8 @@ export function makeSqliteD1(): SqliteD1 {
 
   function statement(sql: string, args: unknown[] = []) {
     const stmt = {
+      __sql: sql,
+      __args: args,
       bind: (...a: unknown[]) => statement(sql, a),
       async run() {
         guard(sql);
@@ -65,10 +67,22 @@ export function makeSqliteD1(): SqliteD1 {
 
   state.db = {
     prepare: (sql: string) => statement(sql),
-    async batch(stmts: Array<{ run: () => Promise<unknown> }>) {
-      const out = [];
-      for (const s of stmts) out.push(await s.run());
-      return out;
+    // Like D1: a batch is one transaction; any failing statement rolls back
+    // the whole sequence. Runs synchronously, so nothing interleaves with it.
+    async batch(stmts: Array<{ __sql: string; __args: unknown[] }>) {
+      for (const st of stmts) guard(st.__sql);
+      sqlite.exec("BEGIN");
+      try {
+        const out = stmts.map((st) => {
+          const r = sqlite.prepare(st.__sql).run(...norm(st.__args));
+          return { success: true, results: [], meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
+        });
+        sqlite.exec("COMMIT");
+        return out;
+      } catch (err) {
+        sqlite.exec("ROLLBACK");
+        throw err;
+      }
     },
     async exec(sql: string) {
       guard(sql);

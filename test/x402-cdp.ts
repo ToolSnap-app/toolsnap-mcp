@@ -55,9 +55,10 @@ let verifyReplies: CdpReply[] = [];
 let settleReplies: CdpReply[] = [];
 let rawTxSent = 0;
 
-function rpcResult(method: string): unknown {
+function rpcResult(method: string, params?: any[]): unknown {
   switch (method) {
-    case "eth_call": return "0x" + (10n ** 12n).toString(16).padStart(64, "0"); // balanceOf: 1,000,000 USDC
+    case "eth_call": // authorizationState(address,bytes32): never used; balanceOf: 1,000,000 USDC
+      return params?.[0]?.data?.startsWith("0xe94a0102") ? "0x" + "0".repeat(64) : "0x" + (10n ** 12n).toString(16).padStart(64, "0");
     case "eth_chainId": return "0x2105";
     case "eth_getTransactionCount": return "0x0";
     case "eth_estimateGas": return "0x186a0";
@@ -65,6 +66,10 @@ function rpcResult(method: string): unknown {
     case "eth_gasPrice": return "0x2";
     case "eth_getBlockByNumber": return { number: "0x1", baseFeePerGas: "0x1", hash: "0x" + "11".repeat(32), timestamp: "0x1" };
     case "eth_sendRawTransaction": rawTxSent++; return "0x" + "cd".repeat(32);
+    // Settlement is confirmed on-chain now; this mock models no blocks, so a
+    // submitted tx is "not mined yet" (null receipt, nonce unused): the result
+    // goes out marked pending. test/x402-call-nonce.ts models the chain.
+    case "eth_getTransactionReceipt": return null;
     default: throw new Error(`unmocked RPC ${method}`);
   }
 }
@@ -77,7 +82,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   calls.push({ url, body, headers: req.headers });
 
   if (url === RPC_URL) {
-    const one = (m: { id: number; method: string }) => ({ jsonrpc: "2.0", id: m.id, result: rpcResult(m.method) });
+    const one = (m: { id: number; method: string; params?: any[] }) => ({ jsonrpc: "2.0", id: m.id, result: rpcResult(m.method, m.params) });
     return new Response(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)), { headers: { "content-type": "application/json" } });
   }
   if (url === `${CDP}/verify` || url === `${CDP}/settle`) {

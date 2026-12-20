@@ -482,6 +482,8 @@ export function buildPaymentRequiredResponse(
         },
       },
     ],
+    parallel_calls:
+      "Pay-per-call runs one paid call per wallet at a time (tools with a real per-call cost). For parallel calls, deposit once with account_deposit and spend from the prepaid balance.",
     fiat: {
       checkout: "https://mcp.toolsnap.app/checkout",
       how: "No crypto? Buy credits with a card and get an API key — send it as an Authorization: Bearer header, or embed it in the URL as /mcp/<key> if your client can't send custom headers.",
@@ -498,7 +500,7 @@ export function buildPaymentRequiredResponse(
   // second text block carries the actionable next steps in prose.
   const message =
     reason ??
-    `Payment required: $${config.priceUSDC} USDC on Base per call to ${config.resource}. No x402 wallet? Call the free wallet_setup tool. Prefer a card? Buy credits at https://mcp.toolsnap.app/checkout and send the API key as Authorization: Bearer. Most other tools in this catalog are free.`;
+    `Payment required: $${config.priceUSDC} USDC on Base per call to ${config.resource}. Pay-per-call runs one paid call per wallet at a time; for parallel calls, deposit once with account_deposit and pay from the prepaid balance (also cheaper). No x402 wallet? Call the free wallet_setup tool. Prefer a card? Buy credits at https://mcp.toolsnap.app/checkout and send the API key as Authorization: Bearer. Most other tools in this catalog are free.`;
 
   return {
     jsonrpc: "2.0",
@@ -534,7 +536,8 @@ export function isPaymentRequiredResult(rpc: unknown): boolean {
  *  4. Assert value >= PRICE_MICRO_USDC.
  *  5. Assert now within [validAfter, validBefore].
  *  6. Anti-replay: check nonce not already in KV.
- *  7. Balance guard: USDC balanceOf(from) >= value (via RPC).
+ *  7. Balance guard: USDC balanceOf(from) >= value, and the nonce not yet used
+ *     or canceled on-chain (authorizationState), in one batched RPC request.
  *
  * Does NOT write the nonce to KV (settlement does that).
  */
@@ -696,19 +699,38 @@ export async function verifyPayment(
     };
   }
 
-  // --- 7. Balance guard: RPC call ---
+  // --- 7. Balance guard + on-chain nonce state: one batched RPC request ---
+  // authorizationState(from, nonce) already true means the nonce was used (or
+  // canceled) by ANOTHER authorization: EIP-3009 does not bind a nonce to a
+  // recipient or amount, so the payer could have spent it on a transfer to
+  // itself. Such an authorization can never pay us (review of PR #181, N1).
   try {
     const publicClient = createPublicClient({
       chain: base,
-      transport: http(env.BASE_RPC_URL),
+      transport: http(env.BASE_RPC_URL, { batch: true }),
     });
 
-    const balance = await publicClient.readContract({
-      address: USDC_ADDRESS,
-      abi: EIP3009_ABI,
-      functionName: "balanceOf",
-      args: [getAddress(from) as Address],
-    });
+    const [balance, nonceUsed] = await Promise.all([
+      publicClient.readContract({
+        address: USDC_ADDRESS,
+        abi: EIP3009_ABI,
+        functionName: "balanceOf",
+        args: [getAddress(from) as Address],
+      }),
+      publicClient.readContract({
+        address: USDC_ADDRESS,
+        abi: EIP3009_ABI,
+        functionName: "authorizationState",
+        args: [getAddress(from) as Address, nonce as Hex],
+      }),
+    ]);
+
+    if (nonceUsed) {
+      return {
+        ok: false,
+        reason: "Authorization nonce already used or canceled on-chain. Sign a new authorization (new nonce).",
+      };
+    }
 
     if ((balance as bigint) < valueBigInt) {
       return {
@@ -719,7 +741,7 @@ export async function verifyPayment(
   } catch (err) {
     return {
       ok: false,
-      reason: `Balance check RPC error: ${err instanceof Error ? err.message : String(err)}`,
+      reason: `Balance/nonce check RPC error: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
 

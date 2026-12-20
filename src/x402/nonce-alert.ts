@@ -55,38 +55,66 @@ export function alertNonceNotRecorded(
   return true;
 }
 
-export interface DepositUnconfirmedInfo {
+export interface PaymentUnresolvedInfo {
+  kind: "deposit" | "pay_per_call";
+  /** pay_per_call: the tool whose result was withheld. */
+  tool?: string;
   payer: string;
   amountMicro: string;
   nonce: string;
+  /** A transaction we (or CDP) submitted for this authorization, if any. */
   txHash: string | null;
   reason: string;
 }
 
+const PAY_PER_CALL_ALERT_MIN_INTERVAL_MS = 10 * 60 * 1000;
+let lastPayPerCallAlertAt = 0;
+
+/** Test hook. */
+export function resetPaymentAlertThrottle(): void {
+  lastPayPerCallAlertAt = 0;
+}
+
 /**
- * Page for a deposit that could not be confirmed on-chain (RPC down, or our
- * transfer not mined yet): the balance was NOT credited and someone has to
- * look the transfer up and credit it by hand if it landed. Not throttled:
- * deposits are rare and each one is money owed. Never throws.
+ * Page for a payment the chain could not settle either way (review of PR
+ * #181, decision 9): a deposit with a transaction sent and no credit, or a
+ * paid call whose result was withheld because the payment is unresolved.
+ * Someone has to look the nonce up on Basescan: if a transaction moved the
+ * authorized amount from the payer to us, credit or refund by hand.
+ *
+ * Deposits are never throttled: each is money possibly owed, and they are
+ * rare. Pay-per-call pages at most once per 10 min per isolate: a payer that
+ * cancels its own authorizations could otherwise flood the pager (each try
+ * costs it gas and is limited to one call in flight). Never throws.
  */
-export function alertDepositUnconfirmed(
+export function alertPaymentUnresolved(
   env: TelegramEnv,
   ctx: Pick<ExecutionContext, "waitUntil">,
-  info: DepositUnconfirmedInfo
-): void {
+  info: PaymentUnresolvedInfo,
+  now: number = Date.now()
+): boolean {
+  if (info.kind === "pay_per_call") {
+    if (now - lastPayPerCallAlertAt < PAY_PER_CALL_ALERT_MIN_INTERVAL_MS) return false;
+    lastPayPerCallAlertAt = now;
+  }
   const text = [
-    "⚠️ *x402: depósito sin confirmar, saldo NO abonado*",
+    info.kind === "deposit"
+      ? "⚠️ *x402: depósito sin abonar*"
+      : `⚠️ *x402: pago sin resolver, resultado retenido* (${info.tool ?? "?"})`,
     `payer: \`${info.payer}\``,
     `importe: ${Number(info.amountMicro) / 1_000_000} USDC`,
     `tx: \`${info.txHash ?? "(ninguna enviada por nosotros)"}\``,
     `nonce: \`${info.nonce}\``,
     `motivo: ${info.reason.slice(0, 200)}`,
-    "Mirar en Basescan si la transferencia entró (evento AuthorizationUsed) y, si entró, abonar a mano. El nonce está reservado: no se abonará dos veces.",
+    info.kind === "deposit"
+      ? "Mirar en Basescan la transacción con AuthorizationUsed(payer, nonce): si lleva un Transfer del payer a nuestra dirección por el importe, abonar a mano (el nonce está reservado: no se abonará dos veces). Consulta de conciliación en la PR #181."
+      : "Mirar en Basescan la transacción con AuthorizationUsed(payer, nonce): si nos pagó, el cliente pagó sin recibir el resultado. Avisos de este tipo, como mucho uno cada 10 min.",
   ].join("\n");
   ctx.waitUntil(
     sendTelegram(env, text).catch((err) => {
-      console.warn("deposit alert failed:", err instanceof Error ? err.message : String(err));
+      console.warn("payment alert failed:", err instanceof Error ? err.message : String(err));
       return false;
     })
   );
+  return true;
 }

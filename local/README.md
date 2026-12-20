@@ -67,14 +67,17 @@ Limits, with the API key and with the wallet alike:
   With an API key, each call first reserves its list price (from the server's
   free `pricing` tool) against this limit, before anything is sent, so calls
   made at once cannot pass it together; the reservation is then replaced by
-  what the server reports it charged. A tool with no known price (missing
-  from the list, or the list could not be read) reserves the per-call limit.
+  what the server reports it charged, and given back whole when the call is
+  not charged (an error, a network failure, a timeout). The list names the
+  paid tools: a tool it does not name is free and reserves nothing. Only while
+  the list cannot be read does every call reserve the per-call limit.
 - With an API key, the media tools priced by their arguments
   (`image_generate`, `image_upscale`, `audio_transcribe`, `text_to_speech`,
   `video_generate`) are refused here: the server would charge whatever the
   arguments cost, so no local limit can bound one call. Use them with a
   prepaid wallet balance (`TOOLSNAP_PREPAID=1`, where each call carries a
-  maximum), or connect to ToolSnap's server directly.
+  maximum, here the per-call limit: the list price is only a default quote),
+  or connect to ToolSnap's server directly.
 
 ToolSnap's credential files are never read by the tools, with any option
 (`--allow-hidden` included): `~/.toolsnap/` and `~/.config/toolsnap/`. A

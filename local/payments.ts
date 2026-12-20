@@ -94,7 +94,7 @@ const refusal = (text: string): RpcResponse => ({ result: { content: [{ type: "t
 
 export class Payer {
   private wallet: Promise<Wallet | null> | null = null;
-  private prices: Promise<PriceList> | null = null;
+  private prices: Promise<PriceList | null> | null = null;
   private deposited = false;
   /** Spent (or authorized) this session, micro-USDC. */
   spentMicro = 0n;
@@ -116,18 +116,22 @@ export class Payer {
     return null;
   }
 
-  /** The tool's price: a number for a paid tool, 0n for a free one, null when unknown (not in the list, or no list). */
+  /**
+   * The tool's price: a number for a paid tool; 0n for any other tool when
+   * the list loaded (it enumerates the paid ones, so what is missing is free);
+   * null only when the list could not be read.
+   */
   private async listPrice(tool: string): Promise<bigint | null> {
     if (!this.prices) {
       this.prices = this.cfg.listPrices().catch((err) => {
         this.cfg.log(`could not read ToolSnap's price list (${err instanceof Error ? err.message : String(err)}); every call counts as the per-call limit until it can`);
         this.prices = null;
-        return { paid: new Map<string, bigint>(), free: new Set<string>() };
+        return null;
       });
     }
     const list = await this.prices;
-    if (list.free.has(tool)) return 0n;
-    return list.paid.get(tool) ?? null;
+    if (!list) return null;
+    return list.paid.get(tool) ?? 0n;
   }
 
   /** Loads the wallet module only if a key exists. Never twice, never with an API key. */
@@ -167,10 +171,16 @@ export class Payer {
     // sent, synchronously, so calls in parallel cannot pass the cap together.
     let reserved = 0n;
     let known = true;
+    let dynamicPrepaid = false;
     if (balanceMode) {
       const price = await this.listPrice(tool);
       if (price === null) known = false;
-      const toReserve = price ?? this.cfg.maxPriceMicro;
+      // A tool priced by its arguments, paid from a prepaid balance: the
+      // authorization carries the per-call limit as its maximum (the list
+      // price is only a default quote), and the charge settles it after.
+      dynamicPrepaid = !this.cfg.apiKey && DYNAMIC_PRICE_TOOLS.has(tool);
+      const toReserve = dynamicPrepaid ? this.cfg.maxPriceMicro : (price ?? this.cfg.maxPriceMicro);
+      if (dynamicPrepaid) known = false;
       if (toReserve > 0n) {
         const why = this.overCap(toReserve, tool, known);
         if (why) return refusal(why);
@@ -184,11 +194,19 @@ export class Payer {
       const w = await this.getWallet();
       if (w) meta = { "x402/prepaid-spend": await w.signSpend(tool, reserved) };
     }
-    // If send throws, the body may have reached the server: the reservation stays.
-    const resp = await send(meta);
+    let resp: RpcResponse;
+    try {
+      resp = await send(meta);
+    } catch (err) {
+      // Network error or timeout: no answer, so nothing was charged on the
+      // account rail (the server debits and refunds within the call).
+      this.spentMicro -= reserved;
+      throw err;
+    }
     const pr = paymentRequired(resp);
     if (!pr) {
-      this.settle(resp, reserved, known);
+      // Silent about the charge: a known price, or the maximum a dynamic prepaid call authorized, stays counted.
+      this.settle(resp, reserved, known || dynamicPrepaid);
       return resp;
     }
     // Asked to pay: nothing was charged on the balance.

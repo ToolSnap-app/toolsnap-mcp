@@ -362,7 +362,7 @@ async function payServer(opts: { pricing: "ok" | "down"; charge?: string; mode: 
     const name = b.params.name;
     if (name === "pricing") {
       if (opts.pricing === "down") return rpcResult(b.id, { isError: true, content: [{ type: "text", text: "down" }] });
-      return rpcResult(b.id, { content: [{ type: "text", text: JSON.stringify({ tools: [{ name: "paid_tool", tier: "paid", prepaid_price_usdc: 0.1 }, { name: "video_generate", tier: "paid", prepaid_price_usdc: 0.05 }, { name: "fetch_extract", tier: "free" }] }) }] });
+      return rpcResult(b.id, { content: [{ type: "text", text: JSON.stringify({ tools: [{ name: "paid_tool", tier: "paid", prepaid_price_usdc: 0.1 }, { name: "video_generate", tier: "paid", prepaid_price_usdc: 0.05 }, { name: "doc_ask", tier: "paid", prepaid_price_usdc: 0.015 }, { name: "fetch_extract", tier: "free" }] }) }] });
     }
     await new Promise((r) => setTimeout(r, 100));
     if (opts.mode === "key") {
@@ -393,15 +393,30 @@ const thirty = (s: ReturnType<typeof inProcess>, name: string, parallel: boolean
   const r = await thirty(s, "paid_tool", false);
   check(srv.charged() <= 1.0 + 1e-9, `pricing down, 30 calls at 0.10 in series: the server charged ${srv.charged().toFixed(2)} (cap 1.00)`);
   check(/no known price/.test(r.at(-1)!.text), "past the cap, the refusal says the price was unknown and counted as the per-call limit");
-  check((await s.call("fetch_extract", { url: "https://example.com" })).isError, "with no price list, even a tool the server would not charge counts once the cap is reached");
+  check((await s.call("fetch_extract", { url: "https://example.com" })).isError, "with no price list, even a tool the server would not charge counts once the cap is reached (only while the list is unavailable)");
   await srv.fake.close();
-  const srv2 = await payServer({ pricing: "ok", mode: "key" });
+  // Final pass, 1: a loaded list enumerates the paid tools; what it does not list is free.
+  const srv2 = await payServer({ pricing: "ok", mode: "key", charge: "0" });
   const s2 = keyed(srv2.fake.url);
-  await thirty(s2, "not_in_the_list", false);
-  check(srv2.charged() <= 1.0 + 1e-9, `a tool missing from the list, 30 calls: ${srv2.charged().toFixed(2)} charged`);
-  const free = await s2.call("fetch_extract", { url: "https://example.com" });
-  check(!free.isError, "a tool the list marks free still runs past the cap");
+  const freeRuns = await thirty(s2, "link_check", false);
+  check(freeRuns.every((r) => !r.isError) && s2.payer.spentMicro === 0n, "list loaded: a tool it does not list (link_check) is free, reserves nothing and runs 30 times");
   await srv2.fake.close();
+  const srv3 = await payServer({ pricing: "ok", mode: "key" });
+  const s3 = keyed(srv3.fake.url);
+  const seenAt: bigint[] = [];
+  const origSend = s3.payer.call.bind(s3.payer);
+  s3.payer.call = async (send, tool) => origSend(async (m) => (seenAt.push(s3.payer.spentMicro), send(m)), tool);
+  await s3.call("doc_ask", { question: "q", pages: [{ page: 1, text: "t" }] });
+  check(seenAt[0] === 15_000n, `a tool the list prices (doc_ask, 0.015) reserves exactly its price before it is sent (${seenAt[0]})`);
+  for (let i = 0; i < 40; i++) await s3.call("link_check", { url: "https://example.com" });
+  check(!(await s3.call("link_check", { url: "https://example.com" })).isError, "free tools keep running past many calls");
+  await srv3.fake.close();
+  // Final pass, 1: a call that never gets an answer gives its reservation back.
+  const dropper = await startFake((b) => basics(b) ?? (b.params.name === "pricing" ? rpcResult(b.id, { content: [{ type: "text", text: JSON.stringify({ tools: [{ name: "paid_tool", tier: "paid", prepaid_price_usdc: 0.1 }] }) }] }) : "drop"));
+  const sd = keyed(dropper.url);
+  for (let i = 0; i < 20; i++) await sd.call("paid_tool");
+  check(sd.payer.spentMicro === 0n, `20 calls cut by the network: every reservation given back (spent ${sd.payer.spentMicro})`);
+  await dropper.close();
 }
 {
   console.log("\n[B] in parallel");
@@ -429,6 +444,26 @@ const thirty = (s: ReturnType<typeof inProcess>, name: string, parallel: boolean
     check(/priced by its arguments/.test(r[0].text) && /TOOLSNAP_PREPAID=1/.test(viaUse.text), "the refusal explains why and how to use it");
     await srv.fake.close();
   }
+}
+{
+  console.log("\n[C2] dynamic prices with a prepaid balance (final pass, 2)");
+  // Quote 0.05, the arguments cost 0.08, the per-call limit is 0.10: it must run, authorized up to 0.10, counted 0.08.
+  let maxSeen = "";
+  const fake = await startFake((b) => {
+    const base = basics(b);
+    if (base) return base;
+    if (b.params.name === "pricing") return rpcResult(b.id, { content: [{ type: "text", text: JSON.stringify({ tools: [{ name: "video_generate", tier: "paid", prepaid_price_usdc: 0.05 }] }) }] });
+    const auth = b.params._meta?.["x402/prepaid-spend"]?.authorization;
+    maxSeen = auth?.maxAmount ?? "";
+    if (!auth || BigInt(auth.maxAmount) < 80_000n) return rpcResult(b.id, { isError: true, content: [{ type: "text", text: "maxAmount below the price" }] });
+    return rpcResult(b.id, { content: [{ type: "text", text: "video ready" }], _meta: { "x402/payment-response": { success: true, charged_usdc: "0.08" } } });
+  });
+  const remote = new Remote({ url: fake.url, version: "test", fetch });
+  const s = inProcess(fake.url, { prepaid: true, listPrices: async () => parsePriceList(await remote.callTool("pricing", {})) });
+  const r = await s.call("video_generate", { prompt: "x" });
+  check(!r.isError && maxSeen === "100000", `prepaid video_generate costing 0.08 over a 0.05 quote: runs, authorized up to the 0.10 limit (maxAmount ${maxSeen})`);
+  check(s.payer.spentMicro === 80_000n, `the session counts what was charged, 0.08 (${s.payer.spentMicro})`);
+  await fake.close();
 }
 {
   console.log("\n[D] memory with documents at once");

@@ -9,7 +9,8 @@ import { basics, rpcResult, startFake, startRemote } from "./_remote.js";
 import { Payer, usdcToMicro } from "../payments.js";
 import { Remote } from "../remote.js";
 import { createServer } from "../server.js";
-import { PAY_ASSET, TOOLSNAP_PAY_TO } from "../x402-fixed.js";
+import { ALLOWED_PAY_TO, PAY_ASSET, UNKNOWN_PAY_TO } from "../x402-fixed.js";
+import { TEST_PAY_TO } from "./_remote.js";
 
 const WALLET = "0x" + "4".repeat(64); // throwaway test key
 const walletModule = path.resolve(here, "../wallet.ts");
@@ -24,7 +25,7 @@ function inProcess(url: string, cfg: Partial<ConstructorParameters<typeof Payer>
     maxSessionMicro: usdcToMicro("1.00"),
     apiKey: false,
     walletEnabled: true,
-    payTo: TOOLSNAP_PAY_TO,
+    allowedPayTo: [TEST_PAY_TO],
     prepaid: false,
     autoDepositMicro: 0n,
     walletKey: () => WALLET,
@@ -52,7 +53,7 @@ function inProcess(url: string, cfg: Partial<ConstructorParameters<typeof Payer>
 }
 
 const tx = (a: Record<string, unknown>) => ({ result: { isError: true, content: [{ type: "text", text: "pay" }], structuredContent: { x402Version: 2, accepts: [a] } } });
-const good = { scheme: "exact", network: "eip155:8453", asset: PAY_ASSET, payTo: TOOLSNAP_PAY_TO, extra: { name: "USD Coin", version: "2" } };
+const good = { scheme: "exact", network: "eip155:8453", asset: PAY_ASSET, payTo: TEST_PAY_TO, extra: { name: "USD Coin", version: "2" } };
 
 // --- 1. The wallet signs only what is fixed ---------------------------------
 {
@@ -84,12 +85,19 @@ const good = { scheme: "exact", network: "eip155:8453", asset: PAY_ASSET, payTo:
   check(signed.length === 0, `25 requests with another recipient, token, network, domain or scheme: 0 signatures (${signed.length})`);
   ask = evil[0];
   const r = await s.call("any_tool");
-  check(/Not paid: .*recipient/.test(r.text), "the answer says why it was not paid");
+  check(r.text.includes(UNKNOWN_PAY_TO), "a payTo outside the list: the answer says to update the companion");
+  ask = { ...good, payTo: TEST_PAY_TO.toUpperCase().replace("0X", "0x"), amount: "10000" };
+  await inProcess(fake.url).call("any_tool");
+  check(signed.length === 1, "the list is compared without case");
+  ask = { ...good, amount: "10000" };
+  const prod = await inProcess(fake.url, { allowedPayTo: ALLOWED_PAY_TO }).call("any_tool");
+  check(signed.length === 1 && prod.text.includes(UNKNOWN_PAY_TO), `with this version's own list (${ALLOWED_PAY_TO.length} addresses, pending) nothing is signed`);
+  signed.length = 0;
 
   ask = { ...good, amount: "100000", maxTimeoutSeconds: 315360000 };
   const r1 = await s.call("any_tool");
   const a = signed[0]?.payload?.authorization;
-  check(!r1.isError && signed.length === 1 && a.to === TOOLSNAP_PAY_TO, "a request for Base USDC to ToolSnap's address is signed");
+  check(!r1.isError && signed.length === 1 && a.to === TEST_PAY_TO, "a request for Base USDC to a listed address is signed");
   check(a && Number(a.validBefore) - Number(a.validAfter) <= 610, `validity at most 600 s even when the server asks for 10 years (${a ? Number(a.validBefore) - Number(a.validAfter) : "?"} s)`);
   const signer = await recoverTypedDataAddress({
     domain: { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: PAY_ASSET },

@@ -7,7 +7,7 @@ import path from "node:path";
 import { Payer, usdcToMicro } from "../payments.js";
 import { Remote } from "../remote.js";
 import { createServer } from "../server.js";
-import { TOOLSNAP_PAY_TO } from "../x402-fixed.js";
+import { TEST_PAY_TO } from "./_remote.js";
 import { repo } from "./_support.js";
 
 const [url, root] = process.argv.slice(2);
@@ -17,7 +17,7 @@ const payer = new Payer({
   maxSessionMicro: usdcToMicro("1.00"),
   apiKey: false,
   walletEnabled: true,
-  payTo: TOOLSNAP_PAY_TO,
+  allowedPayTo: [TEST_PAY_TO],
   prepaid: false,
   autoDepositMicro: 0n,
   walletKey: () => process.env.TEST_WALLET_KEY ?? null,

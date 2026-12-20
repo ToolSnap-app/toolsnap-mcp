@@ -12,13 +12,16 @@ export interface Seen {
 }
 
 export const PRICE_MICRO = "10000";
-/** What the real server asks: Base, USDC, ToolSnap's address. */
+/** A payment address used only by the tests, injected into the companion's allow list. */
+export const TEST_PAY_TO = "0x1111111111111111111111111111111111111111";
+
+/** What the real server asks: Base, USDC, a payTo (here the test address). */
 export const ACCEPT = {
   scheme: "exact",
   network: "eip155:8453",
   amount: PRICE_MICRO,
   asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-  payTo: "0xd5F96b537A05f196091502bCde038C572f88efba",
+  payTo: TEST_PAY_TO,
   maxTimeoutSeconds: 300,
   extra: { name: "USD Coin", version: "2" },
 };

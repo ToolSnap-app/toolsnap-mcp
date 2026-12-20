@@ -12,10 +12,27 @@ export const PAY_ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const PAY_DOMAIN_NAME = "USD Coin";
 export const PAY_DOMAIN_VERSION = "2";
 /**
- * ToolSnap's public payment address: the payTo of the server's own payment
- * requests. A person may replace it with TOOLSNAP_PAY_TO; the server cannot.
+ * The payment addresses this companion version recognises (compared without
+ * case). A 402 whose payTo is not here is never signed. A person may replace
+ * the list with TOOLSNAP_PAY_TO (comma-separated); the server cannot.
+ *
+ * TODO(orquestador): the production address is pending Unai's decision (the
+ * payTo is about to move to another wallet). While this list is empty the
+ * wallet pays nothing, and local/release-check.mjs refuses to let the
+ * publication bundle be built (prepublishOnly).
  */
-export const TOOLSNAP_PAY_TO = "0xd5F96b537A05f196091502bCde038C572f88efba";
+export const ALLOWED_PAY_TO: readonly string[] = [];
+
+/** The message for a payTo outside the list. */
+export const UNKNOWN_PAY_TO = "this companion version does not recognise the payment address; update with npx -y toolsnap@latest";
+
+/** Parses TOOLSNAP_PAY_TO: comma-separated 0x addresses. Throws on anything else. */
+export function parsePayToList(raw: string): string[] {
+  const list = raw.split(",").map((x) => x.trim()).filter(Boolean);
+  for (const a of list) if (!/^0x[0-9a-fA-F]{40}$/.test(a)) throw new Error(`TOOLSNAP_PAY_TO: not an address: ${a}`);
+  if (!list.length) throw new Error("TOOLSNAP_PAY_TO is empty.");
+  return list;
+}
 /** Longest validity of a payment authorization. */
 export const PAY_MAX_VALID_SECONDS = 600;
 
@@ -32,11 +49,13 @@ export interface AcceptLike {
 const same = (a: unknown, b: string) => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
 
 /** Null when the request is one the wallet may sign; otherwise why not. */
-export function rejectAccept(a: AcceptLike, payTo: string): string | null {
+export function rejectAccept(a: AcceptLike, allowedPayTo: readonly string[]): string | null {
+  if (typeof a.payTo !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(a.payTo) || !allowedPayTo.some((x) => same(a.payTo, x))) {
+    return `${UNKNOWN_PAY_TO} (payTo ${String(a.payTo)})`;
+  }
   if (a.scheme !== undefined && a.scheme !== "exact") return `scheme ${String(a.scheme)} instead of exact`;
   if (!same(a.network, PAY_NETWORK)) return `network ${String(a.network)} instead of Base (${PAY_NETWORK})`;
   if (!same(a.asset, PAY_ASSET)) return `token ${String(a.asset)} instead of USDC on Base`;
-  if (!same(a.payTo, payTo)) return `recipient ${String(a.payTo)} instead of ToolSnap's ${payTo}`;
   const extra = (a.extra ?? {}) as { name?: unknown; version?: unknown };
   if (extra.name !== undefined && extra.name !== PAY_DOMAIN_NAME) return `signing domain ${String(extra.name)} instead of ${PAY_DOMAIN_NAME}`;
   if (extra.version !== undefined && extra.version !== PAY_DOMAIN_VERSION) return `signing domain version ${String(extra.version)}`;

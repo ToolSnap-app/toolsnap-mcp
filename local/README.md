@@ -45,9 +45,12 @@ In this order:
    or, on macOS, the `toolsnap-agent-wallet` keychain entry (skip it with
    `TOOLSNAP_NO_KEYCHAIN=1`). Used only without an API key, only with the
    default server (it is off when `TOOLSNAP_REMOTE` points elsewhere), and
-   only when a tool asks to be paid. It signs only USDC on Base, to
-   ToolSnap's address (`TOOLSNAP_PAY_TO` replaces it; the server cannot),
-   valid for at most 600 s: the server chooses only the amount. The signing
+   only when a tool asks to be paid. It signs only USDC on Base, valid for
+   at most 600 s, and only to a payment address this version recognises
+   (`ALLOWED_PAY_TO` in `x402-fixed.ts`; `TOOLSNAP_PAY_TO`, comma-separated,
+   replaces the list; the server cannot). Any other address is not signed,
+   and the answer says to update with `npx -y toolsnap@latest`: the server
+   chooses only the amount. The signing
    code is a separate file (`dist/wallet.mjs`) loaded only then: a start
    without a wallet loads no crypto code at all. `TOOLSNAP_PREPAID=1` signs a
    spending authorization for paid tools instead; `TOOLSNAP_AUTO_DEPOSIT_USDC`
@@ -148,6 +151,10 @@ the window.
 npm run build:local   # local/dist/toolsnap.mjs (no runtime dependencies) and local/dist/wallet.mjs
 npm run test:local    # builds, then runs local/test/*.ts (online tests use a simulated server)
 ```
+
+`npm run build:local:release` (and `prepublishOnly`) also runs
+`local/release-check.mjs`, which fails while `ALLOWED_PAY_TO` is empty or the
+bundle was built before it changed.
 
 `local/test/e2e/billing.ts` runs against the real Worker under `wrangler dev`
 with a throwaway key and balance in the local D1; see its header.

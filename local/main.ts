@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { checkRemoteUrl, DEFAULT_REMOTE, Remote } from "./remote.js";
 import { resolveApiKey, resolveWalletKey } from "./credentials.js";
 import { parsePriceList, Payer, usdcToMicro } from "./payments.js";
-import { TOOLSNAP_PAY_TO } from "./x402-fixed.js";
+import { ALLOWED_PAY_TO, parsePayToList } from "./x402-fixed.js";
 import { createServer } from "./server.js";
 import { outDirIsARoot } from "./output.js";
 import { VERSION } from "./version.js";
@@ -128,8 +128,14 @@ async function main(): Promise<void> {
     } catch (err) {
       die(err instanceof Error ? err.message : String(err));
     }
-    const payTo = process.env.TOOLSNAP_PAY_TO?.trim() || TOOLSNAP_PAY_TO;
-    if (!/^0x[0-9a-fA-F]{40}$/.test(payTo)) die(`TOOLSNAP_PAY_TO is not an address: ${payTo}`);
+    let allowedPayTo: readonly string[] = ALLOWED_PAY_TO;
+    if (process.env.TOOLSNAP_PAY_TO?.trim()) {
+      try {
+        allowedPayTo = parsePayToList(process.env.TOOLSNAP_PAY_TO);
+      } catch (err) {
+        die(err instanceof Error ? err.message : String(err));
+      }
+    }
     remote = new Remote({ url: checked.url, version: VERSION, apiKey: key?.value, fetch: realFetch });
     const r = remote;
     // The wallet signs only for the default server (a test or self-hosted
@@ -140,7 +146,7 @@ async function main(): Promise<void> {
       maxSessionMicro,
       apiKey: !!key,
       walletEnabled,
-      payTo,
+      allowedPayTo,
       prepaid: process.env.TOOLSNAP_PREPAID === "1",
       autoDepositMicro,
       walletKey: () => resolveWalletKey(process.env),

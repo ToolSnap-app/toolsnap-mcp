@@ -28,8 +28,8 @@ export interface PaymentConfig {
   apiKey: boolean;
   /** The wallet may sign. False when TOOLSNAP_REMOTE is not the default server. */
   walletEnabled: boolean;
-  /** Recipient the wallet pays (TOOLSNAP_PAY_TO, default ToolSnap's address). */
-  payTo: string;
+  /** Addresses the wallet may pay (TOOLSNAP_PAY_TO, else ALLOWED_PAY_TO). */
+  allowedPayTo: readonly string[];
   /** TOOLSNAP_PREPAID=1: attach a SpendAuthorization to every tool call. */
   prepaid: boolean;
   /** TOOLSNAP_AUTO_DEPOSIT_USDC in micro-USDC; 0 = never deposit. */
@@ -163,14 +163,15 @@ export class Payer {
     if (isDeposit) return this.deposit(resp, accept, send, tool);
 
     if (!this.cfg.walletEnabled) return resp;
-    const bad = rejectAccept(accept, this.cfg.payTo);
-    if (bad) return note(resp, `Not paid: the server asked for a payment the wallet does not sign (${bad}).`);
+    const bad = rejectAccept(accept, this.cfg.allowedPayTo);
+    if (bad) return note(resp, `Not paid: ${bad}.`);
     const amount = BigInt(accept.amount as string);
+    const payTo = accept.payTo as string;
     const why = this.overCap(amount, tool);
     if (why) return note(resp, why.replace("Not run:", "Not paid:"));
     const w = await this.getWallet();
     if (!w) return resp; // no wallet: the server's notice, untouched
-    const payment = await w.signPayment({ amount, payTo: this.cfg.payTo, validSeconds: Number(accept.maxTimeoutSeconds ?? 300) || PAY_MAX_VALID_SECONDS });
+    const payment = await w.signPayment({ amount, payTo, validSeconds: Number(accept.maxTimeoutSeconds ?? 300) || PAY_MAX_VALID_SECONDS });
     // Counted when signed: a signed authorization can be settled.
     this.spentMicro += amount;
     this.cfg.log(`paying ${microToUsdc(amount)} USDC for ${tool} (session total ${microToUsdc(this.spentMicro)})`);
@@ -186,8 +187,8 @@ export class Payer {
   private async deposit(resp: RpcResponse, accept: AcceptLike, send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, tool: string): Promise<RpcResponse> {
     if (!this.cfg.prepaid || this.cfg.autoDepositMicro === 0n || !this.cfg.walletEnabled) return resp;
     if (this.deposited) return note(resp, "Not deposited: the companion makes at most one automatic deposit per run. Top up yourself or restart it.");
-    const bad = rejectAccept(accept, this.cfg.payTo);
-    if (bad) return note(resp, `Not deposited: the server asked for a payment the wallet does not sign (${bad}).`);
+    const bad = rejectAccept(accept, this.cfg.allowedPayTo);
+    if (bad) return note(resp, `Not deposited: ${bad}.`);
     const need = BigInt(accept.amount as string);
     const amount = this.cfg.autoDepositMicro; // set by the person, never by the server
     if (amount < need) {
@@ -202,7 +203,7 @@ export class Payer {
     this.deposited = true;
     this.spentMicro += amount;
     this.cfg.log(`prepaid balance empty: depositing ${microToUsdc(amount)} USDC (non-refundable)`);
-    const dep = await this.depositCall(await w.signPayment({ amount, payTo: this.cfg.payTo, validSeconds: PAY_MAX_VALID_SECONDS }));
+    const dep = await this.depositCall(await w.signPayment({ amount, payTo: accept.payTo as string, validSeconds: PAY_MAX_VALID_SECONDS }));
     if (!dep || paymentRequired(dep) || dep.result?.isError) {
       this.cfg.log("deposit failed");
       return resp;

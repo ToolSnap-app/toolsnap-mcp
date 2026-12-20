@@ -93,10 +93,10 @@ if (STEP === "sums") {
   const todo = secs.filter((s) => !sums.sec[s.id]);
   let n = 0;
   await pool(todo, 12, async (s) => {
-    const { r } = await call("d3-build-sums", { model: "claude-haiku-5-5", max_tokens: 400, output_config: { format: jsonSchemaOutputFormat(sumSchema as any) },
+    const { r } = await call("d3-build-sums", { model: "claude-haiku-5-5", max_tokens: 1200, output_config: { format: jsonSchemaOutputFormat(sumSchema as any) },
       system: "Summarize a section of the U.S. Internal Revenue Code in one plain line (at most 30 words): what it does, for whom, and its key rule. No preamble.",
       messages: [{ role: "user", content: `§ ${s.num}. ${s.heading}\n${s.text.slice(0, 24000)}` }] }, 0.003, "parse");
-    sums.sec[s.id] = r.parsed_output.line; if (++n % 100 === 0) { writeJSON(path, sums); console.error(`sums ${n}/${todo.length}`); }
+    sums.sec[s.id] = r.parsed_output?.line ?? r.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join(" ").replace(/^\{"line":\s*"?|"?\}$/g, "").slice(0, 300) ?? `§ ${s.num} ${s.heading}`; if (++n % 100 === 0) { writeJSON(path, sums); console.error(`sums ${n}/${todo.length}`); }
   });
   writeJSON(path, sums);
   // nodos, de abajo arriba: subpart, part, subchapter, chapter, subtitle
@@ -111,10 +111,10 @@ if (STEP === "sums") {
     }
     const todoN = [...nodes].filter(([k]) => !sums.node[k]);
     await pool(todoN, 12, async ([k, v]) => {
-      const { r } = await call("d3-build-sums-node", { model: "claude-haiku-5-5", max_tokens: 600, output_config: { format: jsonSchemaOutputFormat({ type: "object", additionalProperties: false, required: ["line"], properties: { line: { type: "string", description: "2-3 sentences, at most 70 words." } } } as any) },
+      const { r } = await call("d3-build-sums-node", { model: "claude-haiku-5-5", max_tokens: 1500, output_config: { format: jsonSchemaOutputFormat({ type: "object", additionalProperties: false, required: ["line"], properties: { line: { type: "string", description: "2-3 sentences, at most 70 words." } } } as any) },
         system: "Summarize a division of the U.S. Internal Revenue Code from the summaries of its parts, in 2-3 plain sentences (at most 70 words): what it covers and its main rules.",
         messages: [{ role: "user", content: `${v.head}\n${v.kids.join("\n").slice(0, 30000)}` }] }, 0.004, "parse");
-      sums.node[k] = r.parsed_output.line;
+      sums.node[k] = r.parsed_output?.line ?? r.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join(" ").slice(0, 500);
     });
     writeJSON(path, sums); console.error(`nodos nivel ${depth}: ${todoN.length}`);
   }

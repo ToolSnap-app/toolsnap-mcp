@@ -1,0 +1,502 @@
+[
+ {
+  "id": "s4975#8",
+  "provision": "exclusion_or_deduction",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s4974#0",
+  "provision": "tax_or_obligation",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s6011#1",
+  "provision": "tax_or_obligation",
+  "subject": "general"
+ },
+ {
+  "id": "s401#13",
+  "provision": "exclusion_or_deduction",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s1#6",
+  "provision": "definition",
+  "subject": "individual"
+ },
+ {
+  "id": "s856#6",
+  "provision": "tax_or_obligation",
+  "subject": "corporation"
+ },
+ {
+  "id": "s179#1",
+  "provision": "exclusion_or_deduction",
+  "subject": "general"
+ },
+ {
+  "id": "s898#0",
+  "provision": "definition",
+  "subject": "foreign"
+ },
+ {
+  "id": "s6652#0",
+  "provision": "penalty",
+  "subject": "general"
+ },
+ {
+  "id": "s5203#0",
+  "provision": "procedure_or_deadline",
+  "subject": "general"
+ },
+ {
+  "id": "s79#2",
+  "provision": "definition",
+  "subject": "employer"
+ },
+ {
+  "id": "s7851#1",
+  "provision": "effective_or_transition",
+  "subject": "general"
+ },
+ {
+  "id": "s1043#1",
+  "provision": "coordination",
+  "subject": "individual"
+ },
+ {
+  "id": "s5181#1",
+  "provision": "exclusion_or_deduction",
+  "subject": "general"
+ },
+ {
+  "id": "s6511#0",
+  "provision": "procedure_or_deadline",
+  "subject": "general"
+ },
+ {
+  "id": "s221#0",
+  "provision": "exclusion_or_deduction",
+  "subject": "individual"
+ },
+ {
+  "id": "s170#0",
+  "provision": "exclusion_or_deduction",
+  "subject": "general"
+ },
+ {
+  "id": "s905#1",
+  "provision": "credit",
+  "subject": "foreign"
+ },
+ {
+  "id": "s7216#0",
+  "provision": "penalty",
+  "subject": "general"
+ },
+ {
+  "id": "s7653#0",
+  "provision": "tax_or_obligation",
+  "subject": "general"
+ },
+ {
+  "id": "s911#3",
+  "provision": "definition",
+  "subject": "foreign"
+ },
+ {
+  "id": "s954#6",
+  "provision": "definition",
+  "subject": "foreign"
+ },
+ {
+  "id": "s4612#2",
+  "provision": "coordination",
+  "subject": "general"
+ },
+ {
+  "id": "s148#6",
+  "provision": "definition",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s420#2",
+  "provision": "coordination",
+  "subject": "employer"
+ },
+ {
+  "id": "s543#3",
+  "provision": "definition",
+  "subject": "corporation"
+ },
+ {
+  "id": "s24#5",
+  "provision": "coordination",
+  "subject": "individual"
+ },
+ {
+  "id": "s7507#0",
+  "provision": "exclusion_or_deduction",
+  "subject": "corporation"
+ },
+ {
+  "id": "s562#0",
+  "provision": "definition",
+  "subject": "corporation"
+ },
+ {
+  "id": "s146#5",
+  "provision": "coordination",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s6402#1",
+  "provision": "procedure_or_deadline",
+  "subject": "general"
+ },
+ {
+  "id": "s3132#2",
+  "provision": "credit",
+  "subject": "employer"
+ },
+ {
+  "id": "s4043#0",
+  "provision": "tax_or_obligation",
+  "subject": "general"
+ },
+ {
+  "id": "s45K#2",
+  "provision": "definition",
+  "subject": "general"
+ },
+ {
+  "id": "s1059#3",
+  "provision": "coordination",
+  "subject": "corporation"
+ },
+ {
+  "id": "s42#5",
+  "provision": "credit",
+  "subject": "general"
+ },
+ {
+  "id": "s125#5",
+  "provision": "definition",
+  "subject": "employer"
+ },
+ {
+  "id": "s401#38",
+  "provision": "definition",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s6611#3",
+  "provision": "procedure_or_deadline",
+  "subject": "general"
+ },
+ {
+  "id": "s6511#3",
+  "provision": "procedure_or_deadline",
+  "subject": "general"
+ },
+ {
+  "id": "s642#2",
+  "provision": "definition",
+  "subject": "trust_or_estate"
+ },
+ {
+  "id": "s1563#6",
+  "provision": "definition",
+  "subject": "corporation"
+ },
+ {
+  "id": "s468#0",
+  "provision": "exclusion_or_deduction",
+  "subject": "general"
+ },
+ {
+  "id": "s6872#0",
+  "provision": "procedure_or_deadline",
+  "subject": "general"
+ },
+ {
+  "id": "s954#3",
+  "provision": "coordination",
+  "subject": "foreign"
+ },
+ {
+  "id": "s4941#0",
+  "provision": "tax_or_obligation",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s1341#0",
+  "provision": "tax_or_obligation",
+  "subject": "individual"
+ },
+ {
+  "id": "s4501#0",
+  "provision": "tax_or_obligation",
+  "subject": "corporation"
+ },
+ {
+  "id": "s856#3",
+  "provision": "definition",
+  "subject": "corporation"
+ },
+ {
+  "id": "s4942#6",
+  "provision": "coordination",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s501#20",
+  "provision": "exclusion_or_deduction",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s4980E#0",
+  "provision": "tax_or_obligation",
+  "subject": "employer"
+ },
+ {
+  "id": "s6652#6",
+  "provision": "penalty",
+  "subject": "general"
+ },
+ {
+  "id": "s6110#5",
+  "provision": "procedure_or_deadline",
+  "subject": "general"
+ },
+ {
+  "id": "s6421#0",
+  "provision": "exclusion_or_deduction",
+  "subject": "general"
+ },
+ {
+  "id": "s6323#1",
+  "provision": "procedure_or_deadline",
+  "subject": "general"
+ },
+ {
+  "id": "s5001#2",
+  "provision": "tax_or_obligation",
+  "subject": "general"
+ },
+ {
+  "id": "s4980#0",
+  "provision": "tax_or_obligation",
+  "subject": "employer"
+ },
+ {
+  "id": "s5891#1",
+  "provision": "definition",
+  "subject": "general"
+ },
+ {
+  "id": "s834#0",
+  "provision": "definition",
+  "subject": "corporation"
+ },
+ {
+  "id": "s4955#0",
+  "provision": "tax_or_obligation",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s6406#0",
+  "provision": "procedure_or_deadline",
+  "subject": "general"
+ },
+ {
+  "id": "s735#0",
+  "provision": "coordination",
+  "subject": "partnership"
+ },
+ {
+  "id": "s2056A#3",
+  "provision": "coordination",
+  "subject": "trust_or_estate"
+ },
+ {
+  "id": "s6725#0",
+  "provision": "penalty",
+  "subject": "general"
+ },
+ {
+  "id": "s223#6",
+  "provision": "definition",
+  "subject": "individual"
+ },
+ {
+  "id": "s163#11",
+  "provision": "definition",
+  "subject": "general"
+ },
+ {
+  "id": "s611#0",
+  "provision": "exclusion_or_deduction",
+  "subject": "general"
+ },
+ {
+  "id": "s1245#2",
+  "provision": "coordination",
+  "subject": "general"
+ },
+ {
+  "id": "s48E#8",
+  "provision": "credit",
+  "subject": "general"
+ },
+ {
+  "id": "s831#0",
+  "provision": "tax_or_obligation",
+  "subject": "corporation"
+ },
+ {
+  "id": "s5382#2",
+  "provision": "coordination",
+  "subject": "general"
+ },
+ {
+  "id": "s617#0",
+  "provision": "exclusion_or_deduction",
+  "subject": "general"
+ },
+ {
+  "id": "s453A#0",
+  "provision": "tax_or_obligation",
+  "subject": "general"
+ },
+ {
+  "id": "s5672#0",
+  "provision": "penalty",
+  "subject": "general"
+ },
+ {
+  "id": "s6428A#5",
+  "provision": "credit",
+  "subject": "individual"
+ },
+ {
+  "id": "s9816#3",
+  "provision": "definition",
+  "subject": "employer"
+ },
+ {
+  "id": "s4982#3",
+  "provision": "exclusion_or_deduction",
+  "subject": "corporation"
+ },
+ {
+  "id": "s142#8",
+  "provision": "definition",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s527#7",
+  "provision": "procedure_or_deadline",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s6039C#0",
+  "provision": "tax_or_obligation",
+  "subject": "foreign"
+ },
+ {
+  "id": "s41#9",
+  "provision": "credit",
+  "subject": "corporation"
+ },
+ {
+  "id": "s65#0",
+  "provision": "definition",
+  "subject": "general"
+ },
+ {
+  "id": "s6041A#0",
+  "provision": "tax_or_obligation",
+  "subject": "general"
+ },
+ {
+  "id": "s119#1",
+  "provision": "exclusion_or_deduction",
+  "subject": "individual"
+ },
+ {
+  "id": "s6207#0",
+  "provision": "coordination",
+  "subject": "general"
+ },
+ {
+  "id": "s279#4",
+  "provision": "coordination",
+  "subject": "corporation"
+ },
+ {
+  "id": "s6033#1",
+  "provision": "tax_or_obligation",
+  "subject": "exempt_org"
+ },
+ {
+  "id": "s7486#0",
+  "provision": "procedure_or_deadline",
+  "subject": "general"
+ },
+ {
+  "id": "s75#0",
+  "provision": "coordination",
+  "subject": "general"
+ },
+ {
+  "id": "s50#0",
+  "provision": "credit",
+  "subject": "general"
+ },
+ {
+  "id": "s45Q#3",
+  "provision": "definition",
+  "subject": "general"
+ },
+ {
+  "id": "s6039F#0",
+  "provision": "tax_or_obligation",
+  "subject": "foreign"
+ },
+ {
+  "id": "s1291#4",
+  "provision": "coordination",
+  "subject": "foreign"
+ },
+ {
+  "id": "s32#4",
+  "provision": "credit",
+  "subject": "individual"
+ },
+ {
+  "id": "s4181#0",
+  "provision": "tax_or_obligation",
+  "subject": "general"
+ },
+ {
+  "id": "s7481#1",
+  "provision": "procedure_or_deadline",
+  "subject": "general"
+ },
+ {
+  "id": "s5702#1",
+  "provision": "definition",
+  "subject": "general"
+ },
+ {
+  "id": "s164#3",
+  "provision": "definition",
+  "subject": "individual"
+ },
+ {
+  "id": "s4252#0",
+  "provision": "definition",
+  "subject": "general"
+ }
+]

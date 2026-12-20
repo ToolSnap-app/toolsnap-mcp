@@ -18,6 +18,8 @@ if (ALLOWED_PAY_TO.length === 0) {
 } else {
   check(real.status === 0, "this tree: the list has addresses and the bundle carries them");
 }
+// The relayer's key lives in the Worker: payments must never go to it.
+check(!ALLOWED_PAY_TO.some((a) => a.toLowerCase() === "0xd5f96b537a05f196091502bcde038c572f88efba"), "the relayer address is not in the list");
 
 const t = await tmpDir();
 const addr = "0x2222222222222222222222222222222222222222";

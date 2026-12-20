@@ -92,7 +92,7 @@ const good = { scheme: "exact", network: "eip155:8453", asset: PAY_ASSET, payTo:
   check(signed.length === 1, "the list is compared without case");
   ask = { ...good, amount: "10000" };
   const prod = await inProcess(fake.url, { allowedPayTo: ALLOWED_PAY_TO }).call("any_tool");
-  check(signed.length === 1 && prod.text.includes(UNKNOWN_PAY_TO), `with this version's own list (${ALLOWED_PAY_TO.length} addresses, pending) nothing is signed`);
+  check(signed.length === 1 && prod.text.includes(UNKNOWN_PAY_TO), `with this version's own list (${ALLOWED_PAY_TO.length} addresses, none of them the test recipient) nothing is signed`);
   signed.length = 0;
 
   ask = { ...good, amount: "100000", maxTimeoutSeconds: 315360000 };

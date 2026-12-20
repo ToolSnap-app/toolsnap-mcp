@@ -16,12 +16,12 @@ export const PAY_DOMAIN_VERSION = "2";
  * case). A 402 whose payTo is not here is never signed. A person may replace
  * the list with TOOLSNAP_PAY_TO (comma-separated); the server cannot.
  *
- * TODO(orquestador): the production address is pending Unai's decision (the
- * payTo is about to move to another wallet). While this list is empty the
- * wallet pays nothing, and local/release-check.mjs refuses to let the
- * publication bundle be built (prepublishOnly).
+ * ToolSnap LLC's Vultisig vault on Base (decided 2026-12-20). The relayer
+ * address 0xd5F9…efba is deliberately NOT here: its key lives in the Worker.
+ * If payTo ever moves again, ship a companion version with both addresses
+ * before changing X402_PAY_TO_ADDRESS, then drop the old one.
  */
-export const ALLOWED_PAY_TO: readonly string[] = [];
+export const ALLOWED_PAY_TO: readonly string[] = ["0x249fF845319484B8ab454817E2d7394b04AE479f"];
 
 /** The message for a payTo outside the list. */
 export const UNKNOWN_PAY_TO = "this companion version does not recognise the payment address; update with npx -y toolsnap@latest";

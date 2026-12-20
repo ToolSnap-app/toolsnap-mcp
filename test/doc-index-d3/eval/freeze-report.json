@@ -1,0 +1,60 @@
+{
+ "rejected": {
+  "cross: nombra B": [
+   "T41"
+  ],
+  "unanswerable: término presente en el corpus": [
+   "U01",
+   "U02",
+   "U03",
+   "U04",
+   "U07",
+   "U08",
+   "U15",
+   "U21",
+   "U22",
+   "U23",
+   "U27",
+   "U28",
+   "U30",
+   "U32",
+   "U34",
+   "U37",
+   "U39",
+   "U40",
+   "U52",
+   "U54"
+  ]
+ },
+ "available": {
+  "point": 56,
+  "cross": 51,
+  "global": 44,
+  "unanswerable": 34
+ },
+ "chosen": {
+  "point": 48,
+  "cross": 48,
+  "global": 40,
+  "unanswerable": 24
+ },
+ "split": {
+  "point": {
+   "cal": 12,
+   "test": 36
+  },
+  "cross": {
+   "cal": 12,
+   "test": 36
+  },
+  "global": {
+   "cal": 10,
+   "test": 30
+  },
+  "unanswerable": {
+   "cal": 6,
+   "test": 18
+  }
+ },
+ "short": {}
+}

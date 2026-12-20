@@ -1,0 +1,338 @@
+[
+ {
+  "id": "T107",
+  "category": "cross",
+  "style": "user",
+  "q": "My company elected to be taxed on excess employee perks. Which two kinds of perks are the ones counted as not taxable to the employees when computing the excess?",
+  "answer": "Under the excess-benefits tax, the excess is the value of fringe benefits provided that were not includible in gross income under the first two listed categories of the general fringe-benefit exclusion. Those two categories are no-additional-cost services and qualified employee discounts (the first two of the eight exclusion categories).",
+  "sections": [
+   "s4977",
+   "s132"
+  ],
+  "quotes": [
+   {
+    "section": "s4977",
+    "text": "the aggregate value of the fringe benefits provided by the employer during the calendar year which were not includible in gross income under paragraphs (1) and (2) of section 132(a)"
+   },
+   {
+    "section": "s132",
+    "text": "Gross income shall not include any fringe benefit which qualifies as a"
+   }
+  ]
+ },
+ {
+  "id": "T96",
+  "category": "cross",
+  "style": "legal",
+  "q": "The saver's credit counts voluntary employee contributions to a qualified retirement plan, as that term is defined for a separate tax on retirement account buildup. What kinds of plans does it cover?",
+  "answer": "The saver's credit counts voluntary employee contributions to any 'qualified retirement plan' as defined for the excise tax on accumulations. That term covers a section 401(a) qualified trust, a 403(a) annuity plan, a 403(b) annuity contract, an IRA account and an IRA annuity, plus anything the Secretary has determined to be such a plan.",
+  "sections": [
+   "s25B",
+   "s4974"
+  ],
+  "quotes": [
+   {
+    "section": "s25B",
+    "text": "the amount of voluntary employee contributions by such individual to any qualified retirement plan (as defined in section 4974(c))."
+   },
+   {
+    "section": "s4974",
+    "text": "a plan described in section 401(a) which includes a trust exempt from tax under section 501(a),"
+   }
+  ]
+ },
+ {
+  "id": "T101",
+  "category": "cross",
+  "style": "user",
+  "q": "The air travel domestic segment tax of $3.00 is adjusted for inflation each year. How is the cost-of-living adjustment calculated?",
+  "answer": "The $3.00 domestic segment tax is increased for inflation using the cost-of-living adjustment under the income tax rate-table rules, with the year before the last nonindexed year substituted for 2016. That adjustment is the percentage by which the chained CPI for the preceding calendar year exceeds the 2016 CPI (scaled by the ratio of the 2016 chained CPI to the 2016 CPI), and the resulting increase is rounded to a multiple of 10 cents.",
+  "sections": [
+   "s4261",
+   "s1"
+  ],
+  "quotes": [
+   {
+    "section": "s4261",
+    "text": "the cost-of-living adjustment determined under section 1(f)(3) for such calendar year by substituting the year before the last nonindexed year for “calendar year 2016”"
+   },
+   {
+    "section": "s1",
+    "text": "The cost-of-living adjustment for any calendar year is the percentage (if any) by which—"
+   }
+  ]
+ },
+ {
+  "id": "T108",
+  "category": "cross",
+  "style": "legal",
+  "q": "A small business wants the paid family leave credit, and its written policy must give part-time staff a proportionate share. Who counts as a part-time employee for that?",
+  "answer": "The paid family leave credit requires the policy to give part-time employees a proportionate amount of leave, and part-time status is defined by reference to the Archer MSA comparability rules. A part-time employee is one customarily employed for fewer than 30 hours per week.",
+  "sections": [
+   "s45S",
+   "s4980E"
+  ],
+  "quotes": [
+   {
+    "section": "s45S",
+    "text": "in the case of a qualifying employee who is not a part-time employee (as defined in section 4980E(d)(4)(B))"
+   },
+   {
+    "section": "s4980E",
+    "text": "the term “part-time employee” means any employee who is customarily employed for fewer than 30 hours per week."
+   }
+  ]
+ },
+ {
+  "id": "T109",
+  "category": "cross",
+  "style": "legal",
+  "q": "The limit for teachers and trainees counting as exempt from the substantial presence test uses 4 years instead of 2 when all compensation is of a described kind. What compensation is that?",
+  "answer": "For teachers and trainees, the exempt-individual limit looks at 2 of the preceding 6 years, but 4 calendar years if all of the individual's compensation is described in the nonresident alien exclusion. That compensation is pay from a foreign employer to a nonresident alien temporarily present as an F, J or Q nonimmigrant.",
+  "sections": [
+   "s7701",
+   "s872"
+  ],
+  "quotes": [
+   {
+    "section": "s7701",
+    "text": "In the case of an individual all of whose compensation is described in section 872(b)(3), the preceding sentence shall be applied by substituting “4 calendar years” for “2 calendar years”."
+   },
+   {
+    "section": "s872",
+    "text": "Compensation paid by a foreign employer to a nonresident alien individual for the period he is temporarily present in the United States as a nonimmigrant under subparagraph (F), (J), or (Q)"
+   }
+  ]
+ },
+ {
+  "id": "T114",
+  "category": "cross",
+  "style": "legal",
+  "q": "A QTIP election on a gift to a spouse must be made by the gift tax return due date, ignoring a special rule. What is that due date and when can it be extended or shortened?",
+  "answer": "The QTIP election must be made on or before the gift tax return due date set by the return-timing rules, determined without regard to the special rule for decedent donors. That date is April 15 following the close of the calendar year, and an extension granted for the income tax return for that calendar year is deemed also an extension for the gift tax return.",
+  "sections": [
+   "s2523",
+   "s6075"
+  ],
+  "quotes": [
+   {
+    "section": "s2523",
+    "text": "An election under this subsection with respect to any property shall be made on or before the date prescribed by section 6075(b) for filing a gift tax return"
+   },
+   {
+    "section": "s6075",
+    "text": "Returns made under section 6019 (relating to gift taxes) shall be filed on or before the 15th day of April following the close of the calendar year."
+   }
+  ]
+ },
+ {
+  "id": "T86",
+  "category": "cross",
+  "style": "user",
+  "q": "Real estate agents are not employees under the special rule, but not for income tax if treated as employees under retirement rules for the self-employed. Who is a self-employed individual treated that way?",
+  "answer": "The real estate agent and direct seller rule does not apply for income tax purposes to the extent the individual is treated as an employee under the self-employed retirement-plan rules. Under those rules a self-employed individual is one who has earned income (net earnings from self-employment, with adjustments) for the taxable year, and such an individual is treated as an employee.",
+  "sections": [
+   "s3508",
+   "s401"
+  ],
+  "quotes": [
+   {
+    "section": "s3508",
+    "text": "This section shall not apply for purposes of subtitle A to the extent that the individual is treated as an employee under section 401(c)(1)"
+   },
+   {
+    "section": "s401",
+    "text": "The term “self-employed individual” means, with respect to any taxable year, an individual who has earned income (as defined in paragraph (2)) for such taxable year."
+   }
+  ]
+ },
+ {
+  "id": "T85",
+  "category": "cross",
+  "style": "legal",
+  "q": "We elected to transfer the credit for producing a low-carbon gaseous fuel, which has a 10-year election period. How is the yearly amount of that production credit computed?",
+  "answer": "The credit for clean hydrogen production is an eligible credit for transfer, with the election made per facility for each year of the 10-year period from placed-in-service. The yearly credit equals the kilograms of qualified clean hydrogen produced at a qualified facility during that 10-year period, multiplied by the applicable amount.",
+  "sections": [
+   "s6418",
+   "s45V"
+  ],
+  "quotes": [
+   {
+    "section": "s6418",
+    "text": "The clean hydrogen production credit determined under section 45V(a)."
+   },
+   {
+    "section": "s45V",
+    "text": "the kilograms of qualified clean hydrogen produced by the taxpayer during such taxable year"
+   }
+  ]
+ },
+ {
+  "id": "T89",
+  "category": "cross",
+  "style": "user",
+  "q": "A payroll firm pays film crews from its own accounts. When the client does not pay the crews itself, which party is treated as responsible for paying under the general definition that the motion-picture rule borrows?",
+  "answer": "The motion picture project employer must control payment of remuneration to the workers within the meaning of the general wage-withholding employer definition. Under that definition, if the person for whom services are performed lacks control of the payment of wages, the employer is the person having control of the payment of such wages.",
+  "sections": [
+   "s3512",
+   "s3401"
+  ],
+  "quotes": [
+   {
+    "section": "s3512",
+    "text": "controls the payment (within the meaning of section 3401(d)(1)) of remuneration to the motion picture project workers"
+   },
+   {
+    "section": "s3401",
+    "text": "means the person having control of the payment of such wages, and"
+   }
+  ]
+ },
+ {
+  "id": "T112",
+  "category": "cross",
+  "style": "legal",
+  "q": "When a payer fails to take tax out of pay but the worker later pays the tax, the original rule says what, and does it excuse additions to tax? The misclassification liability rule switches that rule off.",
+  "answer": "The misclassification rule says section 3402(d) shall not apply to the employer's liability computed there. Section 3402(d) normally provides that if the employer fails to withhold and the tax is later paid by the employee, the tax is not collected from the employer, but it never relieves the employer from penalties or additions to the tax.",
+  "sections": [
+   "s3509",
+   "s3402"
+  ],
+  "quotes": [
+   {
+    "section": "s3509",
+    "text": "section 3402(d) and section 6521 shall not apply."
+   },
+   {
+    "section": "s3402",
+    "text": "the tax so required to be deducted and withheld shall not be collected from the employer"
+   }
+  ]
+ },
+ {
+  "id": "T124",
+  "category": "cross",
+  "style": "legal",
+  "q": "For large group health plans, all employees of a group of related service firms count as working for one employer. How is that group defined, for example a service firm and its shareholder firms?",
+  "answer": "For a large group health plan, all employees of an affiliated service group are treated as employed by a single employer. An affiliated service group consists of a service organization plus a service organization that is a shareholder or partner and regularly performs services for or with it, and certain other organizations performing services historically done by employees with 10 percent or more held by highly compensated employees, plus certain management-function groups.",
+  "sections": [
+   "s5000",
+   "s414"
+  ],
+  "quotes": [
+   {
+    "section": "s5000",
+    "text": "all employees of the members of an affiliated service group (as defined in section 414(m)) shall be treated as employed by a single employer"
+   },
+   {
+    "section": "s414",
+    "text": "the term “affiliated service group” means a group consisting of a service organization"
+   }
+  ]
+ },
+ {
+  "id": "T92",
+  "category": "cross",
+  "style": "user",
+  "q": "I work abroad for a foreign subsidiary of a US company. Payments by my employer under a special agreement count toward the refundable child credit. What does the employer agree to pay under it?",
+  "answer": "Amounts paid under a section 3121(l) agreement, which are equivalent to the employee social security taxes, are treated as social security taxes for the refundable child credit computation. Under that agreement an American employer extends social security coverage to US citizens and residents working for its foreign affiliates and pays amounts equivalent to the taxes that would be imposed by sections 3101 and 3111.",
+  "sections": [
+   "s24",
+   "s3121"
+  ],
+  "quotes": [
+   {
+    "section": "s24",
+    "text": "Any amounts paid pursuant to an agreement under section 3121(l) (relating to agreements entered into by American employers with respect to foreign affiliates)"
+   },
+   {
+    "section": "s3121",
+    "text": "amounts equivalent to the sum of the taxes which would be imposed by sections 3101 and 3111"
+   }
+  ]
+ },
+ {
+  "id": "T94",
+  "category": "cross",
+  "style": "legal",
+  "q": "A transfer of a retained interest to a spouse is not a taxable event if no taxable gift results from the yearly per-recipient allowance. What dollar amount is that, and which gifts do not qualify?",
+  "answer": "A transfer to a spouse is not a taxable event under the special valuation rule if it creates no taxable gift because of the annual exclusion. That exclusion covers the first $10,000 (indexed for inflation after 1998, rounded down to a multiple of $1,000) of gifts to each person per calendar year, but not gifts of future interests in property.",
+  "sections": [
+   "s2701",
+   "s2503"
+  ],
+  "quotes": [
+   {
+    "section": "s2701",
+    "text": "any deduction allowed under section 2523, or the exclusion under section 2503(b)"
+   },
+   {
+    "section": "s2503",
+    "text": "In the case of gifts (other than gifts of future interests in property) made to any person by the donor during the calendar year, the first $10,000 of such gifts"
+   }
+  ]
+ },
+ {
+  "id": "T87",
+  "category": "cross",
+  "style": "legal",
+  "q": "Valuation of annuities uses a rate set from government borrowing yields. How is that yield determined each month, and for which term lengths does each version apply?",
+  "answer": "The valuation rate for annuities and remainder interests is 120 percent of the Federal midterm rate under the debt-instrument rules. That rate applies to terms over 3 years but not over 9 years, while the short-term rate covers 3 years or less and the long-term rate over 9 years. The Secretary determines the rates each month for the following month, based on average market yields of marketable US obligations.",
+  "sections": [
+   "s7520",
+   "s1274"
+  ],
+  "quotes": [
+   {
+    "section": "s7520",
+    "text": "using an interest rate (rounded to the nearest 2/10ths of 1 percent) equal to 120 percent of the Federal midterm rate in effect under section 1274(d)(1)"
+   },
+   {
+    "section": "s1274",
+    "text": "The Federal short-term rate shall be the rate determined by the Secretary based on the average market yield"
+   }
+  ]
+ },
+ {
+  "id": "T103",
+  "category": "cross",
+  "style": "legal",
+  "q": "Small tobacco manufacturers with receipts under $500,000 pay a reduced annual tax. Using the rules borrowed from another section, how are receipts measured for periods shorter than a year, and is anything netted out?",
+  "answer": "The reduced $500 tax for small proprietors uses rules similar to subparagraphs (B) and (C) of the cash-method gross receipts test. A taxable year shorter than 12 months has its receipts annualized by multiplying by 12 and dividing by the number of months in the short period, and gross receipts are reduced by returns and allowances made during the year.",
+  "sections": [
+   "s5731",
+   "s448"
+  ],
+  "quotes": [
+   {
+    "section": "s5731",
+    "text": "rules similar to the rules of subparagraphs (B) and (C) of section 448(c)(3) shall apply."
+   },
+   {
+    "section": "s448",
+    "text": "Gross receipts for any taxable year shall be reduced by returns and allowances made during such year."
+   }
+  ]
+ },
+ {
+  "id": "T119",
+  "category": "cross",
+  "style": "user",
+  "q": "The collection clock is paused during any payment relief for a decedent's tax. For how many years at most may that relief run?",
+  "answer": "The collection limitation period for estate tax is suspended during any extension of time to pay granted under the estate-tax extension provision. That provision lets the IRS, for reasonable cause, extend payment of estate tax for a reasonable period not exceeding 10 years from the original payment due date.",
+  "sections": [
+   "s6503",
+   "s6161"
+  ],
+  "quotes": [
+   {
+    "section": "s6503",
+    "text": "The running of the period of limitation for collection of any tax imposed by chapter 11 shall be suspended for the period of any extension of time for payment granted under the provisions of section 6161(a)(2)"
+   },
+   {
+    "section": "s6161",
+    "text": "for a reasonable period not in excess of 10 years from the date prescribed by section 6151(a) for payment of the tax"
+   }
+  ]
+ }
+]

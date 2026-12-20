@@ -1,0 +1,3501 @@
+{
+ "frozen": "2026-12-20T22:19:38.359Z",
+ "seed": 20261221,
+ "questions": [
+  {
+   "id": "P01",
+   "category": "point",
+   "style": "user",
+   "q": "My corporation's income is very seasonal. To use the seasonal method for figuring estimated tax installments, how concentrated must income be?",
+   "answer": "The base period percentage for any 6 consecutive months of the taxable year must equal or exceed 70 percent.",
+   "sections": [
+    "s6655"
+   ],
+   "quotes": [
+    {
+     "section": "s6655",
+     "text": "This paragraph shall apply only if the base period percentage for any 6 consecutive months of the taxable year equals or exceeds 70 percent."
+    }
+   ]
+  },
+  {
+   "id": "P02",
+   "category": "point",
+   "style": "legal",
+   "q": "How are accumulated deductible employee contributions treated if they are used to buy life insurance contracts?",
+   "answer": "The amount applied to purchase life insurance is treated as distributed to the employee in the year it is so applied.",
+   "sections": [
+    "s72"
+   ],
+   "quotes": [
+    {
+     "section": "s72",
+     "text": "To the extent any amount of accumulated deductible employee contributions of an employee are applied to the purchase of life insurance contracts, such amount shall be treated as distributed to the employee in the year so applied."
+    }
+   ]
+  },
+  {
+   "id": "P03",
+   "category": "point",
+   "style": "user",
+   "q": "I run a company retirement plan and forgot to give a participant the required written explanation of rollover options. What is the penalty?",
+   "answer": "$100 for each failure, with a calendar-year cap of $50,000 for all such failures, unless the failure is due to reasonable cause and not willful neglect.",
+   "sections": [
+    "s6652"
+   ],
+   "quotes": [
+    {
+     "section": "s6652",
+     "text": "In the case of each failure to provide a written explanation as required by section 402(f), at the time prescribed therefor, unless it is shown that such failure is due to reasonable cause and not to willful neglect"
+    },
+    {
+     "section": "s6652",
+     "text": "an amount equal to $100 for each such failure, but the total amount imposed on such person for all such failures during any calendar year shall not exceed $50,000"
+    }
+   ]
+  },
+  {
+   "id": "P04",
+   "category": "point",
+   "style": "legal",
+   "q": "What additional amount is added to tax when an advanced manufacturing investment credit election results in an excessive payment, and when does part of it not apply?",
+   "answer": "Tax is increased by the excessive payment plus an amount equal to 20 percent of it; the 20 percent amount does not apply if the excessive payment resulted from reasonable cause.",
+   "sections": [
+    "s48D"
+   ],
+   "quotes": [
+    {
+     "section": "s48D",
+     "text": "an amount equal to 20 percent of such excessive payment"
+    },
+    {
+     "section": "s48D",
+     "text": "Clause (i)(II) shall not apply if the taxpayer demonstrates to the satisfaction of the Secretary that the excessive payment resulted from reasonable cause."
+    }
+   ]
+  },
+  {
+   "id": "P05",
+   "category": "point",
+   "style": "user",
+   "q": "When I figure percentage depletion for my mine, how far can I count hauling the ore to the processing mill as part of the mining itself?",
+   "answer": "Transport counts up to 50 miles from the point of extraction to the plants or mills, unless the Secretary finds the ore must be hauled a greater distance.",
+   "sections": [
+    "s613"
+   ],
+   "quotes": [
+    {
+     "section": "s613",
+     "text": "as is not in excess of 50 miles unless the Secretary finds that the physical and other requirements are such that the ore or mineral must be transported a greater distance"
+    }
+   ]
+  },
+  {
+   "id": "P06",
+   "category": "point",
+   "style": "legal",
+   "q": "How is the income on the contract computed when a contract fails the life insurance contract definition?",
+   "answer": "It is the excess of the sum of the increase in net surrender value and the cost of life insurance protection during the year over the premiums paid during the year.",
+   "sections": [
+    "s7702"
+   ],
+   "quotes": [
+    {
+     "section": "s7702",
+     "text": "the increase in the net surrender value of the contract during the taxable year"
+    },
+    {
+     "section": "s7702",
+     "text": "the premiums paid (as defined in subsection (f)(1)) under the contract during the taxable year"
+    }
+   ]
+  },
+  {
+   "id": "P07",
+   "category": "point",
+   "style": "user",
+   "q": "How much beer can I brew at home tax-free if two adults live in my household?",
+   "answer": "Up to 200 gallons per calendar year for a household with 2 or more adults (100 gallons if there is only 1 adult), for personal or family use and not for sale.",
+   "sections": [
+    "s5053"
+   ],
+   "quotes": [
+    {
+     "section": "s5053",
+     "text": "200 gallons per calendar year if there are 2 or more adults in such household"
+    }
+   ]
+  },
+  {
+   "id": "P08",
+   "category": "point",
+   "style": "legal",
+   "q": "How much of a retiree's benefit payment may be voluntarily and revocably assigned without violating a qualified plan's anti-alienation requirement?",
+   "answer": "An assignment not exceeding 10 percent of any benefit payment, unless the assignment is made to defray plan administration costs.",
+   "sections": [
+    "s401"
+   ],
+   "quotes": [
+    {
+     "section": "s401",
+     "text": "there shall not be taken into account any voluntary and revocable assignment of not to exceed 10 percent of any benefit payment made by any participant who is receiving benefits under the plan"
+    }
+   ]
+  },
+  {
+   "id": "P09",
+   "category": "point",
+   "style": "user",
+   "q": "Our company is publicly traded. How much pay to a top executive can we deduct in a year?",
+   "answer": "No deduction is allowed to the extent a covered employee's applicable remuneration for the year exceeds $1,000,000.",
+   "sections": [
+    "s162"
+   ],
+   "quotes": [
+    {
+     "section": "s162",
+     "text": "no deduction shall be allowed under this chapter for applicable employee remuneration with respect to any covered employee to the extent that the amount of such remuneration for the taxable year with respect to such employee exceeds $1,000,000"
+    }
+   ]
+  },
+  {
+   "id": "P10",
+   "category": "point",
+   "style": "legal",
+   "q": "Which purposes of research are treated as not qualifying for the process-of-experimentation requirement?",
+   "answer": "Research relating to style, taste, cosmetic, or seasonal design factors.",
+   "sections": [
+    "s41"
+   ],
+   "quotes": [
+    {
+     "section": "s41",
+     "text": "if it relates to style, taste, cosmetic, or seasonal design factors"
+    }
+   ]
+  },
+  {
+   "id": "P11",
+   "category": "point",
+   "style": "user",
+   "q": "A REIT took over a property through foreclosure. How long does it keep special foreclosure property status?",
+   "answer": "Until the close of the 3rd taxable year following the year of acquisition, with one possible extension if needed for orderly liquidation.",
+   "sections": [
+    "s856"
+   ],
+   "quotes": [
+    {
+     "section": "s856",
+     "text": "property shall cease to be foreclosure property with respect to the real estate investment trust as of the close of the 3d taxable year following the taxable year in which the trust acquired such property"
+    }
+   ]
+  },
+  {
+   "id": "P12",
+   "category": "point",
+   "style": "legal",
+   "q": "What is the consequence if an IRA owner uses the account, or part of it, as security for a loan?",
+   "answer": "The portion used as security is treated as distributed to that individual.",
+   "sections": [
+    "s408"
+   ],
+   "quotes": [
+    {
+     "section": "s408",
+     "text": "that individual uses the account or any portion thereof as security for a loan, the portion so used is treated as distributed to that individual"
+    }
+   ]
+  },
+  {
+   "id": "P13",
+   "category": "point",
+   "style": "user",
+   "q": "I'm a foreign investor and a securities loan pays me an amount that stands in for a US company's dividend. How is that payment treated for withholding?",
+   "answer": "It is a dividend equivalent and is treated as a dividend from US sources for purposes of tax and withholding on nonresident aliens.",
+   "sections": [
+    "s871"
+   ],
+   "quotes": [
+    {
+     "section": "s871",
+     "text": "a dividend equivalent shall be treated as a dividend from sources within the United States"
+    },
+    {
+     "section": "s871",
+     "text": "any substitute dividend made pursuant to a securities lending or a sale-repurchase transaction that (directly or indirectly) is contingent upon, or determined by reference to, the payment of a dividend from sources within the United States"
+    }
+   ]
+  },
+  {
+   "id": "P14",
+   "category": "point",
+   "style": "legal",
+   "q": "What Btu content defines a barrel-of-oil equivalent of a fuel for the nonconventional fuel credit?",
+   "answer": "A Btu content of 5.8 million.",
+   "sections": [
+    "s45K"
+   ],
+   "quotes": [
+    {
+     "section": "s45K",
+     "text": "that amount of such fuel which has a Btu content of 5.8 million"
+    }
+   ]
+  },
+  {
+   "id": "P15",
+   "category": "point",
+   "style": "user",
+   "q": "I gave a patent to a charity and told them I want extra deductions from the money it earns. For how many years after the gift can the charity's income count toward those extra deductions?",
+   "answer": "Only income received or accrued by the charity within the 10-year period beginning on the date of the contribution counts (and nothing after the property's legal life ends).",
+   "sections": [
+    "s170"
+   ],
+   "quotes": [
+    {
+     "section": "s170",
+     "text": "such income is received by or accrued to the donee after the 10-year period beginning on the date of the contribution of such property."
+    }
+   ]
+  },
+  {
+   "id": "P16",
+   "category": "point",
+   "style": "legal",
+   "q": "Which organizations count as qualified organizations for the exception that keeps debt incurred to acquire or improve real property from being acquisition indebtedness?",
+   "answer": "Educational organizations described in 170(b)(1)(A)(ii) and their affiliated 509(a)(3) support organizations, qualified trusts under section 401, 501(c)(25) organizations, and 403(b)(9) retirement income accounts.",
+   "sections": [
+    "s514"
+   ],
+   "quotes": [
+    {
+     "section": "s514",
+     "text": "an organization described in section 170(b)(1)(A)(ii) and its affiliated support organizations described in section 509(a)(3);"
+    },
+    {
+     "section": "s514",
+     "text": "any trust which constitutes a qualified trust under section 401;"
+    }
+   ]
+  },
+  {
+   "id": "P17",
+   "category": "point",
+   "style": "user",
+   "q": "My partnership chose to keep a non-calendar tax year and owes a required payment. When working that out, are guaranteed payments to partners counted as payments?",
+   "answer": "No. A guaranteed payment is not treated as an applicable payment, and the partnership's net income is figured without taking it into account.",
+   "sections": [
+    "s7519"
+   ],
+   "quotes": [
+    {
+     "section": "s7519",
+     "text": "Any guaranteed payment by a partnership shall not be treated as an applicable payment, and the amount of the net income of the partnership shall be determined by not taking such guaranteed payment into account."
+    }
+   ]
+  },
+  {
+   "id": "P18",
+   "category": "point",
+   "style": "legal",
+   "q": "Who is an employee-owner of a personal service corporation?",
+   "answer": "Any employee who owns, on any day during the taxable year, more than 10 percent of the outstanding stock (with section 318 attribution applied using 5 percent in place of 50 percent in 318(a)(2)(C)).",
+   "sections": [
+    "s269A"
+   ],
+   "quotes": [
+    {
+     "section": "s269A",
+     "text": "any employee who owns, on any day during the taxable year, more than 10 percent of the outstanding stock of the personal service corporation"
+    }
+   ]
+  },
+  {
+   "id": "P19",
+   "category": "point",
+   "style": "user",
+   "q": "My employer set aside money for my deferred pay in a trust located offshore. When is that treated as already transferred to me for tax purposes?",
+   "answer": "When the assets are set aside if the trust or assets are outside the United States, or when later transferred outside the US, unless substantially all the related services are performed in that foreign jurisdiction.",
+   "sections": [
+    "s409A"
+   ],
+   "quotes": [
+    {
+     "section": "s409A",
+     "text": "at the time set aside if such assets (or such trust or other arrangement) are located outside of the United States"
+    },
+    {
+     "section": "s409A",
+     "text": "This paragraph shall not apply to assets located in a foreign jurisdiction if substantially all of the services to which the nonqualified deferred compensation relates are performed in such jurisdiction."
+    }
+   ]
+  },
+  {
+   "id": "P20",
+   "category": "point",
+   "style": "legal",
+   "q": "Under section 6428, which tax year may the Secretary use for an advance refund if the individual has not filed a return for the year otherwise used?",
+   "answer": "The Secretary may substitute 2018 for 2019, and if there is no 2018 return either, may use 2019 information from Form SSA-1099 or RRB-1099.",
+   "sections": [
+    "s6428"
+   ],
+   "quotes": [
+    {
+     "section": "s6428",
+     "text": "In the case of an individual who, at the time of any determination made pursuant to paragraph (3), has not filed a tax return for the year described in paragraph (1), the Secretary may"
+    }
+   ]
+  },
+  {
+   "id": "P21",
+   "category": "point",
+   "style": "user",
+   "q": "I want to buy someone's structured settlement payments. What tax do I owe and when does it not apply?",
+   "answer": "A tax of 40 percent of the factoring discount applies to the person acquiring the rights, unless the transfer was approved in advance in a qualified court or administrative order.",
+   "sections": [
+    "s5891"
+   ],
+   "quotes": [
+    {
+     "section": "s5891",
+     "text": "a tax equal to 40 percent of the factoring discount as determined under subsection (c)(4) with respect to such factoring transaction"
+    },
+    {
+     "section": "s5891",
+     "text": "The tax under subsection (a) shall not apply in the case of a structured settlement factoring transaction in which the transfer of structured settlement payment rights is approved in advance in a qualified order."
+    }
+   ]
+  },
+  {
+   "id": "P22",
+   "category": "point",
+   "style": "legal",
+   "q": "How is the tax-exempt use period defined for a former section 501(c)(12) organization that elects not to be exempt?",
+   "answer": "It begins with the taxable year the property is first used by the organization and ends with the close of the 15th taxable year following the last taxable year of the property's applicable recovery period.",
+   "sections": [
+    "s168"
+   ],
+   "quotes": [
+    {
+     "section": "s168",
+     "text": "the period beginning with the taxable year in which the property described in subclause (I) is first used by the organization and ending with the close of the 15th taxable year"
+    }
+   ]
+  },
+  {
+   "id": "P23",
+   "category": "point",
+   "style": "user",
+   "q": "If my at-risk amount in an activity drops below zero at year-end, what must I do about the shortfall?",
+   "answer": "The excess below zero is included in gross income for that year as income from the activity, and an equal amount is treated as a deduction allocable to that activity in the next year.",
+   "sections": [
+    "s465"
+   ],
+   "quotes": [
+    {
+     "section": "s465",
+     "text": "the taxpayer shall include in his gross income for such taxable year (as income from such activity) an amount equal to such excess"
+    }
+   ]
+  },
+  {
+   "id": "P24",
+   "category": "point",
+   "style": "legal",
+   "q": "For a flexible premium life insurance contract issued before 1985, what interest rate is assumed in computing the guideline single premium, and what rate is substituted for the guideline level premium?",
+   "answer": "The guideline single premium uses interest at the greater of an annual effective rate of 6 percent or the minimum rate guaranteed on issue; for the guideline level premium, 4 percent is substituted for 6 percent.",
+   "sections": [
+    "s101"
+   ],
+   "quotes": [
+    {
+     "section": "s101",
+     "text": "interest at the greater of an annual effective rate of 6 percent or the minimum rate or rates guaranteed upon issue of the contract."
+    }
+   ]
+  },
+  {
+   "id": "P25",
+   "category": "point",
+   "style": "user",
+   "q": "I'm building a plant that captures and stores carbon dioxide. If I meet the prevailing wage and apprenticeship rules, by what factor does my credit go up?",
+   "answer": "The credit amount is multiplied by 5.",
+   "sections": [
+    "s45Q"
+   ],
+   "quotes": [
+    {
+     "section": "s45Q",
+     "text": "the amount of the credit determined under subsection (a) shall be equal to such amount (determined without regard to this sentence) multiplied by 5."
+    }
+   ]
+  },
+  {
+   "id": "P26",
+   "category": "point",
+   "style": "legal",
+   "q": "What liquid uses are exempt from the fuel tax under the farm use exemption, and how is farm use determined?",
+   "answer": "No tax applies to any liquid sold for use or used on a farm for farming purposes, with such use determined under paragraphs (1), (2), and (3) of section 6420(c).",
+   "sections": [
+    "s4041"
+   ],
+   "quotes": [
+    {
+     "section": "s4041",
+     "text": "no tax shall be imposed under this section on any liquid sold for use or used on a farm for farming purposes"
+    }
+   ]
+  },
+  {
+   "id": "P27",
+   "category": "point",
+   "style": "user",
+   "q": "I produce a stage play. What is the biggest venue seating size that still lets it count as a live theatrical production, and is it different for a short run?",
+   "answer": "The venue (or the majority of venues) must hold no more than 3,000 people; for a production presented for not more than 10 weeks of the taxable year, the limit is 6,500.",
+   "sections": [
+    "s181"
+   ],
+   "quotes": [
+    {
+     "section": "s181",
+     "text": "in any venue which has an audience capacity of not more than 3,000 or a series of venues the majority of which have an audience capacity of not more than 3,000"
+    },
+    {
+     "section": "s181",
+     "text": "In the case of a live staged production not described in subparagraph (B) which is produced or presented by a taxable entity for not more than 10 weeks of the taxable year"
+    }
+   ]
+  },
+  {
+   "id": "P28",
+   "category": "point",
+   "style": "legal",
+   "q": "By what date each year must a group health plan submit its pharmacy benefits and drug cost information?",
+   "answer": "Not later than June 1 of each year (the first report due 1 year after enactment of the Consolidated Appropriations Act, 2021), covering the previous plan year.",
+   "sections": [
+    "s9825"
+   ],
+   "quotes": [
+    {
+     "section": "s9825",
+     "text": "not later than June 1 of each year thereafter, a group health plan shall submit to the Secretary, the Secretary of Health and Human Services, and the Secretary of Labor"
+    }
+   ]
+  },
+  {
+   "id": "P29",
+   "category": "point",
+   "style": "user",
+   "q": "My company's retirement plan needs an amendment that applies to last year. How long after the year ends can we adopt it and still have it count back to day one?",
+   "answer": "No later than 2 1/2 months after the close of the plan year (2 years for a multiemployer plan), subject to the benefit-reduction conditions.",
+   "sections": [
+    "s412"
+   ],
+   "quotes": [
+    {
+     "section": "s412",
+     "text": "but no later than 2½ months after the close of the plan year (or, in the case of a multiemployer plan, no later than 2 years after the close of such plan year)"
+    }
+   ]
+  },
+  {
+   "id": "P30",
+   "category": "point",
+   "style": "legal",
+   "q": "When may a business credit that was disallowed by the general business credit limitation be deducted instead?",
+   "answer": "The unused credit amount is allowed as a deduction in the first taxable year following the last year for which it could have been carried as a credit; if the taxpayer dies or ceases to exist earlier, in the year of death or cessation.",
+   "sections": [
+    "s196"
+   ],
+   "quotes": [
+    {
+     "section": "s196",
+     "text": "shall be allowed to the taxpayer as a deduction for the first taxable year following the last taxable year for which such credit could, under section 39, have been allowed as a credit"
+    }
+   ]
+  },
+  {
+   "id": "P31",
+   "category": "point",
+   "style": "user",
+   "q": "Our farm co-op pays members their share of profits. At what yearly amount per member must we file a return on what we paid, and what applies to smaller amounts?",
+   "answer": "A return is required when payments to a person total $10 or more in a calendar year; for payments under $10, a return is needed only when the Secretary requires it.",
+   "sections": [
+    "s6044"
+   ],
+   "quotes": [
+    {
+     "section": "s6044",
+     "text": "aggregating $10 or more to any person during any calendar year, shall make a return according to the forms or regulations prescribed by the Secretary"
+    },
+    {
+     "section": "s6044",
+     "text": "aggregating less than $10 to any person during any calendar year shall, when required by the Secretary, make a return"
+    }
+   ]
+  },
+  {
+   "id": "P32",
+   "category": "point",
+   "style": "legal",
+   "q": "Under section 691(d), how is the surviving annuitant's life expectancy period defined?",
+   "answer": "It is the period starting on the first day of the first period for which the survivor receives an amount under the contract and ending with the close of the taxable year in which the survivor's life expectancy terminates, determined at the decedent's death using actuarial tables.",
+   "sections": [
+    "s691"
+   ],
+   "quotes": [
+    {
+     "section": "s691",
+     "text": "the period beginning with the first day of the first period for which an amount is received by the surviving annuitant under the contract"
+    }
+   ]
+  },
+  {
+   "id": "P33",
+   "category": "point",
+   "style": "legal",
+   "q": "Within what period must a person petition the Tax Court to restrain disclosure of a written determination, and what must the person have done first?",
+   "answer": "Within 60 days after the Secretary mails the notice of intention to disclose, and only after exhausting administrative remedies.",
+   "sections": [
+    "s6110"
+   ],
+   "quotes": [
+    {
+     "section": "s6110",
+     "text": "may, within 60 days after the mailing by the Secretary of a notice of intention to disclose any written determination or background file document"
+    }
+   ]
+  },
+  {
+   "id": "P34",
+   "category": "point",
+   "style": "legal",
+   "q": "What minimum asset level must each plan have for an investment manager's cross-trades between plan accounts to qualify for the exemption?",
+   "answer": "Each participating plan must have assets of at least $100,000,000 (or, for a master trust of a controlled group, the master trust must have at least that amount).",
+   "sections": [
+    "s4975"
+   ],
+   "quotes": [
+    {
+     "section": "s4975",
+     "text": "each plan participating in the transaction has assets of at least $100,000,000, except that if the assets of a plan are invested in a master trust"
+    }
+   ]
+  },
+  {
+   "id": "P35",
+   "category": "point",
+   "style": "legal",
+   "q": "Over what period are geological and geophysical expenses for oil and gas exploration deducted, and how does that change for a major integrated oil company?",
+   "answer": "They are deducted ratably over the 24-month period beginning on the date paid or incurred; for a major integrated oil company a 7-year period is substituted.",
+   "sections": [
+    "s167"
+   ],
+   "quotes": [
+    {
+     "section": "s167",
+     "text": "shall be allowed as a deduction ratably over the 24-month period beginning on the date that such expense was paid or incurred"
+    },
+    {
+     "section": "s167",
+     "text": "In the case of a major integrated oil company, paragraphs (1) and (4) shall be applied by substituting"
+    }
+   ]
+  },
+  {
+   "id": "P36",
+   "category": "point",
+   "style": "legal",
+   "q": "Under section 732(d), within what period after a transfer must a distribution be made for a transferee partner to elect the special basis treatment without a section 754 election?",
+   "answer": "The distribution of non-money property must be made with respect to the transferred interest within 2 years after the transfer.",
+   "sections": [
+    "s732"
+   ],
+   "quotes": [
+    {
+     "section": "s732",
+     "text": "a distribution of property (other than money) is made with respect to the transferred interest within 2 years after such transfer, may elect"
+    }
+   ]
+  },
+  {
+   "id": "P37",
+   "category": "point",
+   "style": "legal",
+   "q": "Which computer software expenses are excluded from qualified higher education expenses under a qualified tuition program?",
+   "answer": "Software designed for sports, games, or hobbies is excluded unless it is predominantly educational in nature.",
+   "sections": [
+    "s529"
+   ],
+   "quotes": [
+    {
+     "section": "s529",
+     "text": "Clause (iii) shall not include expenses for computer software designed for sports, games, or hobbies unless the software is predominantly educational in nature."
+    }
+   ]
+  },
+  {
+   "id": "P38",
+   "category": "point",
+   "style": "legal",
+   "q": "What minimum amount of remediation spending must a tax-exempt organization pay or incur on a qualifying brownfield property to be an eligible taxpayer for excluding gain on its sale from unrelated business income?",
+   "answer": "The organization must pay or incur eligible remediation expenditures exceeding the greater of $550,000 or 12 percent of the property's fair market value when acquired, determined as if no hazardous substance complicated its reuse.",
+   "sections": [
+    "s512"
+   ],
+   "quotes": [
+    {
+     "section": "s512",
+     "text": "pays or incurs eligible remediation expenditures with respect to such property in an amount which exceeds the greater of $550,000 or 12 percent of the fair market value of the property at the time such property was acquired"
+    }
+   ]
+  },
+  {
+   "id": "P39",
+   "category": "point",
+   "style": "legal",
+   "q": "What activities are not counted as processing of tobacco for purposes of the definition of a manufacturer of processed tobacco?",
+   "answer": "The farming or growing of tobacco, and the handling of tobacco solely for sale, shipment, or delivery to a manufacturer of tobacco products or processed tobacco.",
+   "sections": [
+    "s5702"
+   ],
+   "quotes": [
+    {
+     "section": "s5702",
+     "text": "The processing of tobacco shall not include the farming or growing of tobacco or the handling of tobacco solely for sale, shipment, or delivery to a manufacturer of tobacco products or processed tobacco."
+    }
+   ]
+  },
+  {
+   "id": "P40",
+   "category": "point",
+   "style": "legal",
+   "q": "How long after the end of the matching payment period may a presidential candidate keep matching funds to liquidate obligations for qualified campaign expenses?",
+   "answer": "For a period not exceeding 6 months after the end of the matching payment period.",
+   "sections": [
+    "s9038"
+   ],
+   "quotes": [
+    {
+     "section": "s9038",
+     "text": "may be retained for the liquidation of all obligations to pay qualified campaign expenses incurred for a period not exceeding 6 months after the end of the matching payment period"
+    }
+   ]
+  },
+  {
+   "id": "P41",
+   "category": "point",
+   "style": "legal",
+   "q": "What minimum employer contribution must a top-heavy defined contribution plan provide for each non-key employee?",
+   "answer": "Not less than 3 percent of the participant's compensation, though the percentage need not exceed the highest percentage contributed for any key employee.",
+   "sections": [
+    "s416"
+   ],
+   "quotes": [
+    {
+     "section": "s416",
+     "text": "the employer contribution for the year for each participant who is a non-key employee is not less than 3 percent of such participant"
+    }
+   ]
+  },
+  {
+   "id": "P42",
+   "category": "point",
+   "style": "legal",
+   "q": "Besides children under 18, which children are subject to the tax on unearned income at the parent's rate?",
+   "answer": "A child who has attained 18 before year-end, meets the age requirements of section 152(c)(3) (without regard to subparagraph (B)), and whose earned income does not exceed one-half of the individual's support, provided a parent is alive and the child files no joint return.",
+   "sections": [
+    "s1"
+   ],
+   "quotes": [
+    {
+     "section": "s1",
+     "text": "has attained age 18 before the close of the taxable year and meets the age requirements of section 152(c)(3) (determined without regard to subparagraph (B) thereof)"
+    }
+   ]
+  },
+  {
+   "id": "P43",
+   "category": "point",
+   "style": "legal",
+   "q": "What minimum presence in the current year and what weighted aggregate of days over three years satisfy the substantial presence test?",
+   "answer": "The individual must be present at least 31 days in the current year, and the weighted sum of days (current year at full count, first preceding year multiplied by one-third, second preceding year by one-sixth) must equal or exceed 183 days.",
+   "sections": [
+    "s7701"
+   ],
+   "quotes": [
+    {
+     "section": "s7701",
+     "text": "such individual was present in the United States on at least 31 days during the calendar year"
+    },
+    {
+     "section": "s7701",
+     "text": "(when multiplied by the applicable multiplier determined under the following table) equals or exceeds 183 days"
+    }
+   ]
+  },
+  {
+   "id": "P44",
+   "category": "point",
+   "style": "legal",
+   "q": "By when each year must the National Taxpayer Advocate report to Congress on the Office's objectives, and to which committees?",
+   "answer": "Not later than June 30 of each calendar year, to the House Committee on Ways and Means and the Senate Committee on Finance.",
+   "sections": [
+    "s7803"
+   ],
+   "quotes": [
+    {
+     "section": "s7803",
+     "text": "Not later than June 30 of each calendar year, the National Taxpayer Advocate shall report to the Committee on Ways and Means of the House of Representatives and the Committee on Finance of the Senate on the objectives"
+    }
+   ]
+  },
+  {
+   "id": "P45",
+   "category": "point",
+   "style": "legal",
+   "q": "In a church tax examination dealing with unrelated business income tax, how many taxable years may be assessed?",
+   "answer": "Only the 6 most recent taxable years ending before the examination notice date.",
+   "sections": [
+    "s7611"
+   ],
+   "quotes": [
+    {
+     "section": "s7611",
+     "text": "such tax may be assessed, or a proceeding in court for the collection of such tax may be begun without assessment, only with respect to the 6 most recent taxable years ending before the examination notice date"
+    }
+   ]
+  },
+  {
+   "id": "P46",
+   "category": "point",
+   "style": "legal",
+   "q": "What is the amount of the excise tax on an employer that fails to make comparable Archer MSA contributions?",
+   "answer": "35 percent of the aggregate amount the employer contributed to employees' Archer MSAs for taxable years ending with or within the calendar year.",
+   "sections": [
+    "s4980E"
+   ],
+   "quotes": [
+    {
+     "section": "s4980E",
+     "text": "the amount equal to 35 percent of the aggregate amount contributed by the employer to Archer MSAs of employees for taxable years of such employees ending with or within such calendar year"
+    }
+   ]
+  },
+  {
+   "id": "P47",
+   "category": "point",
+   "style": "legal",
+   "q": "Within how many days after an actuarial certification must a multiemployer plan sponsor notify participants and others that the plan is in endangered or critical status?",
+   "answer": "Not later than 30 days after the date of the certification.",
+   "sections": [
+    "s432"
+   ],
+   "quotes": [
+    {
+     "section": "s432",
+     "text": "the plan sponsor shall, not later than 30 days after the date of the certification, provide notification of the endangered or critical status to the participants and beneficiaries"
+    }
+   ]
+  },
+  {
+   "id": "P48",
+   "category": "point",
+   "style": "legal",
+   "q": "How much of the adoption expense credit is refundable?",
+   "answer": "The portion of the credit that does not exceed $5,000 is treated as a refundable credit under subpart C.",
+   "sections": [
+    "s23"
+   ],
+   "quotes": [
+    {
+     "section": "s23",
+     "text": "So much of the credit allowed under paragraph (1) as does not exceed $5,000 shall be treated as a credit allowed under subpart C and not as a credit allowed under this subpart."
+    }
+   ]
+  },
+  {
+   "id": "C01",
+   "category": "cross",
+   "style": "legal",
+   "q": "When the reporting corporation is an applicable taxpayer, what thresholds put it there?",
+   "answer": "The additional base erosion information is required only if the reporting corporation (or the relevant foreign corporation) is an applicable taxpayer. An applicable taxpayer is a corporation other than a RIC, REIT or S corporation whose average annual gross receipts for the prior 3 years are at least $500,000,000 and whose base erosion percentage is 3 percent (2 percent for certain taxpayers) or higher.",
+   "sections": [
+    "s6038A",
+    "s59A"
+   ],
+   "quotes": [
+    {
+     "section": "s6038A",
+     "text": "if the reporting corporation or the foreign corporation to whom section 6038C applies is an applicable taxpayer, the information described in this subsection shall include—"
+    },
+    {
+     "section": "s59A",
+     "text": "the average annual gross receipts of which for the 3-taxable-year period ending with the preceding taxable year are at least $500,000,000, and"
+    }
+   ]
+  },
+  {
+   "id": "C02",
+   "category": "cross",
+   "style": "user",
+   "q": "If I file a Tax Court petition mainly to stall the IRS, can the court penalize me, and what is the most it can order?",
+   "answer": "The deficiency assessment rule cross-refers to damages awarded for proceedings instituted merely for delay. Where proceedings were instituted or maintained primarily for delay (or the position is frivolous or groundless), the Tax Court may require the taxpayer to pay the United States a penalty not exceeding $25,000.",
+   "sections": [
+    "s6215",
+    "s6673"
+   ],
+   "quotes": [
+    {
+     "section": "s6215",
+     "text": "For assessment of damages awarded by Tax Court for instituting proceedings merely for delay, see section 6673."
+    },
+    {
+     "section": "s6673",
+     "text": "the Tax Court, in its decision, may require the taxpayer to pay to the United States a penalty not in excess of $25,000"
+    }
+   ]
+  },
+  {
+   "id": "C03",
+   "category": "cross",
+   "style": "legal",
+   "q": "Which excise levy on rubber wheels is credited to the road fund, and what is its measure and who pays it?",
+   "answer": "The Highway Trust Fund receives amounts equal to the taxes collected under the tire tax provision among the listed excise taxes. That tax is imposed on taxable tires sold by the manufacturer, producer, or importer, at 9.45 cents (4.725 cents for biasply or super single tires) per 10 pounds of maximum rated load capacity above 3,500 pounds.",
+   "sections": [
+    "s9503",
+    "s4071"
+   ],
+   "quotes": [
+    {
+     "section": "s9503",
+     "text": "There are hereby appropriated to the Highway Trust Fund amounts equivalent to the taxes received in the Treasury before October 1, 2028, under the following provisions"
+    },
+    {
+     "section": "s4071",
+     "text": "There is hereby imposed on taxable tires sold by the manufacturer, producer, or importer thereof a tax at the rate of 9.45 cents"
+    }
+   ]
+  },
+  {
+   "id": "C04",
+   "category": "cross",
+   "style": "user",
+   "q": "What type of retirement community is covered by the list of healthcare properties that a trust holding leased real estate may rely on, as that term is defined for loan rules?",
+   "answer": "The REIT rule lists a qualified continuing care facility among health care facilities, with its meaning taken from the below-market loan rules. That meaning: facilities designed to provide services under continuing care contracts, with substantially all residents covered by such contracts, and substantially all service facilities owned or operated by the borrower. Facilities of a type traditionally considered a nursing home are excluded.",
+   "sections": [
+    "s856",
+    "s7872"
+   ],
+   "quotes": [
+    {
+     "section": "s856",
+     "text": "qualified continuing care facility (as defined in section 7872(g)(4)), or other licensed facility which extends medical or nursing or ancillary services to patients"
+    },
+    {
+     "section": "s7872",
+     "text": "shall not include any facility which is of a type which is traditionally considered a nursing home"
+    }
+   ]
+  },
+  {
+   "id": "C05",
+   "category": "cross",
+   "style": "legal",
+   "q": "A small business wants the paid family leave credit, and its written policy must give part-time staff a proportionate share. Who counts as a part-time employee for that?",
+   "answer": "The paid family leave credit requires the policy to give part-time employees a proportionate amount of leave, and part-time status is defined by reference to the Archer MSA comparability rules. A part-time employee is one customarily employed for fewer than 30 hours per week.",
+   "sections": [
+    "s45S",
+    "s4980E"
+   ],
+   "quotes": [
+    {
+     "section": "s45S",
+     "text": "in the case of a qualifying employee who is not a part-time employee (as defined in section 4980E(d)(4)(B))"
+    },
+    {
+     "section": "s4980E",
+     "text": "the term “part-time employee” means any employee who is customarily employed for fewer than 30 hours per week."
+    }
+   ]
+  },
+  {
+   "id": "C06",
+   "category": "cross",
+   "style": "user",
+   "q": "My company elected to be taxed on excess employee perks. Which two kinds of perks are the ones counted as not taxable to the employees when computing the excess?",
+   "answer": "Under the excess-benefits tax, the excess is the value of fringe benefits provided that were not includible in gross income under the first two listed categories of the general fringe-benefit exclusion. Those two categories are no-additional-cost services and qualified employee discounts (the first two of the eight exclusion categories).",
+   "sections": [
+    "s4977",
+    "s132"
+   ],
+   "quotes": [
+    {
+     "section": "s4977",
+     "text": "the aggregate value of the fringe benefits provided by the employer during the calendar year which were not includible in gross income under paragraphs (1) and (2) of section 132(a)"
+    },
+    {
+     "section": "s132",
+     "text": "Gross income shall not include any fringe benefit which qualifies as a"
+    }
+   ]
+  },
+  {
+   "id": "C07",
+   "category": "cross",
+   "style": "legal",
+   "q": "A broker reports basis for a covered security and one dollar figure is off. Under what size of error may the figure be left uncorrected and still be treated as right?",
+   "answer": "The adjusted basis is determined by treating an incorrect dollar amount as correct if correction is not required under the de minimis rules. Under the safe harbor, no correction is needed if no single amount in error differs from the correct amount by more than $100 and no amount reported for tax withheld differs by more than $25, unless the payee elects out.",
+   "sections": [
+    "s6045",
+    "s6722"
+   ],
+   "quotes": [
+    {
+     "section": "s6045",
+     "text": "the customer’s adjusted basis shall be determined by treating any incorrect dollar amount which is not required to be corrected by reason of section 6721(c)(3) or section 6722(c)(3) as the correct amount."
+    },
+    {
+     "section": "s6722",
+     "text": "no single amount in error differs from the correct amount by more than $100, and"
+    }
+   ]
+  },
+  {
+   "id": "C08",
+   "category": "cross",
+   "style": "user",
+   "q": "I work abroad for a foreign subsidiary of a US company. Payments by my employer under a special agreement count toward the refundable child credit. What does the employer agree to pay under it?",
+   "answer": "Amounts paid under a section 3121(l) agreement, which are equivalent to the employee social security taxes, are treated as social security taxes for the refundable child credit computation. Under that agreement an American employer extends social security coverage to US citizens and residents working for its foreign affiliates and pays amounts equivalent to the taxes that would be imposed by sections 3101 and 3111.",
+   "sections": [
+    "s24",
+    "s3121"
+   ],
+   "quotes": [
+    {
+     "section": "s24",
+     "text": "Any amounts paid pursuant to an agreement under section 3121(l) (relating to agreements entered into by American employers with respect to foreign affiliates)"
+    },
+    {
+     "section": "s3121",
+     "text": "amounts equivalent to the sum of the taxes which would be imposed by sections 3101 and 3111"
+    }
+   ]
+  },
+  {
+   "id": "C09",
+   "category": "cross",
+   "style": "legal",
+   "q": "Which annuity arrangements qualify for the parachute payment carve-out in the executive pay excise tax on charities?",
+   "answer": "The exception covers payments made under or to a section 403(b) annuity contract. Such a contract is purchased for an employee by a section 501(c)(3) tax-exempt employer, for an employee of a school by a State or political subdivision, or for a minister.",
+   "sections": [
+    "s4960",
+    "s403"
+   ],
+   "quotes": [
+    {
+     "section": "s4960",
+     "text": "made under or to an annuity contract described in section 403(b) or a plan described in section 457(b),"
+    },
+    {
+     "section": "s403",
+     "text": "for an employee by an employer described in section 501(c)(3) which is exempt from tax under section 501(a),"
+    }
+   ]
+  },
+  {
+   "id": "C10",
+   "category": "cross",
+   "style": "user",
+   "q": "On payee information returns, which occupations must be reported alongside gratuities, and from what year do they get tested?",
+   "answer": "The information return rule requires a separate accounting of cash tips and the occupation of the recipient as described in the qualified tips provision. That provision covers cash tips received in an occupation which customarily and regularly received tips on or before December 31, 2024, as determined by the Secretary.",
+   "sections": [
+    "s6041",
+    "s224"
+   ],
+   "quotes": [
+    {
+     "section": "s6041",
+     "text": "a separate accounting of any such amounts reasonably designated as cash tips and the occupation described in section 224(d)(1) of the person receiving such tips"
+    },
+    {
+     "section": "s224",
+     "text": "cash tips received by an individual in an occupation which customarily and regularly received tips on or before December 31, 2024"
+    }
+   ]
+  },
+  {
+   "id": "C11",
+   "category": "cross",
+   "style": "legal",
+   "q": "Valuation of annuities uses a rate set from government borrowing yields. How is that yield determined each month, and for which term lengths does each version apply?",
+   "answer": "The valuation rate for annuities and remainder interests is 120 percent of the Federal midterm rate under the debt-instrument rules. That rate applies to terms over 3 years but not over 9 years, while the short-term rate covers 3 years or less and the long-term rate over 9 years. The Secretary determines the rates each month for the following month, based on average market yields of marketable US obligations.",
+   "sections": [
+    "s7520",
+    "s1274"
+   ],
+   "quotes": [
+    {
+     "section": "s7520",
+     "text": "using an interest rate (rounded to the nearest 2/10ths of 1 percent) equal to 120 percent of the Federal midterm rate in effect under section 1274(d)(1)"
+    },
+    {
+     "section": "s1274",
+     "text": "The Federal short-term rate shall be the rate determined by the Secretary based on the average market yield"
+    }
+   ]
+  },
+  {
+   "id": "C12",
+   "category": "cross",
+   "style": "user",
+   "q": "I handle an education account for a student and the yearly paperwork was late; $50 penalty applies per failure. What must the paperwork say and who must receive it?",
+   "answer": "The penalty is $50 for each failure to file the report unless the failure was due to reasonable cause. The trustee must make reports on the account to the Secretary and to the account beneficiary regarding contributions, distributions and other matters the Secretary requires, filed and furnished at the required time and manner.",
+   "sections": [
+    "s6693",
+    "s530"
+   ],
+   "quotes": [
+    {
+     "section": "s6693",
+     "text": "shall pay a penalty of $50 for each failure unless it is shown that such failure is due to reasonable cause."
+    },
+    {
+     "section": "s530",
+     "text": "The trustee of a Coverdell education savings account shall make such reports regarding such account to the Secretary and to the beneficiary of the account with respect to contributions, distributions"
+    }
+   ]
+  },
+  {
+   "id": "C13",
+   "category": "cross",
+   "style": "legal",
+   "q": "For the financing test on bonds of native nations, which pay counts toward the ratio with the 20 multiple?",
+   "answer": "The bond test compares outstanding bonds with aggregate wages as defined in the employment tax definitions. Wages means all remuneration for employment, including the cash value of remuneration paid in any medium other than cash, subject to the listed exclusions such as amounts above the contribution and benefit base.",
+   "sections": [
+    "s7871",
+    "s3121"
+   ],
+   "quotes": [
+    {
+     "section": "s7871",
+     "text": "aggregate wages (as defined by section 3121(a)) paid during the preceding calendar year to individuals"
+    },
+    {
+     "section": "s3121",
+     "text": "means all remuneration for employment, including the cash value of all remuneration (including benefits) paid in any medium other than cash"
+    }
+   ]
+  },
+  {
+   "id": "C14",
+   "category": "cross",
+   "style": "user",
+   "q": "My new car had a special mileage-based excise tax built in, and I started using it within 12 months of the first sale. How much does my basis drop and how is the tax amount determined?",
+   "answer": "Because use began within 1 year of the first sale, the basis is reduced by the amount of the gas guzzler tax imposed on the car. That tax is imposed on the manufacturer's sale of each automobile and depends on the fuel economy of the model type, from $0 at 22.5 or more up to $7,700 below 12.5.",
+   "sections": [
+    "s1016",
+    "s4064"
+   ],
+   "quotes": [
+    {
+     "section": "s1016",
+     "text": "the basis of such automobile shall be reduced by the amount of the tax imposed by section 4064 with respect to such automobile."
+    },
+    {
+     "section": "s4064",
+     "text": "There is hereby imposed on the sale by the manufacturer of each automobile a tax determined in accordance with the following table:"
+    }
+   ]
+  },
+  {
+   "id": "C15",
+   "category": "cross",
+   "style": "legal",
+   "q": "The penalty provisions list returns of direct sellers. A business paid a freelancer for work; when is a return due and what details does it carry?",
+   "answer": "Direct-seller returns are treated as information returns. The service-recipient engaged in a trade or business must make a return when aggregate remuneration paid to a person for services in a calendar year equals or exceeds the dollar amount in effect under the general information-at-source threshold, setting out the aggregate amount, cash tips with occupation, and the recipient's name and address.",
+   "sections": [
+    "s6724",
+    "s6041A"
+   ],
+   "quotes": [
+    {
+     "section": "s6724",
+     "text": "section 6041A(a) or (b) (relating to returns of direct sellers),"
+    },
+    {
+     "section": "s6041A",
+     "text": "the aggregate of such remuneration paid to such person during such calendar year equals or exceeds the dollar amount in effect for such calendar year under section 6041(a),"
+    }
+   ]
+  },
+  {
+   "id": "C16",
+   "category": "cross",
+   "style": "user",
+   "q": "A payroll firm pays film crews from its own accounts. When the client does not pay the crews itself, which party is treated as responsible for paying under the general definition that the motion-picture rule borrows?",
+   "answer": "The motion picture project employer must control payment of remuneration to the workers within the meaning of the general wage-withholding employer definition. Under that definition, if the person for whom services are performed lacks control of the payment of wages, the employer is the person having control of the payment of such wages.",
+   "sections": [
+    "s3512",
+    "s3401"
+   ],
+   "quotes": [
+    {
+     "section": "s3512",
+     "text": "controls the payment (within the meaning of section 3401(d)(1)) of remuneration to the motion picture project workers"
+    },
+    {
+     "section": "s3401",
+     "text": "means the person having control of the payment of such wages, and"
+    }
+   ]
+  },
+  {
+   "id": "C17",
+   "category": "cross",
+   "style": "legal",
+   "q": "When someone other than the taxpayer pays to replace lost plants, how is their involvement judged, given that the statute borrows a standard from elsewhere?",
+   "answer": "The capitalization provision says material participation is determined in a manner similar to the cross-referenced estate-tax farm valuation rules. Those rules in turn say it is determined similarly to the manner used for purposes of net earnings from self-employment under the self-employment tax provision.",
+   "sections": [
+    "s263A",
+    "s2032A"
+   ],
+   "quotes": [
+    {
+     "section": "s263A",
+     "text": "The determination of whether an individual materially participates in any activity shall be made in a manner similar to the manner in which such determination is made under section 2032A(e)(6)."
+    },
+    {
+     "section": "s2032A",
+     "text": "Material participation shall be determined in a manner similar to the manner used for purposes of paragraph (1) of section 1402(a) (relating to net earnings from self-employment)."
+    }
+   ]
+  },
+  {
+   "id": "C18",
+   "category": "cross",
+   "style": "user",
+   "q": "If my petition is thrown out, what amount gets collected, and when does that not apply?",
+   "answer": "The assessment provision notes that dismissal of a petition is treated as affirming the deficiency determined by the Secretary. A dismissal is considered the court's decision that the deficiency is the amount the Secretary determined, with an order entering that amount, except where the court cannot determine the amount from the record or the dismissal is for lack of jurisdiction.",
+   "sections": [
+    "s6215",
+    "s7459"
+   ],
+   "quotes": [
+    {
+     "section": "s6215",
+     "text": "For dismissal of petition by Tax Court as affirmation of deficiency as determined by the Secretary, see section 7459(d)."
+    },
+    {
+     "section": "s7459",
+     "text": "a decision of the Tax Court dismissing the proceeding shall be considered as its decision that the deficiency is the amount determined by the Secretary"
+    }
+   ]
+  },
+  {
+   "id": "C19",
+   "category": "cross",
+   "style": "legal",
+   "q": "The saver's credit counts voluntary employee contributions to a qualified retirement plan, as that term is defined for a separate tax on retirement account buildup. What kinds of plans does it cover?",
+   "answer": "The saver's credit counts voluntary employee contributions to any 'qualified retirement plan' as defined for the excise tax on accumulations. That term covers a section 401(a) qualified trust, a 403(a) annuity plan, a 403(b) annuity contract, an IRA account and an IRA annuity, plus anything the Secretary has determined to be such a plan.",
+   "sections": [
+    "s25B",
+    "s4974"
+   ],
+   "quotes": [
+    {
+     "section": "s25B",
+     "text": "the amount of voluntary employee contributions by such individual to any qualified retirement plan (as defined in section 4974(c))."
+    },
+    {
+     "section": "s4974",
+     "text": "a plan described in section 401(a) which includes a trust exempt from tax under section 501(a),"
+    }
+   ]
+  },
+  {
+   "id": "C20",
+   "category": "cross",
+   "style": "user",
+   "q": "An exception to church examination limits covers rush assessments of income taxes. What circumstances permit them?",
+   "answer": "The church inquiry restrictions do not apply to jeopardy assessments of income taxes. A jeopardy assessment may be made when the Secretary believes assessment or collection of a deficiency will be jeopardized by delay; the Secretary then assesses immediately, notwithstanding the usual restriction on assessing before the Tax Court petition period, and makes notice and demand for payment.",
+   "sections": [
+    "s7611",
+    "s6861"
+   ],
+   "quotes": [
+    {
+     "section": "s7611",
+     "text": "or section 6861 (relating to jeopardy assessments of income taxes, etc.)"
+    },
+    {
+     "section": "s6861",
+     "text": "If the Secretary believes that the assessment or collection of a deficiency, as defined in section 6211, will be jeopardized by delay"
+    }
+   ]
+  },
+  {
+   "id": "C21",
+   "category": "cross",
+   "style": "legal",
+   "q": "We elected to transfer the credit for producing a low-carbon gaseous fuel, which has a 10-year election period. How is the yearly amount of that production credit computed?",
+   "answer": "The credit for clean hydrogen production is an eligible credit for transfer, with the election made per facility for each year of the 10-year period from placed-in-service. The yearly credit equals the kilograms of qualified clean hydrogen produced at a qualified facility during that 10-year period, multiplied by the applicable amount.",
+   "sections": [
+    "s6418",
+    "s45V"
+   ],
+   "quotes": [
+    {
+     "section": "s6418",
+     "text": "The clean hydrogen production credit determined under section 45V(a)."
+    },
+    {
+     "section": "s45V",
+     "text": "the kilograms of qualified clean hydrogen produced by the taxpayer during such taxable year"
+    }
+   ]
+  },
+  {
+   "id": "C22",
+   "category": "cross",
+   "style": "user",
+   "q": "The air travel domestic segment tax of $3.00 is adjusted for inflation each year. How is the cost-of-living adjustment calculated?",
+   "answer": "The $3.00 domestic segment tax is increased for inflation using the cost-of-living adjustment under the income tax rate-table rules, with the year before the last nonindexed year substituted for 2016. That adjustment is the percentage by which the chained CPI for the preceding calendar year exceeds the 2016 CPI (scaled by the ratio of the 2016 chained CPI to the 2016 CPI), and the resulting increase is rounded to a multiple of 10 cents.",
+   "sections": [
+    "s4261",
+    "s1"
+   ],
+   "quotes": [
+    {
+     "section": "s4261",
+     "text": "the cost-of-living adjustment determined under section 1(f)(3) for such calendar year by substituting the year before the last nonindexed year for “calendar year 2016”"
+    },
+    {
+     "section": "s1",
+     "text": "The cost-of-living adjustment for any calendar year is the percentage (if any) by which—"
+    }
+   ]
+  },
+  {
+   "id": "C23",
+   "category": "cross",
+   "style": "legal",
+   "q": "Former and current officers with access to returns may not disclose them. Is merely looking at a return without authorization also forbidden for a federal worker?",
+   "answer": "The confidentiality rule only prohibits disclosure of return information obtained through service. Separately, it is unlawful for any officer or employee of the United States (and certain other persons) to willfully inspect, except as authorized in the title, any return or return information.",
+   "sections": [
+    "s6103",
+    "s7213A"
+   ],
+   "quotes": [
+    {
+     "section": "s6103",
+     "text": "shall disclose any return or return information obtained by him in any manner in connection with his service as such an officer or an employee or otherwise or under the provisions of this section."
+    },
+    {
+     "section": "s7213A",
+     "text": "willfully to inspect, except as authorized in this title, any return or return information."
+    }
+   ]
+  },
+  {
+   "id": "C24",
+   "category": "cross",
+   "style": "user",
+   "q": "I blend alcohol into fuel and claim a credit against a federal excise tax. Which events trigger that underlying tax in the first place?",
+   "answer": "The mixture credit is allowed against the tax on taxable fuels. That tax is imposed on removal of the fuel from a refinery or terminal, on entry into the United States for consumption, use or warehousing, and on sale to a person not registered, unless there was a prior taxable removal or entry.",
+   "sections": [
+    "s6426",
+    "s4081"
+   ],
+   "quotes": [
+    {
+     "section": "s6426",
+     "text": "against the tax imposed by section 4081 an amount equal to the sum of the credits described in subsections (b), (c), (e), and (k)"
+    },
+    {
+     "section": "s4081",
+     "text": "the sale of a taxable fuel to any person who is not registered under section 4101 unless there was a prior taxable removal or entry of such fuel"
+    }
+   ]
+  },
+  {
+   "id": "C25",
+   "category": "cross",
+   "style": "legal",
+   "q": "Someone who disobeys a summons in a fuel-payment claim check: how does enforcement work, and where does the Secretary's power come from?",
+   "answer": "The summons enforcement rule covers persons summoned under the gasoline-claims examination provision. That provision gives the Secretary the examination-of-books-and-witnesses powers of the general summons authority (paragraphs (1)-(3) of section 7602(a)) as if the claimant were the person liable for tax, to ascertain the correctness of a claim or payment.",
+   "sections": [
+    "s7604",
+    "s6421"
+   ],
+   "quotes": [
+    {
+     "section": "s7604",
+     "text": "Whenever any person summoned under section 6420(e)(2), 6421(g)(2), 6427(j)(2), or 7602 neglects or refuses to obey such summons"
+    },
+    {
+     "section": "s6421",
+     "text": "the Secretary shall have the authority granted by paragraphs (1), (2), and (3) of section 7602(a) (relating to examination of books and witnesses) as if the claimant were the person liable for tax"
+    }
+   ]
+  },
+  {
+   "id": "C26",
+   "category": "cross",
+   "style": "user",
+   "q": "Real estate agents are not employees under the special rule, but not for income tax if treated as employees under retirement rules for the self-employed. Who is a self-employed individual treated that way?",
+   "answer": "The real estate agent and direct seller rule does not apply for income tax purposes to the extent the individual is treated as an employee under the self-employed retirement-plan rules. Under those rules a self-employed individual is one who has earned income (net earnings from self-employment, with adjustments) for the taxable year, and such an individual is treated as an employee.",
+   "sections": [
+    "s3508",
+    "s401"
+   ],
+   "quotes": [
+    {
+     "section": "s3508",
+     "text": "This section shall not apply for purposes of subtitle A to the extent that the individual is treated as an employee under section 401(c)(1)"
+    },
+    {
+     "section": "s401",
+     "text": "The term “self-employed individual” means, with respect to any taxable year, an individual who has earned income (as defined in paragraph (2)) for such taxable year."
+    }
+   ]
+  },
+  {
+   "id": "C27",
+   "category": "cross",
+   "style": "legal",
+   "q": "For deciding whether someone has to file a return at all, which home-sale gain item is left out of gross income, and what test under the general rule decides if such gain is excluded?",
+   "answer": "Under the filing-requirement rule, gross income is computed without regard to the principal-residence gain exclusion (and the foreign earned income exclusion). The exclusion itself applies where, during the 5-year period ending on the sale, the taxpayer owned and used the property as a principal residence for periods aggregating 2 years or more.",
+   "sections": [
+    "s6012",
+    "s121"
+   ],
+   "quotes": [
+    {
+     "section": "s6012",
+     "text": "gross income shall be computed without regard to the exclusion provided for in section 121 (relating to gain from sale of principal residence)"
+    },
+    {
+     "section": "s121",
+     "text": "Gross income shall not include gain from the sale or exchange of property if, during the 5-year period ending on the date of the sale or exchange"
+    }
+   ]
+  },
+  {
+   "id": "C28",
+   "category": "cross",
+   "style": "user",
+   "q": "When can neither side challenge a court ruling on a deficiency any further, if nobody pursues review?",
+   "answer": "The Tax Court deficiency rules say finality is determined under the separate finality provision. Under it, the decision becomes final upon the expiration of the time allowed for filing a notice of appeal, if no such notice has been duly filed within that time.",
+   "sections": [
+    "s6214",
+    "s7481"
+   ],
+   "quotes": [
+    {
+     "section": "s6214",
+     "text": "the date on which a decision of the Tax Court becomes final shall be determined according to the provisions of section 7481"
+    },
+    {
+     "section": "s7481",
+     "text": "Upon the expiration of the time allowed for filing a notice of appeal, if no such notice has been duly filed within such time"
+    }
+   ]
+  },
+  {
+   "id": "C29",
+   "category": "cross",
+   "style": "legal",
+   "q": "Partnerships get fined for skipping a certain return-like filing about downstream owners. Which downstream owners must file it and when?",
+   "answer": "The failure-to-file penalty reaches partnerships that fail to file the tracking report. The report is required of a partner that receives a statement and is itself a partnership or S corporation, with respect to its share of the adjustment, and is due no later than the due date for the return for the adjustment year of the audited partnership.",
+   "sections": [
+    "s6698",
+    "s6226"
+   ],
+   "quotes": [
+    {
+     "section": "s6698",
+     "text": "if any partnership required to file a return under section 6031, or a partnership adjustment tracking report under section 6226(b)(4)(A), for any taxable year"
+    },
+    {
+     "section": "s6226",
+     "text": "file with the Secretary a partnership adjustment tracking report which includes such information as the Secretary may require"
+    }
+   ]
+  },
+  {
+   "id": "C30",
+   "category": "cross",
+   "style": "user",
+   "q": "The collection clock is paused during any payment relief for a decedent's tax. For how many years at most may that relief run?",
+   "answer": "The collection limitation period for estate tax is suspended during any extension of time to pay granted under the estate-tax extension provision. That provision lets the IRS, for reasonable cause, extend payment of estate tax for a reasonable period not exceeding 10 years from the original payment due date.",
+   "sections": [
+    "s6503",
+    "s6161"
+   ],
+   "quotes": [
+    {
+     "section": "s6503",
+     "text": "The running of the period of limitation for collection of any tax imposed by chapter 11 shall be suspended for the period of any extension of time for payment granted under the provisions of section 6161(a)(2)"
+    },
+    {
+     "section": "s6161",
+     "text": "for a reasonable period not in excess of 10 years from the date prescribed by section 6151(a) for payment of the tax"
+    }
+   ]
+  },
+  {
+   "id": "C31",
+   "category": "cross",
+   "style": "legal",
+   "q": "Up to what cap is a contribution designated as not deducted left out of the excess count for the 6 percent tax, and how is that cap built?",
+   "answer": "A designated nondeductible contribution that does not exceed the nondeductible limit is not an excess contribution. The limit is the excess of the amount deductible without regard to the income phase-out over the amount deductible with regard to it, and it is increased by any amount the taxpayer elects not to deduct.",
+   "sections": [
+    "s4973",
+    "s408"
+   ],
+   "quotes": [
+    {
+     "section": "s4973",
+     "text": "Such term shall not include any designated nondeductible contribution (as defined in subparagraph (C) of section 408(o)(2)) which does not exceed the nondeductible limit under subparagraph (B) thereof by reason of an election under section 408(o)(5)."
+    },
+    {
+     "section": "s408",
+     "text": "If a taxpayer elects not to deduct an amount which (without regard to this clause) is allowable as a deduction under section 219 for any taxable year, the nondeductible limit for such taxable year shall be increased by such amount."
+    }
+   ]
+  },
+  {
+   "id": "C32",
+   "category": "cross",
+   "style": "user",
+   "q": "Which riders are disregarded when measuring the payout at death for tax-free treatment, and how do they count otherwise?",
+   "answer": "The exclusion test disregards qualified additional benefits. Those are guaranteed insurability, accidental death or disability benefits, family term coverage, disability waiver benefits, and others prescribed by regulation. They are not treated as future benefits, though their charges are, and other additional benefits are not future benefits and unfunded charges are not premiums.",
+   "sections": [
+    "s101",
+    "s7702"
+   ],
+   "quotes": [
+    {
+     "section": "s101",
+     "text": "any amount payable by reason of the death of the insured (determined without regard to any qualified additional benefit) is not at any time less than the applicable percentage"
+    },
+    {
+     "section": "s7702",
+     "text": "qualified additional benefits shall not be treated as future benefits under the contract, but the charges for such benefits shall be treated as future benefits"
+    }
+   ]
+  },
+  {
+   "id": "C33",
+   "category": "cross",
+   "style": "legal",
+   "q": "Tax on distilled spirits removed from the distillery and not deposited in bonded storage must be assessed within the period of limitation once the Secretary learns of the removal. What is the general length and starting point of that assessment period?",
+   "answer": "The spirits rule requires assessment against the distiller within the general assessment limitations period once the Secretary obtains knowledge. That general rule gives 3 years after the return was filed (or, for tax payable by stamp, 3 years after payment of any part), unless otherwise provided.",
+   "sections": [
+    "s5006",
+    "s6501"
+   ],
+   "quotes": [
+    {
+     "section": "s5006",
+     "text": "shall, at any time within the period of limitation provided in section 6501, when knowledge of such fact is obtained by the Secretary, be assessed on the distiller"
+    },
+    {
+     "section": "s6501",
+     "text": "the amount of any tax imposed by this title shall be assessed within 3 years after the return was filed"
+    }
+   ]
+  },
+  {
+   "id": "C34",
+   "category": "cross",
+   "style": "legal",
+   "q": "Which payments trigger the disclosure duty whose breach costs $10 each, and are payments to a church for a spiritual benefit covered?",
+   "answer": "The penalty is $10 for each contribution lacking the required disclosure (capped at $5,000 per event or mailing, unless reasonable cause). A quid pro quo contribution is a payment made partly as a contribution and partly in consideration for goods or services from the donee organization; it excludes payments to a religious organization where the donor receives solely an intangible religious benefit not generally sold commercially.",
+   "sections": [
+    "s6714",
+    "s6115"
+   ],
+   "quotes": [
+    {
+     "section": "s6714",
+     "text": "such organization shall pay a penalty of $10 for each contribution in respect of which the organization fails to make the required disclosure"
+    },
+    {
+     "section": "s6115",
+     "text": "means a payment made partly as a contribution and partly in consideration for goods or services provided to the payor by the donee organization."
+    }
+   ]
+  },
+  {
+   "id": "C35",
+   "category": "cross",
+   "style": "legal",
+   "q": "A QTIP election on a gift to a spouse must be made by the gift tax return due date, ignoring a special rule. What is that due date and when can it be extended or shortened?",
+   "answer": "The QTIP election must be made on or before the gift tax return due date set by the return-timing rules, determined without regard to the special rule for decedent donors. That date is April 15 following the close of the calendar year, and an extension granted for the income tax return for that calendar year is deemed also an extension for the gift tax return.",
+   "sections": [
+    "s2523",
+    "s6075"
+   ],
+   "quotes": [
+    {
+     "section": "s2523",
+     "text": "An election under this subsection with respect to any property shall be made on or before the date prescribed by section 6075(b) for filing a gift tax return"
+    },
+    {
+     "section": "s6075",
+     "text": "Returns made under section 6019 (relating to gift taxes) shall be filed on or before the 15th day of April following the close of the calendar year."
+    }
+   ]
+  },
+  {
+   "id": "C36",
+   "category": "cross",
+   "style": "legal",
+   "q": "When a payer fails to take tax out of pay but the worker later pays the tax, the original rule says what, and does it excuse additions to tax? The misclassification liability rule switches that rule off.",
+   "answer": "The misclassification rule says section 3402(d) shall not apply to the employer's liability computed there. Section 3402(d) normally provides that if the employer fails to withhold and the tax is later paid by the employee, the tax is not collected from the employer, but it never relieves the employer from penalties or additions to the tax.",
+   "sections": [
+    "s3509",
+    "s3402"
+   ],
+   "quotes": [
+    {
+     "section": "s3509",
+     "text": "section 3402(d) and section 6521 shall not apply."
+    },
+    {
+     "section": "s3402",
+     "text": "the tax so required to be deducted and withheld shall not be collected from the employer"
+    }
+   ]
+  },
+  {
+   "id": "C37",
+   "category": "cross",
+   "style": "legal",
+   "q": "The information-return duty on administrators attaches to each applicable retirement plan. Name the kinds of arrangements the Code lists for that term.",
+   "answer": "The reporting duty applies to each applicable retirement plan as defined in the Roth elective deferral rules. That covers a qualified section 401(a) trust exempt from tax, a section 403(b) annuity contract plan funded by employer contributions, and an eligible deferred compensation plan of an eligible governmental employer under section 457.",
+   "sections": [
+    "s6047",
+    "s402A"
+   ],
+   "quotes": [
+    {
+     "section": "s6047",
+     "text": "The Secretary shall require the plan administrator of each applicable retirement plan (as defined in section 402A) to make such returns and reports regarding designated Roth contributions"
+    },
+    {
+     "section": "s402A",
+     "text": "an eligible deferred compensation plan (as defined in section 457(b)) of an eligible employer described in section 457(e)(1)(A)"
+    }
+   ]
+  },
+  {
+   "id": "C38",
+   "category": "cross",
+   "style": "legal",
+   "q": "In testing control of a foreign business entity, which family members' shareholdings are credited to an individual, and is a divorced spouse included?",
+   "answer": "Control uses the constructive ownership rules with modifications (such as 10 percent for 50 percent in the corporation attribution rule). Under those rules an individual is treated as owning stock owned by his spouse (other than a legally separated spouse), children, grandchildren and parents, including legally adopted children.",
+   "sections": [
+    "s6038",
+    "s318"
+   ],
+   "quotes": [
+    {
+     "section": "s6038",
+     "text": "For purposes of this paragraph, the rules prescribed by section 318(a) for determining ownership of stock shall apply; except that—"
+    },
+    {
+     "section": "s318",
+     "text": "his spouse (other than a spouse who is legally separated from the individual under a decree of divorce or separate maintenance), and"
+    }
+   ]
+  },
+  {
+   "id": "C39",
+   "category": "cross",
+   "style": "legal",
+   "q": "The limit for teachers and trainees counting as exempt from the substantial presence test uses 4 years instead of 2 when all compensation is of a described kind. What compensation is that?",
+   "answer": "For teachers and trainees, the exempt-individual limit looks at 2 of the preceding 6 years, but 4 calendar years if all of the individual's compensation is described in the nonresident alien exclusion. That compensation is pay from a foreign employer to a nonresident alien temporarily present as an F, J or Q nonimmigrant.",
+   "sections": [
+    "s7701",
+    "s872"
+   ],
+   "quotes": [
+    {
+     "section": "s7701",
+     "text": "In the case of an individual all of whose compensation is described in section 872(b)(3), the preceding sentence shall be applied by substituting “4 calendar years” for “2 calendar years”."
+    },
+    {
+     "section": "s872",
+     "text": "Compensation paid by a foreign employer to a nonresident alien individual for the period he is temporarily present in the United States as a nonimmigrant under subparagraph (F), (J), or (Q)"
+    }
+   ]
+  },
+  {
+   "id": "C40",
+   "category": "cross",
+   "style": "legal",
+   "q": "Capitalized interest rules exclude the maturing time for beer, wine and spirits. How does the Code define the first of those?",
+   "answer": "The production period does not include the aging period for beer. Beer covers beer, ale, porter, stout and similar fermented beverages (including sake) containing one-half of 1 percent or more alcohol by volume, brewed from malt or a substitute.",
+   "sections": [
+    "s263A",
+    "s5052"
+   ],
+   "quotes": [
+    {
+     "section": "s263A",
+     "text": "For purposes of this subsection, the production period shall not include the aging period for—"
+    },
+    {
+     "section": "s5052",
+     "text": "means beer, ale, porter, stout, and other similar fermented beverages (including sake or similar products) of any name or description containing one-half of 1 percent or more of alcohol by volume"
+    }
+   ]
+  },
+  {
+   "id": "C41",
+   "category": "cross",
+   "style": "legal",
+   "q": "The penalty for failing to furnish payee statements covers one given by an entity to owners after an examination adjustment. What does the entity have to show and by when must it opt in?",
+   "answer": "The statement is covered as a payee statement. It is furnished to each partner for the reviewed year and to the Secretary and shows the partner's share of any adjustment to a partnership-related item. It accompanies an election made not later than 45 days after the notice of final partnership adjustment.",
+   "sections": [
+    "s6724",
+    "s6226"
+   ],
+   "quotes": [
+    {
+     "section": "s6724",
+     "text": "section 6226(a)(2) (relating to statements relating to alternative to payment of imputed underpayment by partnership) or under any other provision of this title which provides for the application of rules similar to such section,"
+    },
+    {
+     "section": "s6226",
+     "text": "furnishes to each partner of the partnership for the reviewed year and to the Secretary a statement of the partner’s share of any adjustment to a partnership-related item"
+    }
+   ]
+  },
+  {
+   "id": "C42",
+   "category": "cross",
+   "style": "legal",
+   "q": "A foundation hoping for abatement of unpaid termination tax must wait on State corrective action. Which IRS events must have been reported to the State before that?",
+   "answer": "Abatement requires that, after the Secretary's prescribed notification, the State officer within one year notifies the Secretary that corrective action has begun under State law. The Secretary's notification to the State officer includes notice of the mailing of a notice of deficiency of tax imposed under the termination provision or chapters 41 or 42.",
+   "sections": [
+    "s507",
+    "s6104"
+   ],
+   "quotes": [
+    {
+     "section": "s507",
+     "text": "following the notification prescribed in section 6104(c) to the appropriate State officer, such State officer within one year notifies the Secretary"
+    },
+    {
+     "section": "s6104",
+     "text": "notify the appropriate State officer of the mailing of a notice of deficiency of tax imposed under section 507 or chapter 41 or 42, and"
+    }
+   ]
+  },
+  {
+   "id": "C43",
+   "category": "cross",
+   "style": "legal",
+   "q": "For large group health plans, all employees of a group of related service firms count as working for one employer. How is that group defined, for example a service firm and its shareholder firms?",
+   "answer": "For a large group health plan, all employees of an affiliated service group are treated as employed by a single employer. An affiliated service group consists of a service organization plus a service organization that is a shareholder or partner and regularly performs services for or with it, and certain other organizations performing services historically done by employees with 10 percent or more held by highly compensated employees, plus certain management-function groups.",
+   "sections": [
+    "s5000",
+    "s414"
+   ],
+   "quotes": [
+    {
+     "section": "s5000",
+     "text": "all employees of the members of an affiliated service group (as defined in section 414(m)) shall be treated as employed by a single employer"
+    },
+    {
+     "section": "s414",
+     "text": "the term “affiliated service group” means a group consisting of a service organization"
+    }
+   ]
+  },
+  {
+   "id": "C44",
+   "category": "cross",
+   "style": "legal",
+   "q": "In the excise tax on undistributed income of regulated investment companies, how is net capital gain computed from the company's long-term and short-term results, apart from the October 31 year-end convention?",
+   "answer": "The RIC excise tax uses the general capital gain definition, applied with a 1-year period ending October 31 treated as the taxable year. Net capital gain is the excess of net long-term capital gain over net short-term capital loss for the year.",
+   "sections": [
+    "s4982",
+    "s1222"
+   ],
+   "quotes": [
+    {
+     "section": "s4982",
+     "text": "has the meaning given such term by section 1222(11) (determined by treating the 1-year period ending on October 31 of the calendar year as the company"
+    },
+    {
+     "section": "s1222",
+     "text": "the excess of the net long-term capital gain for the taxable year over the net short-term capital loss for such year"
+    }
+   ]
+  },
+  {
+   "id": "C45",
+   "category": "cross",
+   "style": "legal",
+   "q": "An ESOP allocates reversion money from a suspense account; each allocation's annual addition is capped at the securities' value. What items make up an annual addition?",
+   "answer": "The allocation is treated as an employer contribution, and its annual addition is capped at the value of the securities when credited to the suspense account. An annual addition is the sum for the year of employer contributions, employee contributions and forfeitures, with employee contributions determined without rollovers or excludable SEP contributions.",
+   "sections": [
+    "s4980",
+    "s415"
+   ],
+   "quotes": [
+    {
+     "section": "s4980",
+     "text": "the annual addition (as determined under section 415(c)) attributable to each such allocation shall not exceed the value of such securities as of the time such securities were credited to such suspense account"
+    },
+    {
+     "section": "s415",
+     "text": "For purposes of paragraph (1), the term “annual addition” means the sum of any year of—"
+    }
+   ]
+  },
+  {
+   "id": "C46",
+   "category": "cross",
+   "style": "legal",
+   "q": "A transfer of a retained interest to a spouse is not a taxable event if no taxable gift results from the yearly per-recipient allowance. What dollar amount is that, and which gifts do not qualify?",
+   "answer": "A transfer to a spouse is not a taxable event under the special valuation rule if it creates no taxable gift because of the annual exclusion. That exclusion covers the first $10,000 (indexed for inflation after 1998, rounded down to a multiple of $1,000) of gifts to each person per calendar year, but not gifts of future interests in property.",
+   "sections": [
+    "s2701",
+    "s2503"
+   ],
+   "quotes": [
+    {
+     "section": "s2701",
+     "text": "any deduction allowed under section 2523, or the exclusion under section 2503(b)"
+    },
+    {
+     "section": "s2503",
+     "text": "In the case of gifts (other than gifts of future interests in property) made to any person by the donor during the calendar year, the first $10,000 of such gifts"
+    }
+   ]
+  },
+  {
+   "id": "C47",
+   "category": "cross",
+   "style": "legal",
+   "q": "Which returns does the penalty part treat as information returns, and what exactly does the one for securities dealers have to disclose about the people they serve?",
+   "answer": "Returns of brokers are listed among the returns that are information returns for penalty purposes. The broker must, when required by the Secretary, make a return showing each customer's name and address, with details of gross proceeds and other information required by forms or regulations.",
+   "sections": [
+    "s6724",
+    "s6045"
+   ],
+   "quotes": [
+    {
+     "section": "s6724",
+     "text": "section 6045(a) or (d) (relating to returns of brokers),"
+    },
+    {
+     "section": "s6045",
+     "text": "Every person doing business as a broker shall, when required by the Secretary, make a return, in accordance with such regulations as the Secretary may prescribe"
+    }
+   ]
+  },
+  {
+   "id": "C48",
+   "category": "cross",
+   "style": "legal",
+   "q": "Small tobacco manufacturers with receipts under $500,000 pay a reduced annual tax. Using the rules borrowed from another section, how are receipts measured for periods shorter than a year, and is anything netted out?",
+   "answer": "The reduced $500 tax for small proprietors uses rules similar to subparagraphs (B) and (C) of the cash-method gross receipts test. A taxable year shorter than 12 months has its receipts annualized by multiplying by 12 and dividing by the number of months in the short period, and gross receipts are reduced by returns and allowances made during the year.",
+   "sections": [
+    "s5731",
+    "s448"
+   ],
+   "quotes": [
+    {
+     "section": "s5731",
+     "text": "rules similar to the rules of subparagraphs (B) and (C) of section 448(c)(3) shall apply."
+    },
+    {
+     "section": "s448",
+     "text": "Gross receipts for any taxable year shall be reduced by returns and allowances made during such year."
+    }
+   ]
+  },
+  {
+   "id": "G01",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Which sections other than section 401 use the term 'elective deferral' as a defined or cross-referenced concept? List the sections.",
+   "answer": "Sections other than s401 using 'elective deferral' as a retirement-plan term.",
+   "gold": [
+    "s25B",
+    "s45E",
+    "s45AA",
+    "s72",
+    "s402",
+    "s402A",
+    "s403",
+    "s404",
+    "s408",
+    "s414",
+    "s415",
+    "s501",
+    "s6051",
+    "s6433"
+   ],
+   "dropped": [
+    "s852",
+    "s4982"
+   ],
+   "property": {
+    "kind": "uses_term",
+    "term": "elective deferral"
+   },
+   "candidates": [
+    "s25B",
+    "s45E",
+    "s45AA",
+    "s72",
+    "s402",
+    "s402A",
+    "s403",
+    "s404",
+    "s408",
+    "s414",
+    "s415",
+    "s501",
+    "s852",
+    "s4982",
+    "s6051",
+    "s6433"
+   ]
+  },
+  {
+   "id": "G02",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which provisions of the Code refer to section 877, the expatriation-to-avoid-tax rule? List the sections.",
+   "answer": "Sections whose text cross-refers to section 877.",
+   "gold": [
+    "s121",
+    "s865",
+    "s871",
+    "s877A",
+    "s894",
+    "s2107",
+    "s2501",
+    "s3405",
+    "s6039G",
+    "s7701"
+   ],
+   "dropped": [
+    "s2"
+   ],
+   "property": {
+    "kind": "refers_to",
+    "target": "s877"
+   },
+   "candidates": [
+    "s2",
+    "s121",
+    "s865",
+    "s871",
+    "s877A",
+    "s894",
+    "s2107",
+    "s2501",
+    "s3405",
+    "s6039G",
+    "s7701"
+   ]
+  },
+  {
+   "id": "G03",
+   "category": "global",
+   "kind": "heading_group",
+   "style": "legal",
+   "q": "Which sections have a heading that refers to an investment company (regulated, small business, or passive foreign)? List the sections.",
+   "answer": "Sections whose headings contain 'investment company'.",
+   "gold": [
+    "s851",
+    "s854",
+    "s855",
+    "s1242",
+    "s1243",
+    "s1297"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "heading_group",
+    "phrase": "investment company"
+   },
+   "candidates": [
+    "s851",
+    "s854",
+    "s855",
+    "s1242",
+    "s1243",
+    "s1297"
+   ]
+  },
+  {
+   "id": "G04",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Which sections other than section 224 use the term 'social security number'? List the sections.",
+   "answer": "Sections other than s224 containing 'social security number'.",
+   "gold": [
+    "s24",
+    "s25A",
+    "s32",
+    "s108",
+    "s151",
+    "s225",
+    "s530A",
+    "s3402",
+    "s6051",
+    "s6213",
+    "s6428",
+    "s6428A",
+    "s6428B",
+    "s6434"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "social security number"
+   },
+   "candidates": [
+    "s24",
+    "s25A",
+    "s32",
+    "s108",
+    "s151",
+    "s225",
+    "s530A",
+    "s3402",
+    "s6051",
+    "s6213",
+    "s6428",
+    "s6428A",
+    "s6428B",
+    "s6434"
+   ]
+  },
+  {
+   "id": "G05",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which sections of the Code refer to the tax on self-dealing imposed by section 4941? List the sections.",
+   "answer": "Sections whose text cross-refers to section 4941.",
+   "gold": [
+    "s508",
+    "s4946",
+    "s4947",
+    "s4962",
+    "s4963",
+    "s6213",
+    "s7422",
+    "s7454"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "refers_to",
+    "target": "s4941"
+   },
+   "candidates": [
+    "s508",
+    "s4946",
+    "s4947",
+    "s4962",
+    "s4963",
+    "s6213",
+    "s7422",
+    "s7454"
+   ]
+  },
+  {
+   "id": "G06",
+   "category": "global",
+   "kind": "heading_group",
+   "style": "legal",
+   "q": "Which sections have headings about long-term care (insurance contracts, benefits, premium statements)? List the sections.",
+   "answer": "Sections whose headings contain 'long-term care'.",
+   "gold": [
+    "s4980C",
+    "s6050Q",
+    "s6050U",
+    "s6050Z",
+    "s7702B"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "heading_group",
+    "phrase": "long term"
+   },
+   "candidates": [
+    "s460",
+    "s4980C",
+    "s6050Q",
+    "s6050U",
+    "s6050Z",
+    "s7702B"
+   ]
+  },
+  {
+   "id": "G07",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Where in the Code is the term 'private activity bond' used outside section 141? List the sections.",
+   "answer": "Sections other than s141 containing 'private activity bond'.",
+   "gold": [
+    "s25",
+    "s48E",
+    "s56",
+    "s57",
+    "s103",
+    "s142",
+    "s143",
+    "s145",
+    "s146",
+    "s147",
+    "s148",
+    "s149",
+    "s150",
+    "s265",
+    "s1394",
+    "s7871"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "private activity bond"
+   },
+   "candidates": [
+    "s25",
+    "s48E",
+    "s56",
+    "s57",
+    "s103",
+    "s142",
+    "s143",
+    "s145",
+    "s146",
+    "s147",
+    "s148",
+    "s149",
+    "s150",
+    "s265",
+    "s1394",
+    "s7871"
+   ]
+  },
+  {
+   "id": "G08",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which provisions of the Code refer to section 6532, the periods of limitation on suits? List the sections.",
+   "answer": "Sections whose text cross-refers to section 6532.",
+   "gold": [
+    "s2058",
+    "s6015",
+    "s6330",
+    "s6512",
+    "s6515",
+    "s7405",
+    "s7426",
+    "s7479"
+   ],
+   "dropped": [
+    "s6514"
+   ],
+   "property": {
+    "kind": "refers_to",
+    "target": "s6532"
+   },
+   "candidates": [
+    "s2058",
+    "s6015",
+    "s6330",
+    "s6512",
+    "s6514",
+    "s6515",
+    "s7405",
+    "s7426",
+    "s7479"
+   ]
+  },
+  {
+   "id": "G09",
+   "category": "global",
+   "kind": "heading_group",
+   "style": "legal",
+   "q": "Which sections have headings covering the imposition and rate of tax together (estate tax, spirits, wine, beer, tobacco)? List the sections.",
+   "answer": "Sections headed 'Imposition and rate of tax' (or similar).",
+   "gold": [
+    "s2001",
+    "s5001",
+    "s5041",
+    "s5051",
+    "s5731"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "heading_group",
+    "phrase": "imposition rate"
+   },
+   "candidates": [
+    "s2001",
+    "s5001",
+    "s5041",
+    "s5051",
+    "s5731"
+   ]
+  },
+  {
+   "id": "G10",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Which sections other than section 469 use the term 'regular tax liability'? List the sections.",
+   "answer": "Sections other than s469 containing 'regular tax liability'.",
+   "gold": [
+    "s26",
+    "s30C",
+    "s38",
+    "s53",
+    "s55",
+    "s59A",
+    "s965",
+    "s1062"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "regular tax liability"
+   },
+   "candidates": [
+    "s26",
+    "s30C",
+    "s38",
+    "s53",
+    "s55",
+    "s59A",
+    "s965",
+    "s1062"
+   ]
+  },
+  {
+   "id": "G11",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which provisions of the Code refer to section 6225 (partnership adjustment by the Secretary)? List the sections.",
+   "answer": "Sections whose text cross-refers to section 6225.",
+   "gold": [
+    "s6031",
+    "s6201",
+    "s6226",
+    "s6227",
+    "s6232",
+    "s6235",
+    "s6241"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "refers_to",
+    "target": "s6225"
+   },
+   "candidates": [
+    "s6031",
+    "s6201",
+    "s6226",
+    "s6227",
+    "s6232",
+    "s6235",
+    "s6241"
+   ]
+  },
+  {
+   "id": "G12",
+   "category": "global",
+   "kind": "heading_group",
+   "style": "legal",
+   "q": "Which sections have a heading that speaks of a failure to file something (a return, information, a notice, or a report)? List the sections.",
+   "answer": "Sections whose headings contain 'failure to file'.",
+   "gold": [
+    "s6651",
+    "s6652",
+    "s6677",
+    "s6679",
+    "s6686",
+    "s6689",
+    "s6692",
+    "s6698",
+    "s6699",
+    "s6721",
+    "s7203"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "heading_group",
+    "phrase": "failure file"
+   },
+   "candidates": [
+    "s6651",
+    "s6652",
+    "s6677",
+    "s6679",
+    "s6686",
+    "s6689",
+    "s6692",
+    "s6698",
+    "s6699",
+    "s6721",
+    "s7203"
+   ]
+  },
+  {
+   "id": "G13",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Where in the Code is the term 'qualified gratuitous transfer' used, other than in section 664 where it is defined? List the sections.",
+   "answer": "Sections other than s664 that use the term 'qualified gratuitous transfer'.",
+   "gold": [
+    "s401",
+    "s404",
+    "s415",
+    "s674",
+    "s2055",
+    "s2056",
+    "s4947",
+    "s4978",
+    "s4979A"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "qualified gratuitous transfer"
+   },
+   "candidates": [
+    "s401",
+    "s404",
+    "s415",
+    "s674",
+    "s2055",
+    "s2056",
+    "s4947",
+    "s4978",
+    "s4979A"
+   ]
+  },
+  {
+   "id": "G14",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which sections of the Code refer to section 3405 (special rules for pensions, annuities, and certain other deferred income)? List the sections.",
+   "answer": "Sections whose text cross-refers to section 3405.",
+   "gold": [
+    "s401",
+    "s3402",
+    "s5891",
+    "s6047",
+    "s6652"
+   ],
+   "dropped": [
+    "s402"
+   ],
+   "property": {
+    "kind": "refers_to",
+    "target": "s3405"
+   },
+   "candidates": [
+    "s401",
+    "s402",
+    "s3402",
+    "s5891",
+    "s6047",
+    "s6652"
+   ]
+  },
+  {
+   "id": "G15",
+   "category": "global",
+   "kind": "heading_group",
+   "style": "legal",
+   "q": "Which sections have headings concerning reportable transactions (disclosure, lists, penalties, injunctions)? List the sections.",
+   "answer": "Sections whose headings contain 'reportable transactions'.",
+   "gold": [
+    "s6111",
+    "s6112",
+    "s6662A",
+    "s6707",
+    "s6708",
+    "s7408"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "heading_group",
+    "phrase": "reportable transactions"
+   },
+   "candidates": [
+    "s6111",
+    "s6112",
+    "s6662A",
+    "s6707",
+    "s6708",
+    "s7408"
+   ]
+  },
+  {
+   "id": "G16",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Which sections other than section 402 use the term 'eligible retirement plan'? List the sections.",
+   "answer": "Sections other than s402 containing 'eligible retirement plan'.",
+   "gold": [
+    "s72",
+    "s401",
+    "s403",
+    "s408",
+    "s408A",
+    "s413",
+    "s457",
+    "s3405",
+    "s6343",
+    "s6433"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "eligible retirement plan"
+   },
+   "candidates": [
+    "s72",
+    "s401",
+    "s403",
+    "s408",
+    "s408A",
+    "s413",
+    "s457",
+    "s3405",
+    "s6343",
+    "s6433"
+   ]
+  },
+  {
+   "id": "G17",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which provisions of the Code refer to section 959 (exclusion from gross income of previously taxed earnings and profits)? List the sections.",
+   "answer": "Sections whose text cross-refers to section 959.",
+   "gold": [
+    "s851",
+    "s951",
+    "s956",
+    "s960",
+    "s961",
+    "s962",
+    "s965",
+    "s986",
+    "s1248",
+    "s1291",
+    "s1293",
+    "s1298"
+   ],
+   "dropped": [
+    "s304",
+    "s951A"
+   ],
+   "property": {
+    "kind": "refers_to",
+    "target": "s959"
+   },
+   "candidates": [
+    "s304",
+    "s851",
+    "s951",
+    "s951A",
+    "s956",
+    "s960",
+    "s961",
+    "s962",
+    "s965",
+    "s986",
+    "s1248",
+    "s1291",
+    "s1293",
+    "s1298"
+   ]
+  },
+  {
+   "id": "G18",
+   "category": "global",
+   "kind": "heading_group",
+   "style": "legal",
+   "q": "Which sections provide for declaratory judgments, per headings beginning 'Declaratory judgments relating to'? List the sections.",
+   "answer": "Sections headed 'Declaratory judgments relating to ...'.",
+   "gold": [
+    "s7428",
+    "s7476",
+    "s7477",
+    "s7478",
+    "s7479"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "heading_group",
+    "phrase": "judgments relating"
+   },
+   "candidates": [
+    "s7428",
+    "s7476",
+    "s7477",
+    "s7478",
+    "s7479"
+   ]
+  },
+  {
+   "id": "G19",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Which sections other than section 4980B use the term 'continuation coverage'? List the sections.",
+   "answer": "Sections other than s4980B containing 'continuation coverage'.",
+   "gold": [
+    "s35",
+    "s139I",
+    "s220",
+    "s223",
+    "s6432",
+    "s6720C"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "continuation coverage"
+   },
+   "candidates": [
+    "s35",
+    "s139I",
+    "s220",
+    "s223",
+    "s6432",
+    "s6720C"
+   ]
+  },
+  {
+   "id": "G20",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which provisions of the Code refer to section 6159 (agreements for payment of tax liability in installments)? List the sections.",
+   "answer": "Sections whose text cross-refers to section 6159.",
+   "gold": [
+    "s6103",
+    "s6323",
+    "s6330",
+    "s6331",
+    "s6343",
+    "s6601",
+    "s6651",
+    "s6702",
+    "s7122",
+    "s7345"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "refers_to",
+    "target": "s6159"
+   },
+   "candidates": [
+    "s6103",
+    "s6323",
+    "s6330",
+    "s6331",
+    "s6343",
+    "s6601",
+    "s6651",
+    "s6702",
+    "s7122",
+    "s7345"
+   ]
+  },
+  {
+   "id": "G21",
+   "category": "global",
+   "kind": "heading_group",
+   "style": "legal",
+   "q": "Which sections have headings dealing with distilled spirits or articles on bonded premises? List the sections.",
+   "answer": "Sections whose headings contain 'bonded premises'.",
+   "gold": [
+    "s5212",
+    "s5213",
+    "s5214",
+    "s5215",
+    "s5612"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "heading_group",
+    "phrase": "bonded premises"
+   },
+   "candidates": [
+    "s5212",
+    "s5213",
+    "s5214",
+    "s5215",
+    "s5612"
+   ]
+  },
+  {
+   "id": "G22",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Where in the Code is the term 'threshold amount' used outside section 199A? List the sections.",
+   "answer": "Sections other than s199A containing 'threshold amount'.",
+   "gold": [
+    "s24",
+    "s25E",
+    "s30D",
+    "s32",
+    "s164",
+    "s461",
+    "s1411",
+    "s6111"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "threshold amount"
+   },
+   "candidates": [
+    "s24",
+    "s25E",
+    "s30D",
+    "s32",
+    "s164",
+    "s461",
+    "s1411",
+    "s6111"
+   ]
+  },
+  {
+   "id": "G23",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which provisions of the Code refer to section 78 (the gross-up for deemed paid foreign tax credit)? List the sections.",
+   "answer": "Sections whose text cross-refers to section 78.",
+   "gold": [
+    "s250",
+    "s904",
+    "s908",
+    "s965",
+    "s1291"
+   ],
+   "dropped": [
+    "s901"
+   ],
+   "property": {
+    "kind": "refers_to",
+    "target": "s78"
+   },
+   "candidates": [
+    "s250",
+    "s901",
+    "s904",
+    "s908",
+    "s965",
+    "s1291"
+   ]
+  },
+  {
+   "id": "G24",
+   "category": "global",
+   "kind": "heading_group",
+   "style": "legal",
+   "q": "Which sections set out minimum funding standards for pension plans, or tax the failure to meet them, according to their headings? List the sections.",
+   "answer": "Sections whose headings contain 'minimum funding standards'.",
+   "gold": [
+    "s412",
+    "s430",
+    "s431",
+    "s433",
+    "s4971"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "heading_group",
+    "phrase": "funding standards"
+   },
+   "candidates": [
+    "s412",
+    "s430",
+    "s431",
+    "s433",
+    "s4971"
+   ]
+  },
+  {
+   "id": "G25",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Where in the Code is the term 'designated Roth contribution' used outside section 402A? List the sections.",
+   "answer": "Sections other than s402A containing 'designated Roth contribution'.",
+   "gold": [
+    "s402",
+    "s414",
+    "s457",
+    "s3121",
+    "s4960",
+    "s6047",
+    "s6051"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "designated Roth contribution"
+   },
+   "candidates": [
+    "s402",
+    "s414",
+    "s457",
+    "s3121",
+    "s4960",
+    "s6047",
+    "s6051"
+   ]
+  },
+  {
+   "id": "G26",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which sections of the Code refer to section 269A (personal service corporations formed or availed of to avoid or evade income tax)? List the sections.",
+   "answer": "Sections whose text cross-refers to section 269A.",
+   "gold": [
+    "s263A",
+    "s267",
+    "s280H",
+    "s441",
+    "s465",
+    "s469"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "refers_to",
+    "target": "s269A"
+   },
+   "candidates": [
+    "s263A",
+    "s267",
+    "s280H",
+    "s441",
+    "s465",
+    "s469"
+   ]
+  },
+  {
+   "id": "G27",
+   "category": "global",
+   "kind": "heading_group",
+   "style": "legal",
+   "q": "Which sections have headings about dividends received (the dividends received deduction and related rules)? List the sections.",
+   "answer": "Sections whose headings contain 'dividends received'.",
+   "gold": [
+    "s243",
+    "s245",
+    "s245A",
+    "s246",
+    "s246A",
+    "s854"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "heading_group",
+    "phrase": "dividends received"
+   },
+   "candidates": [
+    "s243",
+    "s245",
+    "s245A",
+    "s246",
+    "s246A",
+    "s854"
+   ]
+  },
+  {
+   "id": "G28",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Where in the Code is the term 'tax credit employee stock ownership plan' used outside section 409? List the sections.",
+   "answer": "Sections other than s409 containing 'tax credit employee stock ownership plan'.",
+   "gold": [
+    "s401",
+    "s404",
+    "s410",
+    "s411",
+    "s4980"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "tax credit employee stock ownership plan"
+   },
+   "candidates": [
+    "s401",
+    "s404",
+    "s410",
+    "s411",
+    "s4980"
+   ]
+  },
+  {
+   "id": "G29",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which provisions of the Code refer to section 1033 (involuntary conversions)? List the sections.",
+   "answer": "Sections whose text cross-refers to section 1033.",
+   "gold": [
+    "s36",
+    "s121",
+    "s143",
+    "s381",
+    "s451",
+    "s453",
+    "s857",
+    "s1031",
+    "s1223",
+    "s1250",
+    "s1351",
+    "s2032A",
+    "s6212",
+    "s6504",
+    "s7508A"
+   ],
+   "dropped": [
+    "s470",
+    "s501",
+    "s1245"
+   ],
+   "property": {
+    "kind": "refers_to",
+    "target": "s1033"
+   },
+   "candidates": [
+    "s36",
+    "s121",
+    "s143",
+    "s381",
+    "s451",
+    "s453",
+    "s470",
+    "s501",
+    "s857",
+    "s1031",
+    "s1223",
+    "s1245",
+    "s1250",
+    "s1351",
+    "s2032A",
+    "s6212",
+    "s6504",
+    "s7508A"
+   ]
+  },
+  {
+   "id": "G30",
+   "category": "global",
+   "kind": "heading_group",
+   "style": "legal",
+   "q": "Which sections have headings combining a penalty with a forfeiture (all in the alcohol and liquor provisions)? List the sections.",
+   "answer": "Sections headed 'Penalty and forfeiture ...'.",
+   "gold": [
+    "s5607",
+    "s5608",
+    "s5661",
+    "s5671",
+    "s5683",
+    "s5685"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "heading_group",
+    "phrase": "penalty forfeiture"
+   },
+   "candidates": [
+    "s5607",
+    "s5608",
+    "s5661",
+    "s5671",
+    "s5683",
+    "s5685"
+   ]
+  },
+  {
+   "id": "G31",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Which sections other than section 165 use the term 'qualified individual' (not merely as part of 'disqualified individual')? List the sections.",
+   "answer": "Sections other than s165 using 'qualified individual' as its own term.",
+   "gold": [
+    "s22",
+    "s51",
+    "s72",
+    "s151",
+    "s179D",
+    "s451",
+    "s911"
+   ],
+   "dropped": [
+    "s280G",
+    "s4940",
+    "s4985"
+   ],
+   "property": {
+    "kind": "uses_term",
+    "term": "qualified individual"
+   },
+   "candidates": [
+    "s22",
+    "s51",
+    "s72",
+    "s151",
+    "s179D",
+    "s280G",
+    "s451",
+    "s911",
+    "s4940",
+    "s4985"
+   ]
+  },
+  {
+   "id": "G32",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which sections of the Code refer to section 1391, the empowerment zone designation procedure? List the sections.",
+   "answer": "Sections whose text cross-refers to section 1391.",
+   "gold": [
+    "s45D",
+    "s142",
+    "s1392",
+    "s1393",
+    "s1394",
+    "s1397B"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "refers_to",
+    "target": "s1391"
+   },
+   "candidates": [
+    "s45D",
+    "s142",
+    "s1392",
+    "s1393",
+    "s1394",
+    "s1397B"
+   ]
+  },
+  {
+   "id": "G33",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Where in the Code is the term 'disqualified person' used outside section 4946? List the sections.",
+   "answer": "Sections other than s4946 containing 'disqualified person'.",
+   "gold": [
+    "s25F",
+    "s409",
+    "s507",
+    "s509",
+    "s856",
+    "s4941",
+    "s4942",
+    "s4943",
+    "s4948",
+    "s4951",
+    "s4958",
+    "s4975",
+    "s4979A",
+    "s6033"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "disqualified person"
+   },
+   "candidates": [
+    "s25F",
+    "s409",
+    "s507",
+    "s509",
+    "s856",
+    "s4941",
+    "s4942",
+    "s4943",
+    "s4948",
+    "s4951",
+    "s4958",
+    "s4975",
+    "s4979A",
+    "s6033"
+   ]
+  },
+  {
+   "id": "G34",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which sections of the Code refer to section 3306, the definitions for the Federal Unemployment Tax Act? List the sections.",
+   "answer": "Sections whose text cross-refers to section 3306.",
+   "gold": [
+    "s45N",
+    "s45S",
+    "s51",
+    "s3301",
+    "s3304",
+    "s3305",
+    "s3309",
+    "s3510",
+    "s6157"
+   ],
+   "dropped": [
+    "s3512"
+   ],
+   "property": {
+    "kind": "refers_to",
+    "target": "s3306"
+   },
+   "candidates": [
+    "s45N",
+    "s45S",
+    "s51",
+    "s3301",
+    "s3304",
+    "s3305",
+    "s3309",
+    "s3510",
+    "s3512",
+    "s6157"
+   ]
+  },
+  {
+   "id": "G35",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Where in the Code is the term 'reversionary interest' used outside section 2037? List the sections.",
+   "answer": "Sections other than s2037 containing 'reversionary interest'.",
+   "gold": [
+    "s673",
+    "s674",
+    "s676",
+    "s677",
+    "s2042",
+    "s7520",
+    "s7701"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "reversionary interest"
+   },
+   "candidates": [
+    "s673",
+    "s674",
+    "s676",
+    "s677",
+    "s2042",
+    "s7520",
+    "s7701"
+   ]
+  },
+  {
+   "id": "G36",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which provisions of the Code refer to the definition of personal holding company in section 542? List the sections.",
+   "answer": "Sections whose text cross-refers to section 542.",
+   "gold": [
+    "s41",
+    "s170",
+    "s316",
+    "s447",
+    "s465",
+    "s532",
+    "s541",
+    "s544",
+    "s562",
+    "s856",
+    "s992",
+    "s1362",
+    "s1504",
+    "s6662"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "refers_to",
+    "target": "s542"
+   },
+   "candidates": [
+    "s41",
+    "s170",
+    "s316",
+    "s447",
+    "s465",
+    "s532",
+    "s541",
+    "s544",
+    "s562",
+    "s856",
+    "s992",
+    "s1362",
+    "s1504",
+    "s6662"
+   ]
+  },
+  {
+   "id": "G37",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Where in the Code is the term 'inventory items' used outside section 751? List the sections.",
+   "answer": "Sections other than s751 containing 'inventory items'.",
+   "gold": [
+    "s724",
+    "s731",
+    "s732",
+    "s735",
+    "s741"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "inventory items"
+   },
+   "candidates": [
+    "s724",
+    "s731",
+    "s732",
+    "s735",
+    "s741"
+   ]
+  },
+  {
+   "id": "G38",
+   "category": "global",
+   "kind": "refers_to",
+   "style": "legal",
+   "q": "Which sections of the Code refer to section 2501, the imposition of the gift tax? List the sections.",
+   "answer": "Sections whose text cross-refers to section 2501.",
+   "gold": [
+    "s305",
+    "s351",
+    "s356",
+    "s2056A",
+    "s2502",
+    "s2505",
+    "s2511",
+    "s2661"
+   ],
+   "dropped": [
+    "s877"
+   ],
+   "property": {
+    "kind": "refers_to",
+    "target": "s2501"
+   },
+   "candidates": [
+    "s305",
+    "s351",
+    "s356",
+    "s877",
+    "s2056A",
+    "s2502",
+    "s2505",
+    "s2511",
+    "s2661"
+   ]
+  },
+  {
+   "id": "G39",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Which sections other than section 401 use the term 'key employee'? List the sections.",
+   "answer": "Sections other than s401 containing 'key employee'.",
+   "gold": [
+    "s72",
+    "s79",
+    "s125",
+    "s409A",
+    "s415",
+    "s416",
+    "s419A",
+    "s420",
+    "s4976"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "key employee"
+   },
+   "candidates": [
+    "s72",
+    "s79",
+    "s125",
+    "s409A",
+    "s415",
+    "s416",
+    "s419A",
+    "s420",
+    "s4976"
+   ]
+  },
+  {
+   "id": "G40",
+   "category": "global",
+   "kind": "uses_term",
+   "style": "legal",
+   "q": "Which sections other than section 1017 use the term 'depreciable property'? List the sections.",
+   "answer": "Sections other than s1017 containing 'depreciable property'.",
+   "gold": [
+    "s59A",
+    "s108",
+    "s173",
+    "s175",
+    "s198",
+    "s453",
+    "s613",
+    "s617",
+    "s1033",
+    "s1239",
+    "s1245"
+   ],
+   "dropped": [],
+   "property": {
+    "kind": "uses_term",
+    "term": "depreciable property"
+   },
+   "candidates": [
+    "s59A",
+    "s108",
+    "s173",
+    "s175",
+    "s198",
+    "s453",
+    "s613",
+    "s617",
+    "s1033",
+    "s1239",
+    "s1245"
+   ]
+  },
+  {
+   "id": "U01",
+   "category": "unanswerable",
+   "style": "user",
+   "q": "Can I use the IRS online account to see my payment plan balance, and how do I log in?",
+   "answer": "The Internal Revenue Code does not answer this: Online tools and login processes are not in the statute.",
+   "absent_terms": [
+    "online account",
+    "ID.me",
+    "login"
+   ]
+  },
+  {
+   "id": "U02",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "Under Ontario's Corporations Tax Act, how is the small business deduction shared among associated corporations?",
+   "answer": "The Internal Revenue Code does not answer this: Provincial foreign law is not in the Code.",
+   "absent_terms": [
+    "Ontario Ministry of Finance",
+    "Corporations Tax Act (Ontario)",
+    "small business deduction"
+   ]
+  },
+  {
+   "id": "U03",
+   "category": "unanswerable",
+   "style": "user",
+   "q": "Did the court rule that influencers have to pay self-employment tax on free products they got sent?",
+   "answer": "The Internal Revenue Code does not answer this: Specific cases are not in the statute.",
+   "absent_terms": [
+    "influencer",
+    "free products",
+    "court ruled"
+   ]
+  },
+  {
+   "id": "U04",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "Which IRS revenue procedure describes the user-fee amount for requesting a private letter ruling this year?",
+   "answer": "The Internal Revenue Code does not answer this: User fees are set by IRS revenue procedures, not the statute.",
+   "absent_terms": [
+    "Rev. Proc.",
+    "user fee schedule",
+    "private letter ruling fee"
+   ]
+  },
+  {
+   "id": "U05",
+   "category": "unanswerable",
+   "style": "user",
+   "q": "Which box on my W-2 shows my dependent care benefits?",
+   "answer": "The Internal Revenue Code does not answer this: W-2 box numbering is in IRS forms and instructions.",
+   "absent_terms": [
+    "Box 10",
+    "Form W-2 box",
+    "W-2c"
+   ]
+  },
+  {
+   "id": "U06",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "How does New York City's unincorporated business tax treat partnership guaranteed payments?",
+   "answer": "The Internal Revenue Code does not answer this: Local tax rules are outside the Code.",
+   "absent_terms": [
+    "New York City",
+    "unincorporated business tax",
+    "Department of Finance"
+   ]
+  },
+  {
+   "id": "U07",
+   "category": "unanswerable",
+   "style": "user",
+   "q": "What did the judge decide in the Boyle case about missing a filing deadline because my accountant forgot?",
+   "answer": "The Internal Revenue Code does not answer this: Court cases are not in the statute.",
+   "absent_terms": [
+    "Boyle",
+    "reasonable cause accountant reliance ruling",
+    "469 U.S. 241"
+   ]
+  },
+  {
+   "id": "U08",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "Which IRS publication explains the tax treatment of gambling winnings in plain language?",
+   "answer": "The Internal Revenue Code does not answer this: IRS publications are not part of the Code.",
+   "absent_terms": [
+    "Publication 529",
+    "Publication 525",
+    "IRS Publication"
+   ]
+  },
+  {
+   "id": "U09",
+   "category": "unanswerable",
+   "style": "user",
+   "q": "How much is the sales tax on a new car in my state?",
+   "answer": "The Internal Revenue Code does not answer this: Sales tax is state and local law.",
+   "absent_terms": [
+    "sales tax rate",
+    "state sales tax",
+    "motor vehicle dealer"
+   ]
+  },
+  {
+   "id": "U10",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "What is the United Kingdom HMRC rate of corporation tax on small profits and how does it interact with a US corporation's foreign tax credit?",
+   "answer": "The Internal Revenue Code does not answer this: UK tax rates are not in the Code.",
+   "absent_terms": [
+    "HMRC",
+    "United Kingdom corporation tax",
+    "small profits rate"
+   ]
+  },
+  {
+   "id": "U11",
+   "category": "unanswerable",
+   "style": "user",
+   "q": "Is there a tax break called the Gig Worker Fuel Rebate and how do I claim it?",
+   "answer": "The Internal Revenue Code does not answer this: This named program does not exist in the Code.",
+   "absent_terms": [
+    "Gig Worker Fuel Rebate",
+    "fuel rebate"
+   ]
+  },
+  {
+   "id": "U12",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "What is the Pennsylvania Department of Revenue's rule for the local earned income tax under Act 32?",
+   "answer": "The Internal Revenue Code does not answer this: State and local law is outside the Code.",
+   "absent_terms": [
+    "Pennsylvania Department of Revenue",
+    "Act 32",
+    "earned income tax collector"
+   ]
+  },
+  {
+   "id": "U13",
+   "category": "unanswerable",
+   "style": "user",
+   "q": "How do I pay property tax on my house in Florida, and when is it due?",
+   "answer": "The Internal Revenue Code does not answer this: Local property tax is outside the federal Code.",
+   "absent_terms": [
+    "Florida",
+    "property appraiser",
+    "homestead exemption"
+   ]
+  },
+  {
+   "id": "U14",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "What are the 2026 income phase-out dollar amounts for the Roth IRA contribution for a single filer, as adjusted by Revenue Procedure 2025-32?",
+   "answer": "The Internal Revenue Code does not answer this: Annual adjusted dollar figures are in IRS guidance, not the statute.",
+   "absent_terms": [
+    "Revenue Procedure 2025-32",
+    "Notice 2025-67",
+    "$153,000"
+   ]
+  },
+  {
+   "id": "U15",
+   "category": "unanswerable",
+   "style": "user",
+   "q": "What is the standard deduction going to be next year, exactly in dollars?",
+   "answer": "The Internal Revenue Code does not answer this: Annual inflation-adjusted amounts are published by the IRS, not stated as fixed dollars in the statute.",
+   "absent_terms": [
+    "Rev. Proc. 2026",
+    "standard deduction for 2027",
+    "$16,100"
+   ]
+  },
+  {
+   "id": "U16",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "What is the deadline for the Colorado state estimated tax payments by an individual?",
+   "answer": "The Internal Revenue Code does not answer this: State deadlines are in state law.",
+   "absent_terms": [
+    "Colorado",
+    "Department of Revenue",
+    "state estimated tax"
+   ]
+  },
+  {
+   "id": "U17",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "Under Australia's Fringe Benefits Tax Assessment Act 1986, how are employer car benefits valued?",
+   "answer": "The Internal Revenue Code does not answer this: Foreign law is not in the Code.",
+   "absent_terms": [
+    "Fringe Benefits Tax Assessment Act",
+    "Australian Taxation Office",
+    "FBT year"
+   ]
+  },
+  {
+   "id": "U18",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "What is the Working Families Resilience Credit and what income cap applies to it?",
+   "answer": "The Internal Revenue Code does not answer this: No such credit exists; this is an invented program.",
+   "absent_terms": [
+    "Working Families Resilience Credit",
+    "Resilience Credit"
+   ]
+  },
+  {
+   "id": "U19",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "What is the Tax Court's holding in Commissioner v. Soliman on a home office for a person who works at several sites?",
+   "answer": "The Internal Revenue Code does not answer this: Case law is not in the statute.",
+   "absent_terms": [
+    "Soliman",
+    "Commissioner v.",
+    "Tax Court holding"
+   ]
+  },
+  {
+   "id": "U20",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "Under the German Einkommensteuergesetz, how is a pension from a US employer taxed for a German resident?",
+   "answer": "The Internal Revenue Code does not answer this: Foreign law is not in the Code.",
+   "absent_terms": [
+    "Einkommensteuergesetz",
+    "Germany",
+    "German resident"
+   ]
+  },
+  {
+   "id": "U21",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "What is the IRS offer in compromise acceptance rate, and how long does the IRS typically take to process an offer?",
+   "answer": "The Internal Revenue Code does not answer this: Processing statistics are administrative practice.",
+   "absent_terms": [
+    "acceptance rate",
+    "processing time",
+    "Form 656"
+   ]
+  },
+  {
+   "id": "U22",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "What is the IRS Free File income threshold for the current filing season?",
+   "answer": "The Internal Revenue Code does not answer this: Free File thresholds are an IRS program matter.",
+   "absent_terms": [
+    "Free File",
+    "Direct File",
+    "adjusted gross income threshold for Free File"
+   ]
+  },
+  {
+   "id": "U23",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "What is the Nebraska Department of Revenue's Form 1040N filing deadline for farmers?",
+   "answer": "The Internal Revenue Code does not answer this: State forms and deadlines are outside the Code.",
+   "absent_terms": [
+    "Nebraska Department of Revenue",
+    "Form 1040N",
+    "Nebraska"
+   ]
+  },
+  {
+   "id": "U24",
+   "category": "unanswerable",
+   "style": "legal",
+   "q": "How does the Canada Revenue Agency tax capital gains realized by a non-resident on Canadian real property?",
+   "answer": "The Internal Revenue Code does not answer this: Foreign tax law is not in the Code.",
+   "absent_terms": [
+    "Canada Revenue Agency",
+    "Income Tax Act (Canada)",
+    "taxable Canadian property"
+   ]
+  }
+ ]
+}

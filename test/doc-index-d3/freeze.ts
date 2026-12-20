@@ -21,6 +21,7 @@ const load = (f: string) => (existsSync(R("eval/drafts", f)) ? readJSON(R("eval/
 const report: any = { rejected: {} as Record<string, string[]> };
 const reject = (id: string, why: string) => { (report.rejected[why] ??= []).push(id); };
 
+const gseeds = readJSON(R("eval/seeds/global.json"));
 const ok: Record<string, any[]> = { point: [], cross: [], global: [], unanswerable: [] };
 for (const q of load("point.json")) {
   if (!byId.has(q.sections?.[0])) { reject(q.id, "point: sección inexistente"); continue; }
@@ -39,6 +40,12 @@ for (const q of [...load("cross-1.json"), ...load("cross-2.json"), ...load("cros
 for (const q of load("global.json")) {
   const g = (q.gold ?? []).filter((id: string) => byId.has(id));
   if (g.length !== (q.gold ?? []).length || g.length < 4 || g.length > 16) { reject(q.id, "global: oro fuera de 4-16 o inexistente"); continue; }
+  // propiedad comprobable en código (para la precisión): la semilla cuyo conjunto de candidatas contiene todo el oro
+  const pool = gseeds[q.kind] ?? [];
+  const seed = pool.find((s: any) => g.every((id: string) => s.candidates.some((c: any) => c.section === id)));
+  if (!seed) { reject(q.id, "global: sin semilla que contenga el oro"); continue; }
+  q.property = q.kind === "refers_to" ? { kind: "refers_to", target: seed.target } : q.kind === "uses_term" ? { kind: "uses_term", term: seed.term } : { kind: "heading_group", phrase: seed.phrase };
+  q.candidates = seed.candidates.map((c: any) => c.section);
   ok.global.push(q);
 }
 for (const q of load("unanswerable.json")) {

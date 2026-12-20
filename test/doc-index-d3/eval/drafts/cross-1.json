@@ -3,7 +3,7 @@
   "id": "T02",
   "category": "cross",
   "style": "legal",
-  "q": "When computing gross income to decide whether an individual must file an income tax return, the exclusion for gain on the sale of a principal residence is disregarded. What ownership and use conditions must a residence satisfy for that gain to be excluded from gross income in the first place?",
+  "q": "For deciding whether someone has to file a return at all, which home-sale gain item is left out of gross income, and what test under the general rule decides if such gain is excluded?",
   "answer": "Under the filing-requirement rule, gross income is computed without regard to the principal-residence gain exclusion (and the foreign earned income exclusion). The exclusion itself applies where, during the 5-year period ending on the sale, the taxpayer owned and used the property as a principal residence for periods aggregating 2 years or more.",
   "sections": [
    "s6012",
@@ -24,7 +24,7 @@
   "id": "T03",
   "category": "cross",
   "style": "user",
-  "q": "I lease out a senior living community and want it to count as a health care facility for REIT purposes. What makes a place a qualified continuing care facility, and does a regular nursing home qualify?",
+  "q": "What type of retirement community is covered by the list of healthcare properties that a trust holding leased real estate may rely on, as that term is defined for loan rules?",
   "answer": "The REIT rule lists a qualified continuing care facility among health care facilities, with its meaning taken from the below-market loan rules. That meaning: facilities designed to provide services under continuing care contracts, with substantially all residents covered by such contracts, and substantially all service facilities owned or operated by the borrower. Facilities of a type traditionally considered a nursing home are excluded.",
   "sections": [
    "s856",
@@ -45,7 +45,7 @@
   "id": "T04",
   "category": "cross",
   "style": "legal",
-  "q": "Amounts equivalent to the taxes received on tires are appropriated to the Highway Trust Fund. On whom is that tire tax imposed and at what rate is it computed?",
+  "q": "Which excise levy on rubber wheels is credited to the road fund, and what is its measure and who pays it?",
   "answer": "The Highway Trust Fund receives amounts equal to the taxes collected under the tire tax provision among the listed excise taxes. That tax is imposed on taxable tires sold by the manufacturer, producer, or importer, at 9.45 cents (4.725 cents for biasply or super single tires) per 10 pounds of maximum rated load capacity above 3,500 pounds.",
   "sections": [
    "s9503",
@@ -66,7 +66,7 @@
   "id": "T06",
   "category": "cross",
   "style": "user",
-  "q": "I blend alcohol into fuel and claim the alcohol fuel mixture credit against a federal fuel excise tax. What events actually trigger that underlying tax on gasoline, diesel and kerosene?",
+  "q": "I blend alcohol into fuel and claim a credit against a federal excise tax. Which events trigger that underlying tax in the first place?",
   "answer": "The mixture credit is allowed against the tax on taxable fuels. That tax is imposed on removal of the fuel from a refinery or terminal, on entry into the United States for consumption, use or warehousing, and on sale to a person not registered, unless there was a prior taxable removal or entry.",
   "sections": [
    "s6426",
@@ -87,7 +87,7 @@
   "id": "T07",
   "category": "cross",
   "style": "legal",
-  "q": "A tax-exempt organization may elect elective payment for the carbon oxide sequestration credit with respect to carbon capture equipment placed in service at a qualified facility. What construction-timing and minimum capture requirements must the facility meet?",
+  "q": "Which plants and sites count as a qualified facility for the elective cash payment, as defined by the cross-referenced credit rules?",
   "answer": "The elective payment rules treat equipment at a qualified facility, as defined by reference to the sequestration credit rules, as eligible for the election. A qualified facility is an industrial or direct air capture facility whose construction begins before January 1, 2033, and which captures at least 1,000 metric tons (direct air capture), 18,750 metric tons (electricity generating facility, plus a 75 percent design capacity test), or 12,500 metric tons (other facilities) of qualified carbon oxide a year.",
   "sections": [
    "s6417",
@@ -108,7 +108,7 @@
   "id": "T10",
   "category": "cross",
   "style": "legal",
-  "q": "Plan administrators of each applicable retirement plan must file returns and reports on designated Roth contributions. Which kinds of plans fall within that term?",
+  "q": "The information-return duty on administrators attaches to each applicable retirement plan. Name the kinds of arrangements the Code lists for that term.",
   "answer": "The reporting duty applies to each applicable retirement plan as defined in the Roth elective deferral rules. That covers a qualified section 401(a) trust exempt from tax, a section 403(b) annuity contract plan funded by employer contributions, and an eligible deferred compensation plan of an eligible governmental employer under section 457.",
   "sections": [
    "s6047",
@@ -129,7 +129,7 @@
   "id": "T11",
   "category": "cross",
   "style": "legal",
-  "q": "Under the farming exception to uniform capitalization, a person other than the taxpayer may deduct replanting costs if that person materially participates in the plants' cultivation. By what standard is material participation determined?",
+  "q": "When someone other than the taxpayer pays to replace lost plants, how is their involvement judged, given that the statute borrows a standard from elsewhere?",
   "answer": "The capitalization provision says material participation is determined in a manner similar to the cross-referenced estate-tax farm valuation rules. Those rules in turn say it is determined similarly to the manner used for purposes of net earnings from self-employment under the self-employment tax provision.",
   "sections": [
    "s263A",
@@ -150,7 +150,7 @@
   "id": "T12",
   "category": "cross",
   "style": "user",
-  "q": "A church tax inquiry rule doesn't apply to jeopardy assessments of income taxes. When can the IRS make a jeopardy assessment, and does it have to wait for the normal deficiency process?",
+  "q": "An exception to church examination limits covers rush assessments of income taxes. What circumstances permit them?",
   "answer": "The church inquiry restrictions do not apply to jeopardy assessments of income taxes. A jeopardy assessment may be made when the Secretary believes assessment or collection of a deficiency will be jeopardized by delay; the Secretary then assesses immediately, notwithstanding the usual restriction on assessing before the Tax Court petition period, and makes notice and demand for payment.",
   "sections": [
    "s7611",
@@ -192,7 +192,7 @@
   "id": "T16",
   "category": "cross",
   "style": "legal",
-  "q": "A partnership can be penalized for failing to file a partnership adjustment tracking report. Which partners must file such a report, and by when?",
+  "q": "Partnerships get fined for skipping a certain return-like filing about downstream owners. Which downstream owners must file it and when?",
   "answer": "The failure-to-file penalty reaches partnerships that fail to file the tracking report. The report is required of a partner that receives a statement and is itself a partnership or S corporation, with respect to its share of the adjustment, and is due no later than the due date for the return for the adjustment year of the audited partnership.",
   "sections": [
    "s6698",
@@ -213,7 +213,7 @@
   "id": "T18",
   "category": "cross",
   "style": "user",
-  "q": "My employer's information return has to show my cash tips separately along with my occupation. Which jobs count for that, and does it depend on a past year?",
+  "q": "On payee information returns, which occupations must be reported alongside gratuities, and from what year do they get tested?",
   "answer": "The information return rule requires a separate accounting of cash tips and the occupation of the recipient as described in the qualified tips provision. That provision covers cash tips received in an occupation which customarily and regularly received tips on or before December 31, 2024, as determined by the Secretary.",
   "sections": [
    "s6041",
@@ -234,7 +234,7 @@
   "id": "T21",
   "category": "cross",
   "style": "user",
-  "q": "If the IRS and I both accept a Tax Court ruling on my deficiency and nobody files an appeal, at what point does the ruling become final?",
+  "q": "When can neither side challenge a court ruling on a deficiency any further, if nobody pursues review?",
   "answer": "The Tax Court deficiency rules say finality is determined under the separate finality provision. Under it, the decision becomes final upon the expiration of the time allowed for filing a notice of appeal, if no such notice has been duly filed within that time.",
   "sections": [
    "s6214",
@@ -276,7 +276,7 @@
   "id": "T23",
   "category": "cross",
   "style": "legal",
-  "q": "For the employment requirements on tribal private activity bonds, outstanding bonds may not exceed 20 times wages paid to tribal members at the establishment. What remuneration counts as wages in that ratio?",
+  "q": "For the financing test on bonds of native nations, which pay counts toward the ratio with the 20 multiple?",
   "answer": "The bond test compares outstanding bonds with aggregate wages as defined in the employment tax definitions. Wages means all remuneration for employment, including the cash value of remuneration paid in any medium other than cash, subject to the listed exclusions such as amounts above the contribution and benefit base.",
   "sections": [
    "s7871",
@@ -318,7 +318,7 @@
   "id": "T27",
   "category": "cross",
   "style": "user",
-  "q": "If the Tax Court dismisses my petition, what deficiency amount ends up being assessed against me, and is there any case where that result does not apply?",
+  "q": "If my petition is thrown out, what amount gets collected, and when does that not apply?",
   "answer": "The assessment provision notes that dismissal of a petition is treated as affirming the deficiency determined by the Secretary. A dismissal is considered the court's decision that the deficiency is the amount the Secretary determined, with an order entering that amount, except where the court cannot determine the amount from the record or the dismissal is for lack of jurisdiction.",
   "sections": [
    "s6215",
@@ -339,7 +339,7 @@
   "id": "T35",
   "category": "cross",
   "style": "legal",
-  "q": "A claimant for payments in lieu of refund of the gasoline tax ignores a summons issued to check the claim. May the district court enforce it, and what examination powers underlie the summons?",
+  "q": "Someone who disobeys a summons in a fuel-payment claim check: how does enforcement work, and where does the Secretary's power come from?",
   "answer": "The summons enforcement rule covers persons summoned under the gasoline-claims examination provision. That provision gives the Secretary the examination-of-books-and-witnesses powers of the general summons authority (paragraphs (1)-(3) of section 7602(a)) as if the claimant were the person liable for tax, to ascertain the correctness of a claim or payment.",
   "sections": [
    "s7604",
@@ -360,7 +360,7 @@
   "id": "T37",
   "category": "cross",
   "style": "legal",
-  "q": "How is a return prepared by the Secretary for a delinquent taxpayer treated in computing the failure-to-file addition, and in what situations may the Secretary prepare such a return?",
+  "q": "When the government drafts a missing filing itself, how does that draft count for the late-filing add-on, and when may it draft one?",
   "answer": "For the addition under the first paragraph the Secretary-prepared return is disregarded, but it is treated as the taxpayer's filed return for the later additions. The Secretary may prepare a return when a person fails to make a required return on time or makes a false or fraudulent one, and the result is prima facie good and sufficient.",
   "sections": [
    "s6651",
@@ -381,7 +381,7 @@
   "id": "T39",
   "category": "cross",
   "style": "user",
-  "q": "For excluding life insurance death benefits from income, the amount payable at death is figured without regard to qualified additional benefits. Which riders count as that, and how are they treated?",
+  "q": "Which riders are disregarded when measuring the payout at death for tax-free treatment, and how do they count otherwise?",
   "answer": "The exclusion test disregards qualified additional benefits. Those are guaranteed insurability, accidental death or disability benefits, family term coverage, disability waiver benefits, and others prescribed by regulation. They are not treated as future benefits, though their charges are, and other additional benefits are not future benefits and unfunded charges are not premiums.",
   "sections": [
    "s101",

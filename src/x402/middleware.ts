@@ -23,6 +23,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { usdcToMicro } from "./prepaid.js";
 import { FAL_DYNAMIC_PRICERS } from "../fal/pricing.js";
+import { AI_DYNAMIC_PRICERS } from "../ai/pricing.js";
 
 // ---------------------------------------------------------------------------
 // Constants – Base mainnet
@@ -206,6 +207,11 @@ const PAID_TOOLS = new Set([
   "audio_transcribe",
   "text_to_speech",
   "video_generate",
+  // Fase 4 — AI document tools (Jev + Claude Haiku), priced dynamically per
+  // call (src/ai/pricing.ts). Hidden and uncallable unless AI_TOOLS_ENABLED.
+  "doc_find",
+  "doc_ask",
+  "doc_extract",
 ]);
 
 /** Returns true if the tool requires a payment. */
@@ -264,6 +270,7 @@ export interface ToolPrice {
  */
 export const DYNAMIC_PRICERS: Record<string, (args?: Record<string, unknown>) => ToolPrice> = {
   ...FAL_DYNAMIC_PRICERS,
+  ...AI_DYNAMIC_PRICERS,
 };
 
 /**

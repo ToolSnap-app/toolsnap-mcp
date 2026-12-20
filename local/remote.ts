@@ -1,0 +1,194 @@
+// The connection to the remote ToolSnap server (streamable HTTP, JSON
+// responses). One session per companion process: `initialize` is sent once,
+// identified as toolsnap-local/<version>, and the Mcp-Session-Id the server
+// hands back is echoed on every later call.
+//
+// The API key travels only in the Authorization header of these requests.
+// It is never part of a message, an error or a log line.
+
+export type RpcResponse = {
+  jsonrpc?: string;
+  id?: unknown;
+  result?: Record<string, unknown> & { content?: { type: string; text?: string }[]; isError?: boolean; structuredContent?: Record<string, unknown> };
+  error?: { code: number; message: string; data?: unknown };
+};
+
+export interface RemoteOptions {
+  url: string;
+  version: string;
+  apiKey?: string;
+  /** The real fetch: the tools themselves run with network access disabled. */
+  fetch: typeof fetch;
+  /** Per tool call (ms). Default 120 s. */
+  timeoutMs?: number;
+  /** For the session handshake and tools/list (ms). Default 5 s: a remote that does not answer must not hold up the local tools. */
+  startupTimeoutMs?: number;
+}
+
+/** The server no longer knows our session (404, or "session not found"). */
+class SessionLost extends Error {}
+
+export const DEFAULT_REMOTE = "https://mcp.toolsnap.app/mcp";
+export const CLIENT_NAME = "toolsnap-local";
+
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/** https only, except a loopback host (for tests and `wrangler dev`). */
+export function checkRemoteUrl(raw: string): { ok: true; url: string } | { ok: false; error: string } {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return { ok: false, error: `TOOLSNAP_REMOTE is not a URL: ${raw}` };
+  }
+  if (u.username || u.password) return { ok: false, error: "TOOLSNAP_REMOTE must not carry a user or password." };
+  if (u.protocol === "https:") return { ok: true, url: u.href };
+  if (u.protocol === "http:" && LOOPBACK.has(u.hostname)) return { ok: true, url: u.href };
+  return { ok: false, error: `TOOLSNAP_REMOTE must be https (plain http only to localhost): ${u.origin}` };
+}
+
+export class Remote {
+  readonly url: string;
+  private sessionId: string | null = null;
+  private init: Promise<void> | null = null;
+  private n = 0;
+  private toolsCache: Promise<unknown[]> | null = null;
+
+  constructor(private opts: RemoteOptions) {
+    this.url = opts.url;
+  }
+
+  get hasApiKey(): boolean {
+    return !!this.opts.apiKey;
+  }
+
+  private headers(): Record<string, string> {
+    const h: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "User-Agent": `${CLIENT_NAME}/${this.opts.version}`,
+    };
+    if (this.opts.apiKey) h.Authorization = `Bearer ${this.opts.apiKey}`;
+    if (this.sessionId) h["Mcp-Session-Id"] = this.sessionId;
+    return h;
+  }
+
+  /**
+   * POST one JSON-RPC message; null for a notification (202). `onSent` runs
+   * once the body has been handed to fetch, whatever happens next.
+   * Redirects are errors: the body never goes to another address.
+   */
+  async post(message: Record<string, unknown>, timeoutMs = this.opts.timeoutMs ?? 120_000, onSent?: () => void): Promise<RpcResponse | null> {
+    let res: Response;
+    const hadSession = this.sessionId !== null;
+    try {
+      const pending = this.opts.fetch(this.url, {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(message),
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      onSent?.();
+      res = await pending;
+    } catch (err) {
+      const e = err as Error & { cause?: { message?: string } };
+      const why = e?.name === "TimeoutError" ? `no answer in ${Math.round(timeoutMs / 1000)} s` : /redirect/i.test(`${e?.message} ${e?.cause?.message ?? ""}`) ? "it answered with a redirect, which is not followed" : (e?.message ?? String(err));
+      throw new Error(`Could not reach ToolSnap at ${new URL(this.url).origin}: ${why}`);
+    }
+    if (res.status >= 300 && res.status < 400) throw new Error(`Could not reach ToolSnap at ${new URL(this.url).origin}: it answered with a redirect, which is not followed`);
+    if (hadSession && res.status === 404) throw new SessionLost("session lost");
+    const sid = res.headers.get("mcp-session-id");
+    if (sid) this.sessionId = sid;
+    if (res.status === 202) return null;
+    const body = await res.text();
+    if (!body.trim()) {
+      if (res.ok) return null;
+      throw new Error(`ToolSnap answered HTTP ${res.status} with no body.`);
+    }
+    const json = (res.headers.get("content-type") ?? "").includes("text/event-stream") ? lastSseData(body) : body;
+    let parsed: RpcResponse;
+    try {
+      parsed = JSON.parse(json) as RpcResponse;
+    } catch {
+      throw new Error(`ToolSnap answered HTTP ${res.status} with something that is not JSON-RPC.`);
+    }
+    if (hadSession && parsed.error && /session/i.test(parsed.error.message) && /not found|unknown|expired/i.test(parsed.error.message)) throw new SessionLost("session lost");
+    return parsed;
+  }
+
+  /** One request in the session. If the server forgot the session, it is opened again once and the request repeated. */
+  async request(method: string, params?: unknown, timeoutMs?: number, onSent?: () => void): Promise<RpcResponse> {
+    await this.ensureInit();
+    try {
+      return await this.raw(method, params, timeoutMs, onSent);
+    } catch (err) {
+      if (!(err instanceof SessionLost)) throw err;
+      this.sessionId = null;
+      this.init = null;
+      await this.ensureInit();
+      try {
+        return await this.raw(method, params, timeoutMs, onSent);
+      } catch (again) {
+        if (again instanceof SessionLost) throw new Error("ToolSnap lost the session twice in a row. Try again later.");
+        throw again;
+      }
+    }
+  }
+
+  private async raw(method: string, params?: unknown, timeoutMs?: number, onSent?: () => void): Promise<RpcResponse> {
+    const r = await this.post({ jsonrpc: "2.0", id: `local-${++this.n}`, method, ...(params === undefined ? {} : { params }) }, timeoutMs, onSent);
+    if (!r) throw new Error(`ToolSnap sent no answer to ${method}.`);
+    return r;
+  }
+
+  private get startupMs(): number {
+    return this.opts.startupTimeoutMs ?? 5000;
+  }
+
+  ensureInit(): Promise<void> {
+    if (!this.init) {
+      this.init = (async () => {
+        const r = await this.raw(
+          "initialize",
+          { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: CLIENT_NAME, version: this.opts.version } },
+          this.startupMs,
+        );
+        if (r.error) throw new Error(`ToolSnap refused the connection: ${r.error.message}`);
+        await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, this.startupMs);
+      })();
+      // A failed handshake is retried on the next call.
+      this.init.catch(() => {
+        this.init = null;
+      });
+    }
+    return this.init;
+  }
+
+  /** The remote tools/list, fetched once per process (retried if it failed). */
+  listTools(): Promise<unknown[]> {
+    if (!this.toolsCache) {
+      this.toolsCache = (async () => {
+        const r = await this.request("tools/list", undefined, this.startupMs);
+        if (r.error) throw new Error(r.error.message);
+        const tools = (r.result as { tools?: unknown[] } | undefined)?.tools;
+        return Array.isArray(tools) ? tools : [];
+      })();
+      this.toolsCache.catch(() => {
+        this.toolsCache = null;
+      });
+    }
+    return this.toolsCache;
+  }
+
+  /** `onSent` runs each time the call's body is handed to fetch (retries included). */
+  callTool(name: string, args: Record<string, unknown>, meta?: Record<string, unknown>, onSent?: () => void): Promise<RpcResponse> {
+    return this.request("tools/call", { name, arguments: args, ...(meta ? { _meta: meta } : {}) }, undefined, onSent);
+  }
+}
+
+function lastSseData(body: string): string {
+  let last = "";
+  for (const line of body.split(/\r?\n/)) if (line.startsWith("data:")) last = line.slice(5).trim();
+  return last;
+}

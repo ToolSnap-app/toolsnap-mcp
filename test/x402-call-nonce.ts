@@ -923,6 +923,41 @@ console.log("H8. A transaction already counted never pays again (unique tx hash)
   assert(first.kind === "credited" && second.kind === "tx_already_counted" && bal.b === 500_000, "the same tx for a second nonce: rolled back, credited once", `${second.kind} ${bal.b}`);
 }
 
+console.log("AI. doc_find / doc_ask / doc_extract never enter the per-call x402 rail (PR #180)");
+{
+  for (const enabled of ["true", undefined]) {
+    reset();
+    const h = makeHarness();
+    (h.env as unknown as Record<string, unknown>).AI_TOOLS_ENABLED = enabled;
+    const p = await signedPayload(QUERY_PRICE);
+    const args: Record<string, Record<string, unknown>> = {
+      doc_find: { url: DATA_URL, about: "x" },
+      doc_ask: { url: DATA_URL, question: "x" },
+      doc_extract: { url: DATA_URL, schema: { total: "number" } },
+    };
+    subrequests = 0;
+    const rs = [];
+    for (const tool of ["doc_find", "doc_ask", "doc_extract"]) {
+      rs.push(await call(h.env, tool, args[tool], p));
+      rs.push(await call(h.env, tool, args[tool], p, true)); // through use_tool
+    }
+    const rows = (h.d1.sqlite.prepare("SELECT count(*) AS n FROM x402_call_nonces").get() as { n: number }).n;
+    const label = enabled ? "switch on" : "switch off";
+    assert(rs.every((r) => r.result?.isError === true && !meta(r)), `${label}: every call refused, no payment response`, text(rs[0]).slice(0, 120));
+    // The only requests allowed are Telegram pages: the alert module pages
+    // 402_rejected (detail ai_balance_only) once per tool, as in PR #180.
+    const railRequests = subrequests - pages.length;
+    assert(rows === 0 && railRequests === 0 && cdpSettleCalls === 0 && rawTxSent === 0 && dataFetches === 0, `${label}: no reservation, no RPC or CDP request, nothing run or settled`, `rows=${rows} requests=${railRequests}`);
+    if (enabled) assert(rs.every((r) => /balance only/.test(text(r))), "switch on: told to pay from a balance");
+    const door = await handleX402HttpTool(
+      new Request("https://mcp.toolsnap.app/x402/tools/doc_ask", { method: "POST", headers: { "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(p)).toString("base64"), "content-type": "application/json" }, body: JSON.stringify(args.doc_ask) }),
+      h.env,
+      ctx
+    );
+    assert(door.status === 404, `${label}: the HTTP x402 door answers 404`);
+  }
+}
+
 console.log("S. Subrequests per invocation, worst cases, production polling (4 attempts)");
 {
   await presign(IMAGE_PRICE, 5);

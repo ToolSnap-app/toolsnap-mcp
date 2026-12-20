@@ -3,22 +3,30 @@ import type { Env } from "../index.js";
 import { FAMILIES, NOTES } from "./catalog.js";
 import { annotationsFor } from "./annotations.js";
 import { requiresPayment, getToolPrice } from "../x402/middleware.js";
+import { isHiddenTool, AI_TOOL_NAMES } from "../ai/config.js";
 
 const HANDLED_AT_SERVER =
   "tool_catalog is env-aware and handled by the server dispatcher (runWithEnv); it must not be run directly.";
 
-type ToolPriceShape = "free" | { payPerCall: string; prepaid: string };
+type ToolPriceShape = "free" | { payPerCall: string; prepaid: string } | { balanceOnly: string; note: string };
 
 function priceFor(name: string, env: Env): ToolPriceShape {
   if (!requiresPayment(name)) return "free";
   const p = getToolPrice(name, env);
+  // The AI document tools are paid from a balance only (review of PR #180, decision 12).
+  if (AI_TOOL_NAMES.has(name)) {
+    return { balanceOnly: `$${p.prepaidStr}`, note: "Balance only: API key, OAuth or prepaid deposit; per-call x402 is not accepted." };
+  }
   return { payPerCall: `$${p.payPerCallStr}`, prepaid: `$${p.prepaidStr}` };
 }
 
 /** Layer 1: families overview. */
 function buildFamiliesLayer(env: Env, allTools: McpTool[]): string {
   const byName = new Map(allTools.map((t) => [t.name, t]));
-  const families = Object.entries(FAMILIES).map(([id, fam]) => ({
+  const families = Object.entries(FAMILIES)
+    // A family whose tools are all hidden (the "ai" family while AI_TOOLS_ENABLED is off) is not listed.
+    .filter(([, fam]) => fam.tools.some((n) => byName.has(n)))
+    .map(([id, fam]) => ({
     id,
     label: fam.label,
     one_liner: fam.oneLiner,
@@ -35,6 +43,14 @@ function buildFamiliesLayer(env: Env, allTools: McpTool[]): string {
     null,
     2
   );
+}
+
+/** Families with at least one visible tool. */
+function visibleFamilyIds(allTools: McpTool[]): string[] {
+  const names = new Set(allTools.map((t) => t.name));
+  return Object.entries(FAMILIES)
+    .filter(([, fam]) => fam.tools.some((n) => names.has(n)))
+    .map(([id]) => id);
 }
 
 /** Shape of a single tool's detail entry (layer 2). */
@@ -54,24 +70,30 @@ function toolDetail(tool: McpTool, env: Env) {
 
 /** Layer 2: full detail for every tool in a family. */
 function buildFamilyLayer(familyId: string, env: Env, allTools: McpTool[]): string {
+  const byName = new Map(allTools.map((t) => [t.name, t]));
   const family = FAMILIES[familyId];
-  if (!family) {
+  if (!family || !family.tools.some((n) => byName.has(n))) {
     return JSON.stringify(
       {
-        error: `Unknown family "${familyId}". Valid families: ${Object.keys(FAMILIES).join(", ")}`,
+        error: `Unknown family "${familyId}". Valid families: ${visibleFamilyIds(allTools).join(", ")}`,
       },
       null,
       2
     );
   }
-  const byName = new Map(allTools.map((t) => [t.name, t]));
   const tools = family.tools
     .map((n) => byName.get(n))
     .filter((t): t is McpTool => Boolean(t))
     .map((t) => toolDetail(t, env));
 
   return JSON.stringify(
-    { family: familyId, label: family.label, one_liner: family.oneLiner, tools },
+    {
+      family: familyId,
+      label: family.label,
+      one_liner: family.oneLiner,
+      ...(family.dataHandling ? { data_handling: family.dataHandling } : {}),
+      tools,
+    },
     null,
     2
   );
@@ -84,7 +106,7 @@ function buildToolLayer(toolName: string, env: Env, allTools: McpTool[]): string
     return JSON.stringify(
       {
         error: `Unknown tool "${toolName}". Call tool_catalog() with no arguments to list families, or tool_catalog(family='<id>') to list tools in a family.`,
-        valid_families: Object.keys(FAMILIES),
+        valid_families: visibleFamilyIds(allTools),
       },
       null,
       2
@@ -96,7 +118,9 @@ function buildToolLayer(toolName: string, env: Env, allTools: McpTool[]): string
 async function runToolCatalog(args: Record<string, unknown>, env: Env): Promise<string> {
   // Import lazily to avoid a circular import at module-load time
   // (index.ts imports this tool; this tool needs the full tool list).
-  const { tools } = await import("./index.js");
+  const { tools: registered } = await import("./index.js");
+  // AI tools are not in the catalog while AI_TOOLS_ENABLED is off.
+  const tools = registered.filter((t) => !isHiddenTool(t.name, env));
 
   const family = typeof args.family === "string" ? args.family.trim() : "";
   const toolName = typeof args.tool === "string" ? args.tool.trim() : "";

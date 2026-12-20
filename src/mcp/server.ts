@@ -6,6 +6,7 @@ import type {
 } from "./types.js";
 import type { Env } from "../index.js";
 import { listTools, callTool, tools } from "../tools/index.js";
+import { isHiddenTool, AI_TOOL_NAMES } from "../ai/config.js";
 import { FAMILIES } from "../tools/catalog.js";
 import {
   requiresPayment,
@@ -54,15 +55,19 @@ import type { SettlementResult } from "../x402/middleware.js";
  * reserved key, stripped before anything reaches fal.ai) right before
  * callTool, for every payment rail. video_generate persists this into its
  * media_jobs row so a LATER async failure (discovered by media_job, in a
- * completely different request) can refund the correct payer. A no-op for
- * every other tool.
+ * completely different request) can refund the correct payer. The AI
+ * document tools read it too (per-payer failure limit). A no-op for every
+ * other tool. The key is set AFTER the caller's args, so a caller cannot
+ * forge it.
  */
 function withVideoPaymentContext(
   toolName: string,
   toolArgs: Record<string, unknown>,
   ctx: VideoPaymentContext
 ): Record<string, unknown> {
-  if (toolName !== "video_generate") return toolArgs;
+  // Fase 4 (review of PR #180, decision 10): the AI document tools read the
+  // payer from the same reserved key to count uncharged failures per payer.
+  if (toolName !== "video_generate" && !AI_TOOL_NAMES.has(toolName)) return toolArgs;
   return { ...toolArgs, [VIDEO_PAYMENT_CONTEXT_KEY]: ctx };
 }
 
@@ -723,7 +728,7 @@ export async function dispatch(
         return successResponse(id, { tools: core });
       }
       const coreNames = new Set(core.map((t) => t.name));
-      const extra = listTools("full").filter(
+      const extra = listTools("full", env).filter(
         (t) =>
           !coreNames.has(t.name) &&
           expandedFamilyIds.some((fid) => FAMILIES[fid]?.tools.includes(t.name))
@@ -764,7 +769,7 @@ export async function dispatch(
           });
         }
         const innerExists =
-          tools.some((t) => t.name === trimmedInner) ||
+          (tools.some((t) => t.name === trimmedInner) && !isHiddenTool(trimmedInner, env)) ||
           trimmedInner === "account_balance" ||
           trimmedInner === "account_deposit";
         if (!innerExists) {
@@ -784,6 +789,16 @@ export async function dispatch(
           innerArgs && typeof innerArgs === "object" && !Array.isArray(innerArgs)
             ? (innerArgs as Record<string, unknown>)
             : {};
+      }
+
+      // Fase 4 — AI tools behind AI_TOOLS_ENABLED: while it is off, a direct
+      // call gets the same answer as a tool that does not exist, BEFORE any
+      // account lookup or payment path runs (nothing can be charged).
+      if (isHiddenTool(toolName, env)) {
+        return successResponse(id, {
+          content: [{ type: "text", text: `Unknown tool "${toolName}". Call tool_catalog() to discover valid tool names.` }],
+          isError: true,
+        });
       }
 
       // -----------------------------------------------------------------------
@@ -1253,6 +1268,35 @@ export async function dispatch(
                 payer: v.payer,
               },
             },
+          });
+        }
+
+        // ---------------------------------------------------------------------
+        // Fase 4 (review of PR #180, decision 2) — the AI document tools are
+        // balance-only. They never reach PATH B: per-call x402 executes before
+        // it settles, so a reused or parallel authorization could run a paid
+        // model call many times for one settlement. The balance rails above
+        // debit atomically BEFORE running. Nothing is executed or charged here.
+        // ---------------------------------------------------------------------
+        if (AI_TOOL_NAMES.has(toolName)) {
+          log({
+            toolName,
+            paymentType: "402_rejected",
+            payer: anonPayer,
+            revenueUsdc: 0,
+            latencyMs: Date.now() - t0,
+            detail: "ai_balance_only",
+            client: clientUA,
+            internal: isInternal,
+          });
+          return successResponse(id, {
+            content: [
+              {
+                type: "text",
+                text: `${toolName} is paid from a balance only (per-call x402 payment is not accepted for it). Either deposit once with account_deposit (>= $${env.X402_MIN_DEPOSIT_USDC} USDC on Base) and sign each call with _meta["x402/prepaid-spend"], or buy credits with a card at https://mcp.toolsnap.app/checkout and call with the API key. Nothing was run or charged.`,
+              },
+            ],
+            isError: true,
           });
         }
 
@@ -1800,7 +1844,7 @@ export async function dispatch(
  * Returns { response, status } where status is 200, 202, or 400.
  */
 export function buildServerInstructions(env: Env): string {
-  return `ToolSnap MCP — ${tools.length} tools total; tools/list shows a curated core, full catalog one call away.
+  return `ToolSnap MCP — ${listTools("full", env).length} tools total; tools/list shows a curated core, full catalog one call away.
 
 DISCOVER: tool_catalog() → families. tool_catalog(family|tool=...) → detail+schema. Run anything via use_tool(name, args). task_recipes → ready multi-tool plans (clone a site, SEO audit).
 

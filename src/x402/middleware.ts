@@ -367,24 +367,55 @@ export function getToolPrice(
 }
 
 /**
- * Check if an x402 payment payload was signed by a whitelisted wallet.
- * Only verifies the EIP-712 signature — no balance check, no settlement.
- * Returns the verified payer address (lowercase) if whitelisted, or null.
+ * How far ahead a whitelisted authorization may expire. x402 clients sign
+ * validBefore = now + maxTimeoutSeconds (300 in our requirements); 600 leaves
+ * room for clock skew and nothing more. Short on purpose: a whitelisted
+ * authorization is never settled, so its window and its single-use nonce
+ * (x402_call_nonces) are the only things that stop a copy being reused.
+ */
+export const WHITELIST_MAX_VALIDITY_SEC = 600;
+
+export interface WhitelistedAuthorization {
+  /** Recovered signer, lowercase. */
+  payer: string;
+  /** EIP-3009 nonce, lowercase 0x + 64 hex: the caller reserves it once. */
+  nonce: string;
+  validBefore: number;
+}
+
+/**
+ * Check if an x402 payment payload is a fresh authorization signed by a
+ * whitelisted wallet (review of PR #184, finding 3). No balance check and no
+ * settlement, so everything that makes it single-use is checked here or by
+ * the caller:
+ *  - the EIP-712 signature recovers to a whitelisted address;
+ *  - `to` is this server's pay-to address (an authorization the wallet signed
+ *    for anyone else is not a ticket here);
+ *  - validAfter <= now < validBefore, and validBefore at most
+ *    WHITELIST_MAX_VALIDITY_SEC ahead (an old or long-lived signature that
+ *    leaked, e.g. from a settled transaction's calldata, is refused);
+ *  - the nonce is a well-formed bytes32. The caller must reserve it in
+ *    x402_call_nonces before running anything, and fail closed if it cannot.
+ * Returns null when any of these fail, so the payload is then treated as an
+ * ordinary pay-per-call payment.
  */
 export async function isWhitelistedPayer(
   paymentPayload: unknown,
-  whitelistedAddresses: string[]
-): Promise<string | null> {
+  whitelistedAddresses: string[],
+  payToAddress: string,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): Promise<WhitelistedAuthorization | null> {
   if (!whitelistedAddresses.length) return null;
+  if (!payToAddress) return null;
   if (!paymentPayload || typeof paymentPayload !== "object") return null;
 
   const p = paymentPayload as Record<string, unknown>;
   const inner = p["payload"] as Record<string, unknown> | undefined;
-  if (!inner) return null;
+  if (!inner || typeof inner !== "object") return null;
 
   const signature = inner["signature"] as string | undefined;
   const auth = inner["authorization"] as Record<string, unknown> | undefined;
-  if (!signature || !auth) return null;
+  if (!signature || !auth || typeof auth !== "object") return null;
 
   const from = String(auth["from"] ?? "");
   const to = String(auth["to"] ?? "");
@@ -392,6 +423,22 @@ export async function isWhitelistedPayer(
   const validAfter = String(auth["validAfter"] ?? "0");
   const validBefore = String(auth["validBefore"] ?? "0");
   const nonce = String(auth["nonce"] ?? "");
+
+  if (to.toLowerCase() !== payToAddress.toLowerCase()) return null;
+  if (!/^0x[0-9a-fA-F]{64}$/.test(nonce)) return null;
+
+  let validAfterBig: bigint;
+  let validBeforeBig: bigint;
+  try {
+    validAfterBig = BigInt(validAfter);
+    validBeforeBig = BigInt(validBefore);
+  } catch {
+    return null;
+  }
+  const now = BigInt(nowSec);
+  if (validAfterBig > now) return null;
+  if (validBeforeBig <= now) return null;
+  if (validBeforeBig > now + BigInt(WHITELIST_MAX_VALIDITY_SEC)) return null;
 
   try {
     const recovered = await recoverTypedDataAddress({
@@ -407,8 +454,8 @@ export async function isWhitelistedPayer(
         from: getAddress(from) as Address,
         to: getAddress(to) as Address,
         value: BigInt(value),
-        validAfter: BigInt(validAfter),
-        validBefore: BigInt(validBefore),
+        validAfter: validAfterBig,
+        validBefore: validBeforeBig,
         nonce: nonce as Hex,
       },
       signature: signature as Hex,
@@ -416,7 +463,7 @@ export async function isWhitelistedPayer(
 
     const recoveredLower = recovered.toLowerCase();
     if (whitelistedAddresses.some((a) => a.toLowerCase() === recoveredLower)) {
-      return recoveredLower;
+      return { payer: recoveredLower, nonce: nonce.toLowerCase(), validBefore: Number(validBeforeBig) };
     }
   } catch {
     // Invalid signature or payload — not a whitelisted payer

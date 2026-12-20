@@ -964,55 +964,95 @@ export async function dispatch(
 
         // ---------------------------------------------------------------------
         // PATH 0.5 — whitelisted wallet (signature verified, no settlement)
+        //
+        // Review of PR #184, finding 3: this used to accept ANY signature of
+        // the wallet (expired, to another recipient, replayed), so one leaked
+        // authorization was free use of every paid tool forever. Now the
+        // authorization must be fresh, short-lived and addressed to us
+        // (isWhitelistedPayer), and its nonce is spent in x402_call_nonces
+        // before anything runs, failing closed. The balance-only AI tools
+        // never take this path. Empty WHITELISTED_ADDRESSES = path off.
         // ---------------------------------------------------------------------
         const whitelisted = (env.WHITELISTED_ADDRESSES ?? "")
           .split(",")
           .map((a) => a.trim())
           .filter(Boolean);
-        if (whitelisted.length > 0) {
+        if (whitelisted.length > 0 && !AI_TOOL_NAMES.has(toolName)) {
           const rawPayload = (params._meta ?? {})[MCP_PAYMENT_META_KEY] ?? null;
-          if (rawPayload) {
-            const whitelistedPayer = await isWhitelistedPayer(rawPayload, whitelisted);
-            if (whitelistedPayer) {
-              try {
-                const result = await callTool(
-                  toolName,
-                  withVideoPaymentContext(toolName, toolArgs, {
-                    paymentType: "whitelisted",
-                    payer: whitelistedPayer,
-                    refundAddress: null,
-                    refundNonce: null,
-                    priceMicro: 0n,
-                  }),
-                  env
-                );
-                log({
-                  toolName,
-                  paymentType: "free_tool",
+          const wl = rawPayload ? await isWhitelistedPayer(rawPayload, whitelisted, env.X402_PAY_TO_ADDRESS) : null;
+          if (wl) {
+            const whitelistedPayer = wl.payer;
+            // Single use, shared with the pay-per-call reservations: the same
+            // (payer, nonce) can be spent once, on either path.
+            const claim = await reserveCallNonce(env.PREPAID_DB, {
+              payer: wl.payer,
+              nonce: wl.nonce,
+              tool: toolName,
+              validBefore: wl.validBefore,
+              oneInFlightPerPayer: false,
+            });
+            if (claim.kind !== "reserved") {
+              const unavailable = claim.kind === "unavailable";
+              log({
+                toolName,
+                paymentType: "402_rejected",
+                payer: whitelistedPayer,
+                revenueUsdc: 0,
+                latencyMs: Date.now() - t0,
+                detail: unavailable ? `whitelist_nonce_unavailable: ${claim.reason}` : "whitelist_nonce_reused",
+                client: clientUA,
+                internal: isInternal,
+              });
+              return successResponse(id, {
+                content: [
+                  {
+                    type: "text",
+                    text: unavailable
+                      ? "The replay guard for whitelisted authorizations is unavailable, so nothing was run. Try again later."
+                      : "This authorization was already used. Sign a new one (a fresh nonce) for each call. Nothing was run.",
+                  },
+                ],
+                isError: true,
+              });
+            }
+            try {
+              const result = await callTool(
+                toolName,
+                withVideoPaymentContext(toolName, toolArgs, {
+                  paymentType: "whitelisted",
                   payer: whitelistedPayer,
-                  revenueUsdc: 0,
-                  latencyMs: Date.now() - t0,
-                  client: clientUA,
-                  internal: isInternal,
-                });
-                return successResponse(id, { content: [{ type: "text", text: result }] });
-              } catch (err) {
-                const message = err instanceof Error ? err.message : String(err);
-                log({
-                  toolName,
-                  paymentType: "tool_error",
-                  payer: whitelistedPayer,
-                  revenueUsdc: 0,
-                  latencyMs: Date.now() - t0,
-                  detail: message,
-                  client: clientUA,
-                  internal: isInternal,
-                });
-                return successResponse(id, {
-                  content: [{ type: "text", text: message }],
-                  isError: true,
-                });
-              }
+                  refundAddress: null,
+                  refundNonce: null,
+                  priceMicro: 0n,
+                }),
+                env
+              );
+              log({
+                toolName,
+                paymentType: "free_tool",
+                payer: whitelistedPayer,
+                revenueUsdc: 0,
+                latencyMs: Date.now() - t0,
+                client: clientUA,
+                internal: isInternal,
+              });
+              return successResponse(id, { content: [{ type: "text", text: result }] });
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              log({
+                toolName,
+                paymentType: "tool_error",
+                payer: whitelistedPayer,
+                revenueUsdc: 0,
+                latencyMs: Date.now() - t0,
+                detail: message,
+                client: clientUA,
+                internal: isInternal,
+              });
+              return successResponse(id, {
+                content: [{ type: "text", text: message }],
+                isError: true,
+              });
             }
           }
         }

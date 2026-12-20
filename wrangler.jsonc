@@ -114,11 +114,14 @@
     // both secrets exist: wrangler secret put CDP_API_KEY_ID / CDP_API_KEY_SECRET
     // (Ed25519 key). Without them, or with "relayer", the relayer settles as before.
     "X402_SETTLER": "cdp",
-    // Comma-separated EVM addresses whitelisted for free access via wallet signature.
-    // Add the relay wallet's public address here (derived from RELAYER_PRIVATE_KEY).
-    "WHITELISTED_ADDRESSES": "0xd5F96b537A05f196091502bCde038C572f88efba",
+    // WHITELISTED_ADDRESSES (free tool access for a wallet's signature, PATH 0.5
+    // in src/mcp/server.ts) is deliberately unset: review of PR #184, finding 3.
+    // Until then it accepted any signature of the wallet, expired, to another
+    // recipient or replayed. The code now requires a fresh authorization to
+    // X402_PAY_TO_ADDRESS (<= 10 min) with a single-use nonce in D1, but turning
+    // it back on is Unai's call. Owner testing: x-admin-key or a prepaid balance.
     // A16 — public address of the relayer wallet (the one RELAYER_PRIVATE_KEY
-    // controls, same as above), read-only: src/alerts/relayer-balance.ts
+    // controls), read-only: src/alerts/relayer-balance.ts
     // checks its ETH balance on Base against Unai's $5 floor / $50 cap.
     "RELAYER_ADDRESS": "0xd5F96b537A05f196091502bCde038C572f88efba",
     // Fase 19.1: payer identifiers flagged as internal traffic in analytics

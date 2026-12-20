@@ -11,6 +11,7 @@ import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
 import { appendFileSync } from "node:fs";
 import { DATA, loadSections, norm, R, readJSON, readJSONL, writeJSON } from "./lib/common.js";
 import { call, pool } from "./lib/claude.js";
+import { citations, citedSections } from "./lib/cite.js";
 
 const ROUND = process.env.ROUND ?? "cal1";
 const runs = readJSONL(R(`results/runs-${ROUND}.jsonl`));
@@ -19,32 +20,6 @@ const done = new Set(readJSONL(OUT).map((r: any) => `${r.q}|${r.arm}|${r.reader}
 const qs = new Map((readJSON(R("eval/questions.json")).questions as any[]).map((q) => [q.id, q]));
 const secs = loadSections(); const byNum = new Map(secs.map((s) => [s.num.toLowerCase(), s]));
 const refs: { from: string; to: string }[] = readJSON(DATA("refs.json"));
-const strip = (s: string) => norm(s).replace(/\s*\([a-z0-9]{1,4}\)\s*/g, " ").replace(/[.,;:]+$/g, "").replace(/\s+/g, " ").trim();
-const stripped = new Map(secs.map((s) => [s.id, strip(s.text)]));
-
-// ---------------- citas ----------------
-export function citations(answer: string) {
-  const out: { sec: string | null; quote: string; inCited: boolean; anywhere: boolean }[] = [];
-  const re = /[“"]([^”"]{12,600})[”"]/g; let m: RegExpExecArray | null;
-  while ((m = re.exec(answer))) {
-    const quote = m[1]; if (quote.split(/\s+/).length < 4) continue;
-    const before = answer.slice(0, m.index); const all = [...before.matchAll(/§+\s*(\d+[A-Za-z]?(?:-\d+)?)/g)]; const last = all.length ? all[all.length - 1][1].toLowerCase() : null;
-    const sec = last && byNum.has(last) ? byNum.get(last)!.id : null;
-    const parts = quote.split(/\s*(?:\.\.\.|…|\[\.\.\.\])\s*/).map(strip).filter((p) => p.split(" ").length >= 3);
-    if (!parts.length) continue;
-    const inSec = (id: string) => parts.every((p) => stripped.get(id)!.includes(p));
-    const inCited = !!sec && inSec(sec); const anywhere = inCited || secs.some((s) => inSec(s.id));
-    out.push({ sec, quote: quote.slice(0, 80), inCited, anywhere });
-  }
-  return out;
-}
-export function citedSections(answer: string) {
-  const ids = new Set<string>();
-  for (const m of answer.matchAll(/§+\s*(\d+[A-Za-z]?(?:-\d+)?)/g)) { const s = byNum.get(m[1].toLowerCase()); if (s) ids.add(s.id); }
-  for (const m of answer.matchAll(/\b[Ss]ections?\s+((?:\d+[A-Za-z]?(?:\([a-z0-9]+\))*(?:,\s*|\s+and\s+|\s+or\s+|,\s*and\s+)?)+)/g))
-    for (const n of m[1].matchAll(/(\d+[A-Za-z]?)/g)) { const s = byNum.get(n[1].toLowerCase()); if (s) ids.add(s.id); }
-  return [...ids];
-}
 function globalScore(q: any, answer: string) {
   const cited = citedSections(answer).filter((id) => !(q.property.kind === "refers_to" && id === q.property.target));
   const gold = new Set<string>(q.gold);

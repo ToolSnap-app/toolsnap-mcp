@@ -1,0 +1,60 @@
+name: Publish local companion (npm, staged)
+
+# Stages the `toolsnap` npm package (local/) for review. Nothing goes public
+# here: `npm stage publish` leaves the version waiting on npmjs.com until a
+# maintainer approves it with 2FA. Authentication is npm Trusted Publishing
+# (OIDC): no npm token exists in this repository, and npm attaches provenance
+# on its own. The trusted publisher on npmjs.com names this file and the `npm`
+# environment, and allows stage publish only.
+#
+# Release: bump the version (local/package.json, local/version.ts and the npm
+# entry of server.json, checked by local/version-check.mjs), merge, then push
+# the tag `local-v<version>` from main.
+
+on:
+  push:
+    tags: ["local-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-local
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    name: Stage toolsnap on npm
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # OIDC for npm Trusted Publishing and provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag is on main
+        run: |
+          git fetch --no-tags --depth=200 origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || { echo "tag $GITHUB_REF_NAME is not on main"; exit 1; }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false # never use a cache in a release build
+      - name: npm with stage publish (11.15 or later)
+        run: npm install -g npm@12.2.1 && npm --version
+      - run: npm ci
+      - name: Build the bundle and run the companion's tests
+        run: npm run test:local
+      - name: Publication bundle (payment list, licences, versions)
+        run: npm run build:local:release && node local/version-check.mjs --tag "$GITHUB_REF_NAME"
+      - name: What goes into the tarball
+        working-directory: local
+        run: npm pack --dry-run
+      - name: Stage for review
+        working-directory: local
+        run: npm stage publish
+      - name: Next step
+        run: echo "Staged toolsnap@${GITHUB_REF_NAME#local-v}. Approve it with 2FA at https://www.npmjs.com (Staged Packages) to make it public."

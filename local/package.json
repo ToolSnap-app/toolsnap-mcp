@@ -1,7 +1,19 @@
 {
   "name": "toolsnap",
   "version": "0.1.0",
-  "description": "ToolSnap local companion: an MCP server over stdio that runs file tools on your machine.",
+  "description": "ToolSnap local companion: one MCP connector that reads your files on your machine and forwards everything else to ToolSnap.",
+  "mcpName": "app.toolsnap/toolsnap-mcp",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "claude",
+    "cursor",
+    "pdf",
+    "csv",
+    "documents",
+    "toolsnap"
+  ],
   "type": "module",
   "bin": {
     "toolsnap": "dist/toolsnap.mjs"
@@ -9,19 +21,28 @@
   "files": [
     "dist/toolsnap.mjs",
     "dist/wallet.mjs",
-    "README.md"
+    "dist/THIRD_PARTY_LICENSES.txt",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
-    "prepublishOnly": "node release-check.mjs"
+    "prepublishOnly": "node release-check.mjs && node version-check.mjs"
   },
   "engines": {
     "node": ">=20"
   },
   "license": "MIT",
+  "author": "Icosaedro.one",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ToolSnap-app/toolsnap-mcp.git",
     "directory": "local"
   },
-  "homepage": "https://mcp.toolsnap.app"
+  "bugs": {
+    "url": "https://github.com/ToolSnap-app/toolsnap-mcp/issues"
+  },
+  "homepage": "https://mcp.toolsnap.app",
+  "publishConfig": {
+    "access": "public"
+  }
 }

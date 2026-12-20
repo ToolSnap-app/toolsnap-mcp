@@ -7,8 +7,10 @@
 -- parallel calls cannot all read the same old total), undoes the reservation
 -- if it passes AI_DAILY_BUDGET_USD, and adjusts it to the real cost at the end.
 --
--- ai_daily_failures: uncharged failures per payer (account address or
--- wallet) and day; past 20, that payer is refused until the next day.
+-- ai_daily_failures: uncharged failures that cost us something, per payer
+-- (account address or wallet) and day. Each call reserves one up front
+-- (atomic, RETURNING) and releases it if it is charged or cost nothing; past
+-- 20, that payer is refused until the next day.
 --
 -- Until this migration is applied the AI tools fail closed (they never run)
 -- and nothing else is affected. Apply before turning AI_TOOLS_ENABLED on.

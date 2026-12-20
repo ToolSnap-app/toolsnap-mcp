@@ -48,6 +48,7 @@ const PAY_TO: Address = "0xd5F96b537A05f196091502bCde038C572f88efba";
 const RPC_URL = "https://rpc.test.invalid/";
 const CDP = "https://api.cdp.coinbase.com/platform/v2/x402";
 const DOC_URL = "https://docs.example.com/terms.txt";
+const DOC_404 = "https://docs.example.com/missing.pdf";
 const JEV = "https://api.typesafe.ai/v1/systemone";
 const MSGS = "https://api.anthropic.com/v1/messages";
 const COUNT = "https://api.anthropic.com/v1/messages/count_tokens";
@@ -95,6 +96,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url === `${CDP}/verify`) return json({ isValid: true, payer: "0xabc" });
   if (url === `${CDP}/settle`) return json({ success: true, transaction: "0x" + "aa".repeat(32), network: "eip155:8453" });
   if (url === DOC_URL) return new Response(DOC_TEXT, { headers: { "content-type": "text/plain" } });
+  if (url === DOC_404) return new Response("not found", { status: 404, statusText: "Not Found" });
   if (url === JEV) {
     if (mode.jev === "429") return json({ error: "rate" }, 429);
     if (mode.jev === "500") return json({ error: "boom" }, 500);
@@ -152,7 +154,7 @@ const API_KEY_HASH = await hashKey(API_KEY);
 const balances = new Map<string, number>();
 const spendNonces = new Set<string>();
 const ledger: { kind: string; amount: number; tool: string }[] = [];
-// migrations/0020_ai_spend.sql
+// migrations/0021_ai_spend.sql
 const aiSpend = new Map<string, number>();
 const aiFailures = new Map<string, number>();
 let aiTablesMissing = false;
@@ -174,9 +176,13 @@ const fakeDb = {
               aiSpendPeak = Math.max(aiSpendPeak, next);
               return { spent_micro: next };
             }
-            if (sql.startsWith("SELECT failures FROM ai_daily_failures")) {
-              const n = aiFailures.get(`${args[0]}|${args[1]}`);
-              return n === undefined ? null : { failures: n };
+            if (sql.startsWith("INSERT INTO ai_daily_failures")) {
+              // Same atomic shape: reserve (+1) or release (-1), RETURNING the new count.
+              const [day, payer, n] = args as [string, string, number];
+              const k = `${day}|${payer}`;
+              const next = (aiFailures.get(k) ?? 0) + n;
+              aiFailures.set(k, next);
+              return { failures: next };
             }
             if (sql.startsWith("SELECT key_id, account_id FROM api_keys")) return args[0] === API_KEY_HASH ? { key_id: "k1", account_id: "acc1" } : null;
             if (sql.startsWith("SELECT balance_micro FROM balances")) {
@@ -188,11 +194,6 @@ const fakeDb = {
           },
           async run() {
             if (sql.includes("ai_daily_") && aiTablesMissing) throw new Error("D1_ERROR: no such table: ai_daily_failures");
-            if (sql.startsWith("INSERT INTO ai_daily_failures")) {
-              const k = `${args[0]}|${args[1]}`;
-              aiFailures.set(k, (aiFailures.get(k) ?? 0) + 1);
-              return { meta: { changes: 1 } };
-            }
             if (sql.startsWith("UPDATE balances SET balance_micro = balance_micro - ?")) {
               const [price, , , addr, min] = args as [number, number, number, string, number];
               const b = balances.get(addr) ?? 0;
@@ -592,6 +593,34 @@ console.log("Daily circuit breaker in D1 (decisions 3 and 9) and failure limit (
   reset();
   o = await paid("api_key", "doc_ask", ASK);
   assert(!o.isError && o.charged, "[S2] the account works again once its day's count is gone");
+
+  // Final pass, point 1: the failure is reserved atomically, so a parallel burst cannot pass the limit.
+  aiSpend.set(day, 0);
+  aiFailures.clear();
+  reset({ claude: "500" });
+  balances.set(ACCT, START);
+  modelDelayMs = 50;
+  const burst = await Promise.all(Array.from({ length: 30 }, () => rpc(env, "tools/call", { name: "doc_ask", arguments: ASK }, { apiKey: API_KEY })));
+  modelDelayMs = 0;
+  const tooMany = burst.filter((r) => /Too many failed calls/.test(text(r))).length;
+  const reached = new Set(calls.filter((c) => c.url === MSGS).map((c) => JSON.stringify(c.body))).size > 0 ? burst.length - tooMany : 0;
+  assert(reached <= MAX_FAILURES && tooMany >= 30 - MAX_FAILURES && aiFailures.get(`${day}|acct:acc1`) === MAX_FAILURES, `[final 1] 30 failing calls in parallel: ${reached} reach the providers (max ${MAX_FAILURES}), ${tooMany} refused; count ends at ${aiFailures.get(`${day}|acct:acc1`)}`);
+  assert(balances.get(ACCT) === START, "[final 1] none of the burst was charged");
+
+  // Final pass, point 2: only failures that cost us something count.
+  aiFailures.clear();
+  reset();
+  for (const args of [{ url: DOC_404, question: "anything?" }, { text: "   \n\n  ", question: "anything?" }]) {
+    for (let i = 0; i < 3; i++) await paid("api_key", "doc_ask", args);
+  }
+  assert((aiFailures.get(`${day}|acct:acc1`) ?? 0) === 0, `[final 2] a 404 URL and a document without text (no provider cost) leave the failure count at ${aiFailures.get(`${day}|acct:acc1`) ?? 0}`);
+  reset();
+  await paid("api_key", "doc_ask", ASK);
+  assert((aiFailures.get(`${day}|acct:acc1`) ?? 0) === 0, "[final 2] a charged call releases its reserved failure");
+  reset({ claude: "500" });
+  await paid("api_key", "doc_ask", ASK);
+  assert(aiFailures.get(`${day}|acct:acc1`) === 1, "[final 2] an uncharged failure after Jev cost (COGS > 0) counts");
+  aiFailures.clear();
 
   // Fail closed: without the migration the AI tools never run; nothing else is affected.
   aiTablesMissing = true;

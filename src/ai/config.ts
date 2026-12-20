@@ -15,6 +15,11 @@ export interface AiEnv {
   AI_DAILY_BUDGET_USD?: string;
   /** Passage judge of doc_find and doc_ask: "jev" (default) or "haiku" (src/ai/judge.ts). */
   AI_FIND_JUDGE?: string;
+  /** Fase 5 calibration knobs (unset in production): relevance threshold 0..1 and candidates 1..JEV_CANDIDATES. */
+  AI_JEV_THRESHOLD?: string;
+  AI_JEV_CANDIDATES?: string;
+  /** Local evaluation only: log each judged call's page/score list (no text) as an ai_eval_trace line. */
+  AI_EVAL_TRACE?: string;
   ANTHROPIC_API_KEY?: string;
   TYPESAFE_API_KEY?: string;
 }
@@ -58,6 +63,22 @@ export const PASSAGE_CHARS = 1_800;
 export const JEV_CANDIDATES = 20;
 /** A passage is relevant from this Jev noul up (fase D2). */
 export const JEV_THRESHOLD = 0.5;
+/**
+ * The threshold and the number of candidates in force. They default to the
+ * constants; AI_JEV_THRESHOLD / AI_JEV_CANDIDATES exist so the fase 5
+ * calibration can sweep them without rebuilding. The candidates can only go
+ * DOWN from JEV_CANDIDATES, so the subrequest and cost bounds still hold.
+ */
+export function jevThreshold(env: unknown): number {
+  const raw = (env as AiEnv | null | undefined)?.AI_JEV_THRESHOLD;
+  const v = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+  return Number.isFinite(v) && v >= 0 && v <= 1 ? v : JEV_THRESHOLD;
+}
+export function jevCandidates(env: unknown): number {
+  const raw = (env as AiEnv | null | undefined)?.AI_JEV_CANDIDATES;
+  const v = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+  return Number.isInteger(v) && v >= 1 && v <= JEV_CANDIDATES ? v : JEV_CANDIDATES;
+}
 /** doc_ask reads at most this many passages. */
 export const ASK_PASSAGES = 5;
 

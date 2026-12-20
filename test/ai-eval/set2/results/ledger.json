@@ -1,0 +1,40 @@
+{
+ "total_usd": 0.307726,
+ "runs": [
+  {
+   "tag": "smoke-jev",
+   "usd": 0.013931,
+   "calls": 6
+  },
+  {
+   "tag": "cal-jev-k20",
+   "usd": 0.025439,
+   "calls": 40
+  },
+  {
+   "tag": "cal-jev-k10",
+   "usd": 0.013319,
+   "calls": 40
+  },
+  {
+   "tag": "cal-haiku-k20",
+   "usd": 0.050152,
+   "calls": 40
+  },
+  {
+   "tag": "cal-haiku-k10",
+   "usd": 0.027217,
+   "calls": 40
+  },
+  {
+   "tag": "test-jev",
+   "usd": 0.098086,
+   "calls": 72
+  },
+  {
+   "tag": "test-haiku",
+   "usd": 0.079582,
+   "calls": 60
+  }
+ ]
+}

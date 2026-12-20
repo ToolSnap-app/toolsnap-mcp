@@ -1,0 +1,46 @@
+
+# test-jev (judge jev, 72 calls, stopped: no)
+
+## doc_find (36; errors 0)
+answerable (31): @1 26/31 (83.9%)  @3 26/31 (83.9%)  empty 4
+no answer (5): returned nothing 5/5 (100.0%)  invented -
+  en: @1 22/27 (81.5%)  @3 22/27 (81.5%)
+  es: @1 4/4 (100.0%)  @3 4/4 (100.0%)
+  by document @1: airmf 4/5, sp80063b 4/6, bitcoin 3/3, attention 5/5, rfc6455 6/6, constitucion 4/6
+  misses: airmf-f07 gold 13,35,44 got ; sp80063b-f02 gold 37 got 41,71; sp80063b-f08 gold 47 got ; constitucion-f09 gold 29 got ; constitucion-f10 gold 3 got 
+COGS mean 0.00064 max 0.00074 USD; tokens Haiku in 0 out 0 (max in 0), Jev in 15326; latency p50 230 p90 281 max 636 ms; price at max COGS: max(2x 0.00074, 0.02) = 0.020; margin on balance price 0.015: 20.2x max COGS, 23.3x mean
+
+## doc_ask (24; errors 0)
+answerable (20): correct (regex) 18/20 (90.0%)  said "not found" wrongly 2  answer cites a gold page 18/20 (90.0%)  quotes on gold page 34 of 34
+no answer (4): said so 4/4 (100.0%) (without calling the model: 4); invented -
+  en: correct 16/18 (88.9%)
+  es: correct 2/2 (100.0%)
+  wrong: airmf-a01 [] want [Risk is the composite measure of an event's probability of occurring and the magnitude or degree of its consequences.]
+         constitucion-a07 [] want [For three years, appointed by the King on the proposal of the Court sitting in plenary.]
+COGS mean 0.00084 max 0.00127 USD; tokens Haiku in 1860 out 109 (max in 4823), Jev in 14222; latency p50 1198 p90 1490 max 1780 ms; price at max COGS: max(2x 0.00127, 0.02) = 0.020; margin on balance price 0.015: 11.8x max COGS, 17.9x mean
+
+## doc_extract (12; errors 0)
+fields 60/62 (96.8%)  documents with all fields 10/12 (83.3%)
+  wrong: airmf-x01.publication_date got "2023-01-01" want "January 2023"; attention-x03.parser_attention_heads got 8 want null
+COGS mean 0.00457 max 0.00714 USD; tokens Haiku in 44975 out 138 (max in 70429), Jev in 0; latency p50 2670 p90 3495 max 3540 ms; price at max COGS: max(2x 0.00714, 0.02) = 0.020; margin on balance price 0.015: 2.1x max COGS, 3.3x mean
+
+# test-haiku (judge haiku, 60 calls, stopped: no)
+
+## doc_find (36; errors 0)
+answerable (31): @1 26/31 (83.9%)  @3 27/31 (87.1%)  empty 4
+no answer (5): returned nothing 2/5 (40.0%)  invented attention-f10->8, rfc6455-f10->29, constitucion-f07->20
+  en: @1 22/27 (81.5%)  @3 23/27 (85.2%)
+  es: @1 4/4 (100.0%)  @3 4/4 (100.0%)
+  by document @1: airmf 5/5, sp80063b 4/6, bitcoin 3/3, attention 3/5, rfc6455 6/6, constitucion 5/6
+  misses: sp80063b-f08 gold 47 got ; attention-f05 gold 1,7,8 got ; attention-f09 gold 14 got ; constitucion-f10 gold 3 got 
+COGS mean 0.00128 max 0.00162 USD; tokens Haiku in 11307 out 292 (max in 14678), Jev in 0; latency p50 1453 p90 1977 max 2777 ms; price at max COGS: max(2x 0.00162, 0.02) = 0.020; margin on balance price 0.015: 9.2x max COGS, 11.7x mean
+
+## doc_ask (24; errors 0)
+answerable (20): correct (regex) 17/20 (85.0%)  said "not found" wrongly 2  answer cites a gold page 17/20 (85.0%)  quotes on gold page 29 of 31
+no answer (4): said so 4/4 (100.0%) (without calling the model: 3); invented -
+  en: correct 15/18 (83.3%)
+  es: correct 2/2 (100.0%)
+  wrong: airmf-a01 [The provided passages do not contain an explicit definition of "risk" in the framework. They discuss related concepts: t] want [Risk is the composite measure of an event's probability of occurring and the magnitude or degree of its consequences.]
+         rfc6455-a02 [] want [It must close the connection (it may use status code 1002, protocol error).]
+         constitucion-a07 [] want [For three years, appointed by the King on the proposal of the Court sitting in plenary.]
+COGS mean 0.00140 max 0.00192 USD; tokens Haiku in 12070 out 387 (max in 16562), Jev in 0; latency p50 2351 p90 2756 max 3829 ms; price at max COGS: max(2x 0.00192, 0.02) = 0.020; margin on balance price 0.015: 7.8x max COGS, 10.7x mean

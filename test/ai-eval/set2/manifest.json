@@ -1,0 +1,68 @@
+{
+ "airmf": {
+  "url": "https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf",
+  "sha256": "7576edb531d9848825814ee88e28b1795d3a84b435b4b797d3670eafdc4a89f1",
+  "bytes": 1946127,
+  "kind": "pdf",
+  "lang": "en",
+  "pages": 48,
+  "chars": 106427,
+  "what": "NIST AI Risk Management Framework 1.0 (NIST AI 100-1)",
+  "size": "long"
+ },
+ "sp80063b": {
+  "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-63b.pdf",
+  "sha256": "ccfce7510a1267933f912d023306c6e7d485f21be63d271108b61aad6139127e",
+  "bytes": 1480377,
+  "kind": "pdf",
+  "lang": "en",
+  "pages": 80,
+  "chars": 198201,
+  "what": "NIST SP 800-63B Digital Identity Guidelines: Authentication and Lifecycle Management",
+  "size": "long"
+ },
+ "bitcoin": {
+  "url": "https://bitcoin.org/bitcoin.pdf",
+  "sha256": "b1674191a88ec5cdd733e4240a81803105dc412d6c6708d53ab94fc248f4f553",
+  "bytes": 184292,
+  "kind": "pdf",
+  "lang": "en",
+  "pages": 9,
+  "chars": 21209,
+  "what": "Bitcoin: A Peer-to-Peer Electronic Cash System (Nakamoto, 2008)",
+  "size": "short"
+ },
+ "attention": {
+  "url": "https://arxiv.org/pdf/1706.03762",
+  "sha256": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+  "bytes": 2215244,
+  "kind": "pdf",
+  "lang": "en",
+  "pages": 15,
+  "chars": 39558,
+  "what": "Attention Is All You Need (Vaswani et al., 2017)",
+  "size": "short"
+ },
+ "rfc6455": {
+  "url": "https://www.rfc-editor.org/rfc/rfc6455.html",
+  "sha256": "4f4123b855949ad986591341c6d64a52a8bdf391cba2c1f93242ff31048fd9bb",
+  "bytes": 200197,
+  "kind": "html",
+  "lang": "en",
+  "pages": 52,
+  "chars": 143002,
+  "what": "RFC 6455, The WebSocket Protocol (pagina HTML)",
+  "size": "long"
+ },
+ "constitucion": {
+  "url": "https://www.boe.es/buscar/pdf/1978/BOE-A-1978-31229-consolidado.pdf",
+  "sha256": "a1a347f0f45ddddbdad20aaf969e178a76090e15d46f0cadc7e425a0609250b7",
+  "bytes": 330445,
+  "kind": "pdf",
+  "lang": "es",
+  "pages": 39,
+  "chars": 118683,
+  "what": "Constitucion Espanola de 1978, texto consolidado (BOE)",
+  "size": "medium"
+ }
+}

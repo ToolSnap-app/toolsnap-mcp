@@ -1,0 +1,2091 @@
+{
+ "tag": "test-haiku",
+ "mode": "measure",
+ "split": "test",
+ "stopped": null,
+ "rows": [
+  {
+   "id": "airmf-f01",
+   "tool": "find",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    9
+   ],
+   "got": [
+    9
+   ],
+   "levels": [
+    "medium"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1980,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1937,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 10343,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001189
+   },
+   "cost": 0.001189
+  },
+  {
+   "id": "airmf-f02",
+   "tool": "find",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    13
+   ],
+   "got": [
+    13,
+    19
+   ],
+   "levels": [
+    "high",
+    "medium"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1507,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1489,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 9823,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001137
+   },
+   "cost": 0.001137
+  },
+  {
+   "id": "airmf-f03",
+   "tool": "find",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    17
+   ],
+   "got": [
+    17,
+    21,
+    22
+   ],
+   "levels": [
+    "high",
+    "medium",
+    "medium"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1579,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1561,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 10028,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001157
+   },
+   "cost": 0.001157
+  },
+  {
+   "id": "airmf-f07",
+   "tool": "find",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    13,
+    35,
+    44
+   ],
+   "got": [
+    35
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1809,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1794,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 10029,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001157
+   },
+   "cost": 0.001157
+  },
+  {
+   "id": "airmf-f09",
+   "tool": "find",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    45
+   ],
+   "got": [
+    45
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 2339,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2319,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 10347,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001189
+   },
+   "cost": 0.001189
+  },
+  {
+   "id": "sp80063b-f01",
+   "tool": "find",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    17,
+    22
+   ],
+   "got": [
+    17
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1946,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1928,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11035,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001258
+   },
+   "cost": 0.001258
+  },
+  {
+   "id": "sp80063b-f02",
+   "tool": "find",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    37
+   ],
+   "got": [
+    71,
+    37,
+    41
+   ],
+   "levels": [
+    "high",
+    "medium",
+    "medium"
+   ],
+   "at1": false,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1335,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1318,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11737,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001328
+   },
+   "cost": 0.001328
+  },
+  {
+   "id": "sp80063b-f04",
+   "tool": "find",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    30
+   ],
+   "got": [
+    30
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1369,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1351,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 12660,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001421
+   },
+   "cost": 0.001421
+  },
+  {
+   "id": "sp80063b-f05",
+   "tool": "find",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    46
+   ],
+   "got": [
+    46
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1977,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1952,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11641,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001319
+   },
+   "cost": 0.001319
+  },
+  {
+   "id": "sp80063b-f08",
+   "tool": "find",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    47
+   ],
+   "got": [],
+   "levels": [],
+   "at1": false,
+   "at3": false,
+   "empty": true,
+   "ok": true,
+   "ms": 1416,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "none_relevant",
+    "judge": "haiku",
+    "latency_ms": 1400,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11173,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001272
+   },
+   "cost": 0.001272
+  },
+  {
+   "id": "sp80063b-f09",
+   "tool": "find",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    79
+   ],
+   "got": [
+    79
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1361,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1344,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 12566,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001411
+   },
+   "cost": 0.001411
+  },
+  {
+   "id": "sp80063b-f10",
+   "tool": "find",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": true,
+   "gold": [],
+   "got": [],
+   "levels": [],
+   "at1": false,
+   "at3": false,
+   "empty": true,
+   "ok": true,
+   "ms": 1616,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "none_relevant",
+    "judge": "haiku",
+    "latency_ms": 1597,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11688,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001323
+   },
+   "cost": 0.001323
+  },
+  {
+   "id": "bitcoin-f03",
+   "tool": "find",
+   "doc": "bitcoin",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    3
+   ],
+   "got": [
+    3
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1166,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1150,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 8248,
+    "haiku_output_tokens": 234,
+    "cogs_usd": 0.000942
+   },
+   "cost": 0.000942
+  },
+  {
+   "id": "bitcoin-f05",
+   "tool": "find",
+   "doc": "bitcoin",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    5
+   ],
+   "got": [
+    5
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1132,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1113,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 8253,
+    "haiku_output_tokens": 216,
+    "cogs_usd": 0.000933
+   },
+   "cost": 0.000933
+  },
+  {
+   "id": "bitcoin-f07",
+   "tool": "find",
+   "doc": "bitcoin",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    6
+   ],
+   "got": [
+    6
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1640,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1625,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 8494,
+    "haiku_output_tokens": 249,
+    "cogs_usd": 0.000974
+   },
+   "cost": 0.000974
+  },
+  {
+   "id": "bitcoin-f10",
+   "tool": "find",
+   "doc": "bitcoin",
+   "lang": "en",
+   "no_answer": true,
+   "gold": [],
+   "got": [],
+   "levels": [],
+   "at1": false,
+   "at3": false,
+   "empty": true,
+   "ok": true,
+   "ms": 1743,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "none_relevant",
+    "judge": "haiku",
+    "latency_ms": 1727,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 8491,
+    "haiku_output_tokens": 249,
+    "cogs_usd": 0.000974
+   },
+   "cost": 0.000974
+  },
+  {
+   "id": "attention-f03",
+   "tool": "find",
+   "doc": "attention",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    3,
+    5
+   ],
+   "got": [
+    5,
+    3
+   ],
+   "levels": [
+    "high",
+    "medium"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1329,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1316,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 12255,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.00138
+   },
+   "cost": 0.00138
+  },
+  {
+   "id": "attention-f04",
+   "tool": "find",
+   "doc": "attention",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    6
+   ],
+   "got": [
+    6
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1296,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1280,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 12388,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001393
+   },
+   "cost": 0.001393
+  },
+  {
+   "id": "attention-f05",
+   "tool": "find",
+   "doc": "attention",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    1,
+    7,
+    8
+   ],
+   "got": [],
+   "levels": [],
+   "at1": false,
+   "at3": false,
+   "empty": true,
+   "ok": true,
+   "ms": 1323,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "none_relevant",
+    "judge": "haiku",
+    "latency_ms": 1307,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 12583,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001413
+   },
+   "cost": 0.001413
+  },
+  {
+   "id": "attention-f08",
+   "tool": "find",
+   "doc": "attention",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    10
+   ],
+   "got": [
+    10
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1306,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1288,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 12750,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001429
+   },
+   "cost": 0.001429
+  },
+  {
+   "id": "attention-f09",
+   "tool": "find",
+   "doc": "attention",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    14
+   ],
+   "got": [],
+   "levels": [],
+   "at1": false,
+   "at3": false,
+   "empty": true,
+   "ok": true,
+   "ms": 1402,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "none_relevant",
+    "judge": "haiku",
+    "latency_ms": 1387,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11659,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.00132
+   },
+   "cost": 0.00132
+  },
+  {
+   "id": "attention-f10",
+   "tool": "find",
+   "doc": "attention",
+   "lang": "en",
+   "no_answer": true,
+   "gold": [],
+   "got": [
+    8
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": false,
+   "at3": false,
+   "empty": false,
+   "ok": true,
+   "ms": 1453,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1436,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 12848,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001439
+   },
+   "cost": 0.001439
+  },
+  {
+   "id": "rfc6455-f01",
+   "tool": "find",
+   "doc": "rfc6455",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    6,
+    7,
+    16,
+    20
+   ],
+   "got": [
+    6,
+    7,
+    16
+   ],
+   "levels": [
+    "high",
+    "high",
+    "medium"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1398,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1380,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 12278,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001382
+   },
+   "cost": 0.001382
+  },
+  {
+   "id": "rfc6455-f05",
+   "tool": "find",
+   "doc": "rfc6455",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    35,
+    48
+   ],
+   "got": [
+    35,
+    48
+   ],
+   "levels": [
+    "high",
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1397,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1380,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11887,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001343
+   },
+   "cost": 0.001343
+  },
+  {
+   "id": "rfc6455-f06",
+   "tool": "find",
+   "doc": "rfc6455",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    9,
+    11
+   ],
+   "got": [
+    9,
+    12
+   ],
+   "levels": [
+    "medium",
+    "medium"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1589,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1576,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11641,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001319
+   },
+   "cost": 0.001319
+  },
+  {
+   "id": "rfc6455-f07",
+   "tool": "find",
+   "doc": "rfc6455",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    28,
+    31
+   ],
+   "got": [
+    28,
+    8,
+    31
+   ],
+   "levels": [
+    "high",
+    "high",
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1467,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1453,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11929,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001347
+   },
+   "cost": 0.001347
+  },
+  {
+   "id": "rfc6455-f08",
+   "tool": "find",
+   "doc": "rfc6455",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    10
+   ],
+   "got": [
+    10
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1401,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1384,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11300,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001285
+   },
+   "cost": 0.001285
+  },
+  {
+   "id": "rfc6455-f09",
+   "tool": "find",
+   "doc": "rfc6455",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    19,
+    21,
+    22,
+    44
+   ],
+   "got": [
+    19,
+    44
+   ],
+   "levels": [
+    "high",
+    "medium"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1377,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1361,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 10751,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.00123
+   },
+   "cost": 0.00123
+  },
+  {
+   "id": "rfc6455-f10",
+   "tool": "find",
+   "doc": "rfc6455",
+   "lang": "en",
+   "no_answer": true,
+   "gold": [],
+   "got": [
+    29
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": false,
+   "at3": false,
+   "empty": false,
+   "ok": true,
+   "ms": 1395,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1378,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 12206,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001375
+   },
+   "cost": 0.001375
+  },
+  {
+   "id": "constitucion-f01",
+   "tool": "find",
+   "doc": "constitucion",
+   "lang": "es",
+   "no_answer": false,
+   "gold": [
+    6
+   ],
+   "got": [
+    6
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 2777,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2763,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 14495,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001604
+   },
+   "cost": 0.001604
+  },
+  {
+   "id": "constitucion-f02",
+   "tool": "find",
+   "doc": "constitucion",
+   "lang": "es",
+   "no_answer": false,
+   "gold": [
+    35
+   ],
+   "got": [
+    35
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1688,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1672,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 14678,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001622
+   },
+   "cost": 0.001622
+  },
+  {
+   "id": "constitucion-f05",
+   "tool": "find",
+   "doc": "constitucion",
+   "lang": "es",
+   "no_answer": false,
+   "gold": [
+    8,
+    9
+   ],
+   "got": [
+    8,
+    9
+   ],
+   "levels": [
+    "high",
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1695,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1675,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 13096,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001464
+   },
+   "cost": 0.001464
+  },
+  {
+   "id": "constitucion-f06",
+   "tool": "find",
+   "doc": "constitucion",
+   "lang": "es",
+   "no_answer": false,
+   "gold": [
+    23
+   ],
+   "got": [
+    23
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1535,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1517,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 14068,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001561
+   },
+   "cost": 0.001561
+  },
+  {
+   "id": "constitucion-f07",
+   "tool": "find",
+   "doc": "constitucion",
+   "lang": "es",
+   "no_answer": true,
+   "gold": [],
+   "got": [
+    20
+   ],
+   "levels": [
+    "high"
+   ],
+   "at1": false,
+   "at3": false,
+   "empty": false,
+   "ok": true,
+   "ms": 1449,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1433,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 13270,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001481
+   },
+   "cost": 0.001481
+  },
+  {
+   "id": "constitucion-f09",
+   "tool": "find",
+   "doc": "constitucion",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    29
+   ],
+   "got": [
+    29
+   ],
+   "levels": [
+    "medium"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 1769,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1752,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 14428,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001597
+   },
+   "cost": 0.001597
+  },
+  {
+   "id": "constitucion-f10",
+   "tool": "find",
+   "doc": "constitucion",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    3
+   ],
+   "got": [],
+   "levels": [],
+   "at1": false,
+   "at3": false,
+   "empty": true,
+   "ok": true,
+   "ms": 25,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "none_relevant",
+    "judge": "haiku",
+    "latency_ms": 10,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 0,
+    "haiku_output_tokens": 0,
+    "cogs_usd": 0
+   },
+   "cost": 0
+  },
+  {
+   "id": "airmf-a01",
+   "tool": "ask",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    9
+   ],
+   "correct": false,
+   "found": true,
+   "model_called": true,
+   "cite_ok": false,
+   "cited": [
+    10,
+    12
+   ],
+   "quotes": 2,
+   "quotes_on_gold": 0,
+   "ok": true,
+   "ms": 2693,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2676,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11966,
+    "haiku_output_tokens": 495,
+    "cogs_usd": 0.001444
+   },
+   "cost": 0.001444,
+   "answer": "The provided passages do not contain an explicit definition of \"risk\" in the framework. They discuss related concepts: the first passage describes how AI risks or failures that are not well-defined or adequately understood are difficult to measure quantitatively or qualitatively, and the second defines risk tolerance refers to the organization's or AI actor's readiness to bear the risk in order to",
+   "want": "Risk is the composite measure of an event's probability of occurring and the magnitude or degree of its consequences."
+  },
+  {
+   "id": "airmf-a03",
+   "tool": "ask",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    23
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    23
+   ],
+   "quotes": 2,
+   "quotes_on_gold": 2,
+   "ok": true,
+   "ms": 2227,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2212,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 13296,
+    "haiku_output_tokens": 420,
+    "cogs_usd": 0.00154
+   },
+   "cost": 0.00154,
+   "answer": "NIST has identified three major categories of AI bias: systemic, computational and statistical, and human-cognitive. NIST has identified three major categories of AI bias to be considered and managed: systemic, computational and statistical, and human-cognitive. Each of these can occur in the absence of prejudice, partiality, or discriminatory intent.",
+   "want": "Systemic, computational and statistical, and human-cognitive bias."
+  },
+  {
+   "id": "airmf-a04",
+   "tool": "ask",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    22
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    22
+   ],
+   "quotes": 4,
+   "quotes_on_gold": 4,
+   "ok": true,
+   "ms": 3451,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 3437,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 12729,
+    "haiku_output_tokens": 540,
+    "cogs_usd": 0.001543
+   },
+   "cost": 0.001543,
+   "answer": "Transparency answers \"what happened\" in the system, explainability answers \"how\" a decision was made, and interpretability answers \"why\" a decision was made and what it means for the user. Transparency, explainability, and interpretability are distinct characteristics that support each other. Transparency can answer the question of \"what happened\" in the system. Explainability can answer the quest",
+   "want": "Transparency answers what happened, explainability answers how a decision was made, and interpretability answers why it was made and what it means to the user."
+  },
+  {
+   "id": "airmf-a07",
+   "tool": "ask",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": true,
+   "gold": [],
+   "correct": true,
+   "found": false,
+   "model_called": false,
+   "cite_ok": false,
+   "cited": [],
+   "quotes": 0,
+   "quotes_on_gold": 0,
+   "ok": true,
+   "ms": 1591,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "not_found",
+    "judge": "haiku",
+    "latency_ms": 1577,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11113,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001266
+   },
+   "cost": 0.001266,
+   "answer": "",
+   "want": null
+  },
+  {
+   "id": "sp80063b-a02",
+   "tool": "ask",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    27
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    27
+   ],
+   "quotes": 2,
+   "quotes_on_gold": 2,
+   "ok": true,
+   "ms": 2296,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2277,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 13454,
+    "haiku_output_tokens": 463,
+    "cogs_usd": 0.001577
+   },
+   "cost": 0.001577,
+   "answer": "Look-up secrets must have at least 20 bits of entropy. Look-up secrets SHALL have at least 20 bits of entropy. The documents also set a related threshold: For look-up secrets that have less than 64 bits of entropy, the verifier SHALL implement a rate-limiting mechanism that effectively limits the number of failed authentication attempts.",
+   "want": "At least 20 bits of entropy."
+  },
+  {
+   "id": "sp80063b-a03",
+   "tool": "ask",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    38
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    38
+   ],
+   "quotes": 1,
+   "quotes_on_gold": 1,
+   "ok": true,
+   "ms": 2341,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2328,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 15344,
+    "haiku_output_tokens": 452,
+    "cogs_usd": 0.00176
+   },
+   "cost": 0.00176,
+   "answer": "A biometric system may allow no more than 5 consecutive failed authentication attempts without presentation attack detection (PAD). The biometric system SHALL allow no more than 5 consecutive failed authentication attempts or 10 consecutive failed attempts if PAD meeting the above requirements is implemented. So with PAD meeting the stated requirements, the limit rises to 10.",
+   "want": "No more than 5, or 10 if presentation attack detection is implemented."
+  },
+  {
+   "id": "sp80063b-a05",
+   "tool": "ask",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    48
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    48
+   ],
+   "quotes": 1,
+   "quotes_on_gold": 1,
+   "ok": true,
+   "ms": 2511,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2495,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 13005,
+    "haiku_output_tokens": 412,
+    "cogs_usd": 0.001507
+   },
+   "cost": 0.001507,
+   "answer": "The secret used for session binding must contain at least 64 bits of entropy. It must also be generated by an approved random bit generator. SHALL be generated by an approved random bit generator [SP 800-90Ar1] and contain at least 64 bits of entropy.",
+   "want": "At least 64 bits of entropy."
+  },
+  {
+   "id": "sp80063b-a06",
+   "tool": "ask",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    29
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    29
+   ],
+   "quotes": 1,
+   "quotes_on_gold": 1,
+   "ok": true,
+   "ms": 2551,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2533,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 12250,
+    "haiku_output_tokens": 349,
+    "cogs_usd": 0.0014
+   },
+   "cost": 0.0014,
+   "answer": "According to the document, the authentication SHALL be considered invalid if not completed within 10 minutes. This applies in all cases of out-of-band authentication described in the passage.",
+   "want": "Within 10 minutes."
+  },
+  {
+   "id": "sp80063b-a07",
+   "tool": "ask",
+   "doc": "sp80063b",
+   "lang": "en",
+   "no_answer": true,
+   "gold": [],
+   "correct": true,
+   "found": false,
+   "model_called": false,
+   "cite_ok": false,
+   "cited": [],
+   "quotes": 0,
+   "quotes_on_gold": 0,
+   "ok": true,
+   "ms": 1725,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "not_found",
+    "judge": "haiku",
+    "latency_ms": 1703,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 10446,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001199
+   },
+   "cost": 0.001199,
+   "answer": "",
+   "want": null
+  },
+  {
+   "id": "bitcoin-a01",
+   "tool": "ask",
+   "doc": "bitcoin",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    3
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    3
+   ],
+   "quotes": 1,
+   "quotes_on_gold": 1,
+   "ok": true,
+   "ms": 2756,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2741,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 10228,
+    "haiku_output_tokens": 333,
+    "cogs_usd": 0.001189
+   },
+   "cost": 0.001189,
+   "answer": "The paper names SHA-256 as the example hash function. It says the proof-of-work involves scanning for a value that when hashed, such as with SHA-256, the hash begins with a number of zero bits.",
+   "want": "SHA-256"
+  },
+  {
+   "id": "bitcoin-a02",
+   "tool": "ask",
+   "doc": "bitcoin",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    4
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    4
+   ],
+   "quotes": 1,
+   "quotes_on_gold": 1,
+   "ok": true,
+   "ms": 2460,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2448,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 9764,
+    "haiku_output_tokens": 353,
+    "cogs_usd": 0.001153
+   },
+   "cost": 0.001153,
+   "answer": "Block headers with no transactions would be about 80 bytes. If we suppose blocks are generated every 10 minutes, 80 bytes * 6 * 24 * 365 = 4.2MB per year. So, at one block every 10 minutes, headers take roughly 4.2 MB of storage per year.",
+   "want": "About 80 bytes each, which comes to about 4.2 MB per year."
+  },
+  {
+   "id": "bitcoin-a05",
+   "tool": "ask",
+   "doc": "bitcoin",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    7
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    7
+   ],
+   "quotes": 1,
+   "quotes_on_gold": 1,
+   "ok": true,
+   "ms": 3829,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 3816,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 9925,
+    "haiku_output_tokens": 348,
+    "cogs_usd": 0.001167
+   },
+   "cost": 0.001167,
+   "answer": "According to the passage, the receiver generates a new key pair and gives the public key to the sender shortly before signing. This prevents the sender from preparing a chain of blocks ahead of time by working on it continuously until he is lucky enough to get far enough ahead, then executing the transaction at that moment.",
+   "want": "So the sender cannot prepare a chain of blocks ahead of time and execute the transaction only once he is far enough ahead."
+  },
+  {
+   "id": "bitcoin-a06",
+   "tool": "ask",
+   "doc": "bitcoin",
+   "lang": "en",
+   "no_answer": true,
+   "gold": [],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": false,
+   "cited": [
+    4
+   ],
+   "quotes": 2,
+   "quotes_on_gold": 0,
+   "ok": true,
+   "ms": 2187,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2172,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 10192,
+    "haiku_output_tokens": 402,
+    "cogs_usd": 0.00122
+   },
+   "cost": 0.00122,
+   "answer": "The passages do not specify a fixed number of coins. They say that by convention, the first transaction in a block is a special transaction that starts a new coin owned by the creator of the block. They also state that the steady addition of a constant of amount of new coins is analogous to gold miners expending resources to add gold to circulation. The exact amount per block is not given in this ",
+   "want": null
+  },
+  {
+   "id": "attention-a01",
+   "tool": "ask",
+   "doc": "attention",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    3
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    3
+   ],
+   "quotes": 1,
+   "quotes_on_gold": 1,
+   "ok": true,
+   "ms": 2188,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2176,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 14520,
+    "haiku_output_tokens": 330,
+    "cogs_usd": 0.001617
+   },
+   "cost": 0.001617,
+   "answer": "The encoder is composed of six identical layers. The encoder is composed of a stack of N = 6 identical layers.",
+   "want": "Six (N = 6) identical layers."
+  },
+  {
+   "id": "attention-a04",
+   "tool": "ask",
+   "doc": "attention",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    6
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    6
+   ],
+   "quotes": 2,
+   "quotes_on_gold": 2,
+   "ok": true,
+   "ms": 2671,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2656,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 15571,
+    "haiku_output_tokens": 478,
+    "cogs_usd": 0.001796
+   },
+   "cost": 0.001796,
+   "answer": "The authors chose the sinusoidal version because it may let the model extrapolate to sequence lengths longer than those seen during training. The two versions produced nearly identical results, so accuracy was not the deciding factor. They hypothesized the sinusoidal function would let the model easily learn to attend by relative positions, since for any fixed offset k, PEpos+k can be represented ",
+   "want": "The sinusoidal version may let the model extrapolate to sequence lengths longer than those seen in training; the two performed nearly identically."
+  },
+  {
+   "id": "attention-a05",
+   "tool": "ask",
+   "doc": "attention",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    10
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    10
+   ],
+   "quotes": 2,
+   "quotes_on_gold": 2,
+   "ok": true,
+   "ms": 2521,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2508,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 14720,
+    "haiku_output_tokens": 500,
+    "cogs_usd": 0.001722
+   },
+   "cost": 0.001722,
+   "answer": "According to Table 4, the Transformer (4 layers) achieved an F1 score of 92.7 on WSJ Section 23 in the semi-supervised setting. Table 4: The Transformer generalizes well to English constituency parsing (Results are on Section 23 of WSJ) Transformer (4 layers) semi-supervised 92.7\n\nNote that the question asks about the \"test section,\" but the documents describe this as Section 23, which is the stan",
+   "want": "92.7 F1."
+  },
+  {
+   "id": "rfc6455-a02",
+   "tool": "ask",
+   "doc": "rfc6455",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    22
+   ],
+   "correct": false,
+   "found": false,
+   "model_called": false,
+   "cite_ok": false,
+   "cited": [],
+   "quotes": 0,
+   "quotes_on_gold": 0,
+   "ok": true,
+   "ms": 1758,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "not_found",
+    "judge": "haiku",
+    "latency_ms": 1729,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 11707,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001325
+   },
+   "cost": 0.001325,
+   "answer": "",
+   "want": "It must close the connection (it may use status code 1002, protocol error)."
+  },
+  {
+   "id": "rfc6455-a03",
+   "tool": "ask",
+   "doc": "rfc6455",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    25,
+    39
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    25,
+    39
+   ],
+   "quotes": 3,
+   "quotes_on_gold": 3,
+   "ok": true,
+   "ms": 2691,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2676,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 13978,
+    "haiku_output_tokens": 496,
+    "cogs_usd": 0.001646
+   },
+   "cost": 0.001646,
+   "answer": "A client must pick a fresh masking key for each frame, and the key must be unpredictable. When preparing a masked frame, the client MUST pick a fresh masking key from the set of allowed 32-bit values. The masking key needs to be unpredictable; thus, the masking key MUST be derived from a strong source of entropy. For example, each masking could be drawn from a cryptographically strong random numbe",
+   "want": "Randomly, from a strong source of entropy, picking a fresh unpredictable 32-bit key for every frame."
+  },
+  {
+   "id": "rfc6455-a06",
+   "tool": "ask",
+   "doc": "rfc6455",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    40
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    40
+   ],
+   "quotes": 2,
+   "quotes_on_gold": 2,
+   "ok": true,
+   "ms": 2291,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2274,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 14398,
+    "haiku_output_tokens": 467,
+    "cogs_usd": 0.001673
+   },
+   "cost": 0.001673,
+   "answer": "The documents say that masking was not deemed necessary for server-to-client data because the threat model centers on the client sending data that looks like an HTTP request. The data from the server to the client can be made to look like a response, but to accomplish this request, the client must also be able to forge a request. As such, it was not deemed necessary to mask data in both directions",
+   "want": "The attack masking defends against needs the client to send something that looks like an HTTP request; server data can only look like a response, which would also require the client to forge a request, so masking both directions was not deemed necessary."
+  },
+  {
+   "id": "constitucion-a03",
+   "tool": "ask",
+   "doc": "constitucion",
+   "lang": "es",
+   "no_answer": false,
+   "gold": [
+    19
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    19
+   ],
+   "quotes": 2,
+   "quotes_on_gold": 2,
+   "ok": true,
+   "ms": 2535,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2518,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 16562,
+    "haiku_output_tokens": 536,
+    "cogs_usd": 0.001924
+   },
+   "cost": 0.001924,
+   "answer": "Según el artículo 87.3, una ley orgánica regulará las formas de ejercicio y requisitos de la iniciativa popular para la presentación de proposiciones de ley. En todo caso se exigirán no menos de 500.000 firmas acreditadas.\n\nPor tanto, el mínimo es de 500.000 firmas acreditadas. El fragmento también indica que no procederá dicha iniciativa en materias propias de ley orgánica, tributarias o de carác",
+   "want": "No menos de 500.000 firmas acreditadas."
+  },
+  {
+   "id": "constitucion-a04",
+   "tool": "ask",
+   "doc": "constitucion",
+   "lang": "es",
+   "no_answer": false,
+   "gold": [
+    17
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    17
+   ],
+   "quotes": 1,
+   "quotes_on_gold": 1,
+   "ok": true,
+   "ms": 2351,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 2331,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 15142,
+    "haiku_output_tokens": 401,
+    "cogs_usd": 0.001715
+   },
+   "cost": 0.001715,
+   "answer": "Según el artículo 81.2, la aprobación, modificación o derogación de las leyes orgánicas exigirá mayoría absoluta del Congreso, en una votación final sobre el conjunto del proyecto.",
+   "want": "Mayoría absoluta del Congreso, en una votación final sobre el conjunto del proyecto."
+  },
+  {
+   "id": "constitucion-a05",
+   "tool": "ask",
+   "doc": "constitucion",
+   "lang": "es",
+   "no_answer": true,
+   "gold": [],
+   "correct": true,
+   "found": false,
+   "model_called": false,
+   "cite_ok": false,
+   "cited": [],
+   "quotes": 0,
+   "quotes_on_gold": 0,
+   "ok": true,
+   "ms": 1245,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "not_found",
+    "judge": "haiku",
+    "latency_ms": 1231,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 14587,
+    "haiku_output_tokens": 309,
+    "cogs_usd": 0.001613
+   },
+   "cost": 0.001613,
+   "answer": "",
+   "want": null
+  },
+  {
+   "id": "constitucion-a06",
+   "tool": "ask",
+   "doc": "constitucion",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    15
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    15
+   ],
+   "quotes": 2,
+   "quotes_on_gold": 2,
+   "ok": true,
+   "ms": 1917,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "haiku",
+    "latency_ms": 1899,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 4772,
+    "haiku_output_tokens": 282,
+    "cogs_usd": 0.000618
+   },
+   "cost": 0.000618,
+   "answer": "According to the passage, each province elects four senators: En cada provincia se elegirán cuatro Senadores por sufragio universal, libre, igual, directo y secreto por los votantes de cada una de ellas, en los términos que señale una ley orgánica.\n\nFor Ceuta and Melilla, Las poblaciones de Ceuta y Melilla elegirán cada una de ellas dos Senadores. So each city elects two senators.\n\nNote that this ",
+   "want": "Four senators per province, and two each for Ceuta and Melilla."
+  },
+  {
+   "id": "constitucion-a07",
+   "tool": "ask",
+   "doc": "constitucion",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    35
+   ],
+   "correct": false,
+   "found": false,
+   "model_called": false,
+   "cite_ok": false,
+   "cited": [],
+   "quotes": 0,
+   "quotes_on_gold": 0,
+   "ok": true,
+   "ms": 23,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "not_found",
+    "judge": "haiku",
+    "latency_ms": 10,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 0,
+    "haiku_output_tokens": 0,
+    "cogs_usd": 0
+   },
+   "cost": 0,
+   "answer": "",
+   "want": "For three years, appointed by the King on the proposal of the Court sitting in plenary."
+  }
+ ]
+}

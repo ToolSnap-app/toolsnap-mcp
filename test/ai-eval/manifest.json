@@ -1,0 +1,18 @@
+{
+ "contract": {
+  "file": "contract.pdf",
+  "url": "https://developer.apple.com/support/downloads/terms/apple-developer-program/Apple-Developer-Program-License-Agreement-English.pdf",
+  "sha256": "645a93a63d0066e9c175f7f517f7675b7afab9630179b553a3fbbc0154eed3be",
+  "bytes": 1273751,
+  "pages": 132,
+  "what": "Apple Developer Program License Agreement (contrato publico)"
+ },
+ "report": {
+  "file": "report.pdf",
+  "url": "https://www.federalreserve.gov/publications/files/financial-stability-report-20241122.pdf",
+  "sha256": "1cbe90304b0ab35a9fedee57146d734b3cb88304959f31b4ec9e3c5e69c3003c",
+  "bytes": 4997421,
+  "pages": 69,
+  "what": "Federal Reserve, Financial Stability Report, noviembre 2024"
+ }
+}

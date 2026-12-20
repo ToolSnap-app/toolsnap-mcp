@@ -1,0 +1,260 @@
+{
+ "_note": "Documentos inventados para la fase 0 (2026-12-20). Respuestas correctas escritas antes de la primera ejecucion. x10: el SKU acepta EH-26-BLK o EH-26-WHT (dos variantes).",
+ "accept_alt": {
+  "x10": {
+   "sku": [
+    "EH-26-BLK",
+    "EH-26-WHT"
+   ]
+  }
+ },
+ "schemas": {
+  "invoice": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "invoice_number",
+    "issue_date",
+    "vendor_name",
+    "currency",
+    "subtotal",
+    "tax_amount",
+    "total",
+    "line_item_count"
+   ],
+   "properties": {
+    "invoice_number": {
+     "type": "string"
+    },
+    "issue_date": {
+     "type": "string",
+     "description": "ISO 8601 YYYY-MM-DD"
+    },
+    "vendor_name": {
+     "type": "string"
+    },
+    "currency": {
+     "type": "string",
+     "description": "ISO 4217 code"
+    },
+    "subtotal": {
+     "type": "number"
+    },
+    "tax_amount": {
+     "type": "number"
+    },
+    "total": {
+     "type": "number"
+    },
+    "line_item_count": {
+     "type": "integer"
+    }
+   }
+  },
+  "product": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "product_name",
+    "sku",
+    "price",
+    "currency",
+    "in_stock",
+    "weight_grams",
+    "color_options"
+   ],
+   "properties": {
+    "product_name": {
+     "type": "string"
+    },
+    "sku": {
+     "type": "string"
+    },
+    "price": {
+     "type": "number",
+     "description": "current selling price, not the crossed-out one"
+    },
+    "currency": {
+     "type": "string",
+     "description": "ISO 4217 code"
+    },
+    "in_stock": {
+     "type": "boolean"
+    },
+    "weight_grams": {
+     "type": "number"
+    },
+    "color_options": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ },
+ "items": [
+  {
+   "id": "x01",
+   "kind": "invoice",
+   "doc": "FACTURA / INVOICE\nFerretería Olmedo S.L. - CIF B12345678 - C/ Mayor 4, Teruel\nFactura n.º: FO-2026-0412        Fecha: 03/11/2026\nCliente: Talleres Lumbreras\nConcepto                 Cant.  Precio   Importe\nTornillo M6 (caja 100)     4    12,50    50,00\nLlave inglesa 250 mm       2    18,90    37,80\nCinta aislante             10    1,20    12,00\nBase imponible: 99,80 EUR   IVA 21%: 20,96 EUR   TOTAL: 120,76 EUR",
+   "gold": {
+    "invoice_number": "FO-2026-0412",
+    "issue_date": "2026-11-03",
+    "vendor_name": "Ferretería Olmedo S.L.",
+    "currency": "EUR",
+    "subtotal": 99.8,
+    "tax_amount": 20.96,
+    "total": 120.76,
+    "line_item_count": 3
+   }
+  },
+  {
+   "id": "x02",
+   "kind": "invoice",
+   "doc": "Northwind Paper Co. | 88 Harbor Rd, Portland ME\nINVOICE #NW-55190\nDate: December 2, 2026   Due: January 1, 2027\nBill to: Quill & Ink Studio\n- A4 copy paper, 20 reams ........ $96.00\n- Envelopes #10, 500 ct .......... $31.50\nSubtotal $127.50 | Sales tax (5.5%) $7.01 | Amount due $134.51 USD",
+   "gold": {
+    "invoice_number": "NW-55190",
+    "issue_date": "2026-12-02",
+    "vendor_name": "Northwind Paper Co.",
+    "currency": "USD",
+    "subtotal": 127.5,
+    "tax_amount": 7.01,
+    "total": 134.51,
+    "line_item_count": 2
+   }
+  },
+  {
+   "id": "x03",
+   "kind": "invoice",
+   "doc": "Rechnung Nr. 2026/1187 vom 15.10.2026\nBäckerei Hollerbach GmbH, Lindenstr. 9, 79098 Freiburg\nKunde: Café am Markt\nPos 1  Roggenbrot 1kg   30 x 3,40 = 102,00 EUR\nPos 2  Brezeln          120 x 0,65 = 78,00 EUR\nPos 3  Apfelkuchen       4 x 14,00 = 56,00 EUR\nPos 4  Lieferpauschale   1 x 9,00  = 9,00 EUR\nNetto 245,00 EUR  zzgl. 7% MwSt 17,15 EUR  Gesamt 262,15 EUR",
+   "gold": {
+    "invoice_number": "2026/1187",
+    "issue_date": "2026-10-15",
+    "vendor_name": "Bäckerei Hollerbach GmbH",
+    "currency": "EUR",
+    "subtotal": 245.0,
+    "tax_amount": 17.15,
+    "total": 262.15,
+    "line_item_count": 4
+   }
+  },
+  {
+   "id": "x04",
+   "kind": "invoice",
+   "doc": "TAX INVOICE  INV-000731\nKiwi Coast Surf Ltd (GST 123-456-789)  Raglan, NZ\nIssued 2026-09-28\nWetsuit 4/3mm   1   NZD 420.00\nSurf wax        6   NZD 24.00\nTotal excl. GST NZD 444.00\nGST 15%        NZD 66.60\nTotal incl. GST NZD 510.60",
+   "gold": {
+    "invoice_number": "INV-000731",
+    "issue_date": "2026-09-28",
+    "vendor_name": "Kiwi Coast Surf Ltd",
+    "currency": "NZD",
+    "subtotal": 444.0,
+    "tax_amount": 66.6,
+    "total": 510.6,
+    "line_item_count": 2
+   }
+  },
+  {
+   "id": "x05",
+   "kind": "invoice",
+   "doc": "Studio Grafico Benassi — Fattura n. 58/2026, data 7 luglio 2026\nVia Roma 12, Bologna — P.IVA 01234567890\nServizio: progettazione logo (1) € 800,00; biglietti da visita (500) € 95,00; revisione extra (2) € 120,00\nImponibile € 1.015,00 — IVA 22% € 223,30 — Totale fattura € 1.238,30",
+   "gold": {
+    "invoice_number": "58/2026",
+    "issue_date": "2026-07-07",
+    "vendor_name": "Studio Grafico Benassi",
+    "currency": "EUR",
+    "subtotal": 1015.0,
+    "tax_amount": 223.3,
+    "total": 1238.3,
+    "line_item_count": 3
+   }
+  },
+  {
+   "id": "x06",
+   "kind": "product",
+   "doc": "<html><body><nav>Home / Lamps</nav><h1>Lumo Desk Lamp</h1><p class=\"sku\">SKU: LM-DL-204</p>\n<p><s>$89.00</s> <span class=\"price\">$64.00</span></p><p>Availability: <b>In stock</b> — ships in 2 days</p>\n<table><tr><td>Weight</td><td>1.2 kg</td></tr><tr><td>Colours</td><td>Matte black, Sage, Brick red</td></tr></table>\n<footer>Free returns</footer></body></html>",
+   "gold": {
+    "product_name": "Lumo Desk Lamp",
+    "sku": "LM-DL-204",
+    "price": 64.0,
+    "currency": "USD",
+    "in_stock": true,
+    "weight_grams": 1200,
+    "color_options": [
+     "Matte black",
+     "Sage",
+     "Brick red"
+    ]
+   }
+  },
+  {
+   "id": "x07",
+   "kind": "product",
+   "doc": "<div class=\"product\"><h2>Trail Bottle 750</h2><ul><li>Ref. TB-750-X</li><li>Peso: 310 g</li><li>Colores: azul, naranja</li></ul>\n<div class=\"buy\"><span class=\"old\">32,90 €</span><span class=\"now\">24,90 €</span><button disabled>Agotado</button></div>\n<small>Avísame cuando vuelva a estar disponible</small></div>",
+   "gold": {
+    "product_name": "Trail Bottle 750",
+    "sku": "TB-750-X",
+    "price": 24.9,
+    "currency": "EUR",
+    "in_stock": false,
+    "weight_grams": 310,
+    "color_options": [
+     "azul",
+     "naranja"
+    ]
+   }
+  },
+  {
+   "id": "x08",
+   "kind": "product",
+   "doc": "<article><header><h1>Kettle Pro 1.7L</h1></header><dl><dt>Model number</dt><dd>KP17-UK</dd><dt>Net weight</dt><dd>0.95kg</dd><dt>Finish</dt><dd>Brushed steel</dd></dl>\n<p class=\"price\">£49.99</p><p>Stock: 14 left</p><p>Also viewed: Toaster T2 (£35.00, SKU TT2)</p></article>",
+   "gold": {
+    "product_name": "Kettle Pro 1.7L",
+    "sku": "KP17-UK",
+    "price": 49.99,
+    "currency": "GBP",
+    "in_stock": true,
+    "weight_grams": 950,
+    "color_options": [
+     "Brushed steel"
+    ]
+   }
+  },
+  {
+   "id": "x09",
+   "kind": "product",
+   "doc": "<main><h1>Nordic Wool Throw</h1><span itemprop=\"sku\">NW-THR-88</span>\n<meta itemprop=\"priceCurrency\" content=\"SEK\"><span itemprop=\"price\" content=\"799\">799 kr</span>\n<link itemprop=\"availability\" href=\"https://schema.org/InStock\">\n<p>Väger 1,5 kg. Finns i: grå, havre, skogsgrön, rost.</p></main>",
+   "gold": {
+    "product_name": "Nordic Wool Throw",
+    "sku": "NW-THR-88",
+    "price": 799,
+    "currency": "SEK",
+    "in_stock": true,
+    "weight_grams": 1500,
+    "color_options": [
+     "grå",
+     "havre",
+     "skogsgrön",
+     "rost"
+    ]
+   }
+  },
+  {
+   "id": "x10",
+   "kind": "product",
+   "doc": "<section id=\"pdp\"><h1>Echo Headphones (2026)</h1><p>Part no. EH-26-BLK / EH-26-WHT</p>\n<p>Price: <del>$199</del> now <strong>$149</strong> (sale ends Sunday)</p><p>Out of stock online. Check availability in store.</p>\n<p>Specs: 254 grams, Bluetooth 5.4, colors Black and White</p></section>",
+   "gold": {
+    "product_name": "Echo Headphones (2026)",
+    "sku": "EH-26-BLK",
+    "price": 149,
+    "currency": "USD",
+    "in_stock": false,
+    "weight_grams": 254,
+    "color_options": [
+     "Black",
+     "White"
+    ]
+   }
+  }
+ ]
+}

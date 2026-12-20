@@ -14,6 +14,7 @@
 import type { Env } from "../index.js";
 import { dispatch } from "../mcp/server.js";
 import { requiresPayment, getToolPrice, isPaymentRequiredResult, type ToolPrice } from "./middleware.js";
+import { AI_TOOL_NAMES } from "../ai/config.js";
 import { HTTP_TOOL_PREFIX, buildHttpPaymentRequired } from "./discovery.js";
 
 
@@ -67,7 +68,9 @@ export async function handleX402HttpTool(
 ): Promise<Response> {
   const url = new URL(request.url);
   const toolName = url.pathname.slice(HTTP_TOOL_PREFIX.length);
-  if (!requiresPayment(toolName)) {
+  // Fase 4: the AI document tools are balance-only (review of PR #180,
+  // decision 2), so this per-call x402 door never serves them, switch on or off.
+  if (!requiresPayment(toolName) || AI_TOOL_NAMES.has(toolName)) {
     return jsonOut({ error: "not_found", hint: "Only paid tools are served here; see /.well-known/x402." }, 404);
   }
 

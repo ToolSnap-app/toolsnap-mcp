@@ -1,0 +1,193 @@
+{
+ "tag": "smoke-jev",
+ "mode": "measure",
+ "split": "calibration",
+ "stopped": null,
+ "rows": [
+  {
+   "id": "airmf-f04",
+   "tool": "find",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    20,
+    44
+   ],
+   "got": [
+    20,
+    44
+   ],
+   "levels": [
+    "high",
+    "high"
+   ],
+   "at1": true,
+   "at3": true,
+   "empty": false,
+   "ok": true,
+   "ms": 341,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "ok",
+    "judge": "jev",
+    "latency_ms": 295,
+    "jev_calls": 20,
+    "jev_input_tokens": 14673,
+    "haiku_input_tokens": 0,
+    "haiku_output_tokens": 0,
+    "cogs_usd": 0.000616
+   },
+   "cost": 0.000616
+  },
+  {
+   "id": "airmf-f05",
+   "tool": "find",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    38
+   ],
+   "got": [],
+   "levels": [],
+   "at1": false,
+   "at3": false,
+   "empty": true,
+   "ok": true,
+   "ms": 185,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_find",
+    "outcome": "none_relevant",
+    "judge": "jev",
+    "latency_ms": 174,
+    "jev_calls": 20,
+    "jev_input_tokens": 15131,
+    "haiku_input_tokens": 0,
+    "haiku_output_tokens": 0,
+    "cogs_usd": 0.000636
+   },
+   "cost": 0.000636
+  },
+  {
+   "id": "airmf-a02",
+   "tool": "ask",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    26
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    26
+   ],
+   "quotes": 2,
+   "quotes_on_gold": 2,
+   "ok": true,
+   "ms": 1416,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "jev",
+    "latency_ms": 1397,
+    "jev_calls": 20,
+    "jev_input_tokens": 14468,
+    "haiku_input_tokens": 2172,
+    "haiku_output_tokens": 159,
+    "cogs_usd": 0.000904
+   },
+   "cost": 0.000904,
+   "answer": "Most users would start with the MAP function and then continue to MEASURE or MANAGE. After instituting the outcomes in GOVERN, most users of the AI RMF would start with the MAP function and continue to MEASURE or MANAGE. The process should remain iterative, since however users integrate the functions, the process should be iterative, with cross-referencing between functions as necessary.",
+   "want": "Most users would start with MAP and then continue to MEASURE or MANAGE."
+  },
+  {
+   "id": "airmf-a05",
+   "tool": "ask",
+   "doc": "airmf",
+   "lang": "en",
+   "no_answer": false,
+   "gold": [
+    37
+   ],
+   "correct": true,
+   "found": true,
+   "model_called": true,
+   "cite_ok": true,
+   "cited": [
+    37
+   ],
+   "quotes": 2,
+   "quotes_on_gold": 2,
+   "ok": true,
+   "ms": 1222,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_ask",
+    "outcome": "ok",
+    "judge": "jev",
+    "latency_ms": 1205,
+    "jev_calls": 20,
+    "jev_input_tokens": 15447,
+    "haiku_input_tokens": 2658,
+    "haiku_output_tokens": 141,
+    "cogs_usd": 0.000985
+   },
+   "cost": 0.000985,
+   "answer": "According to the MANAGE function, responses to high-priority AI risks are developed, planned, and documented. MANAGE 1.3: Responses to the AI risks deemed high priority, as identified by the MAP function, are developed, planned, and documented. The options are mitigating, transferring, avoiding, or accepting.",
+   "want": "Mitigating, transferring, avoiding, or accepting the risk."
+  },
+  {
+   "id": "airmf-x02",
+   "tool": "extract",
+   "doc": "airmf",
+   "fields_ok": 5,
+   "fields_total": 5,
+   "wrong": [],
+   "ok": true,
+   "ms": 2691,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_extract",
+    "outcome": "ok",
+    "judge": "jev",
+    "latency_ms": 2671,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 36285,
+    "haiku_output_tokens": 137,
+    "cogs_usd": 0.003697
+   },
+   "cost": 0.003697
+  },
+  {
+   "id": "sp80063b-x02",
+   "tool": "extract",
+   "doc": "sp80063b",
+   "fields_ok": 5,
+   "fields_total": 5,
+   "wrong": [],
+   "ok": true,
+   "ms": 2712,
+   "usage": {
+    "event": "ai_usage",
+    "tool": "doc_extract",
+    "outcome": "ok",
+    "judge": "jev",
+    "latency_ms": 2691,
+    "jev_calls": 0,
+    "jev_input_tokens": 0,
+    "haiku_input_tokens": 70247,
+    "haiku_output_tokens": 137,
+    "cogs_usd": 0.007093
+   },
+   "cost": 0.007093
+  }
+ ]
+}

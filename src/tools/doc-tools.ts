@@ -1,0 +1,550 @@
+// doc_outline, doc_search and doc_read: deterministic, free tools that look
+// inside a local document so the agent does not have to load it into its
+// context. They need a `localReader` (the ToolSnap local companion), so they
+// are NOT in the Worker's registry: the companion appends them to its own
+// list. They live here so the server can adopt them later.
+
+import type { McpTool } from "../mcp/types.js";
+import { extractPDFPages, parsePageSpec } from "./pdf-text-extract.js";
+import { StreamingCSVParser } from "./csv-query.js";
+import { limitsOf, localPathError, type InputEnv, type InputLimits, type LocalReader, type RegexRunner } from "./input.js";
+
+type Kind = "pdf" | "csv" | "json" | "html" | "text";
+
+const EXT_KIND: Record<string, Kind> = {
+  ".pdf": "pdf",
+  ".csv": "csv",
+  ".tsv": "csv",
+  ".json": "json",
+  ".html": "html",
+  ".htm": "html",
+  ".md": "text",
+  ".markdown": "text",
+  ".txt": "text",
+  ".log": "text",
+  ".xml": "text",
+  ".yaml": "text",
+  ".yml": "text",
+};
+
+function kindOf(path: string): Kind | null {
+  const m = /\.[^./\\]+$/.exec(path);
+  return m ? (EXT_KIND[m[0].toLowerCase()] ?? null) : null;
+}
+
+function readerOf(env: unknown): LocalReader {
+  const r = (env as InputEnv | undefined)?.localReader;
+  if (!r) throw localPathError();
+  return r;
+}
+
+const dec = (b: Uint8Array) => new TextDecoder("utf-8", { fatal: false }).decode(b);
+
+function htmlToText(html: string): string {
+  return html
+    .replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<\/(p|div|h[1-6]|li|tr|section|article|br)>|<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export interface LoadedDoc {
+  path: string;
+  kind: Kind;
+  bytes: number;
+  /** PDF: one entry per page. Other kinds: a single entry with all the text. */
+  pages: string[];
+  paged: boolean;
+}
+
+/** PDFs may be bigger than the other files that are loaded whole. */
+function capFor(kind: Kind, limits: InputLimits): number {
+  return kind === "pdf" ? limits.localPdfBytes : limits.localFileBytes;
+}
+
+async function loadDoc(reader: LocalReader, path: string, limits: InputLimits): Promise<LoadedDoc> {
+  const kind = kindOf(path);
+  if (!kind) throw new Error(`Unsupported file type: ${path}. Supported: pdf, csv, tsv, json, html, md, txt, log, xml, yaml.`);
+  const bytes = await reader.read(path, { maxBytes: capFor(kind, limits) });
+  if (kind === "pdf") {
+    const buf = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(buf).set(bytes);
+    const { pages, paged } = await extractPDFPages(buf);
+    return { path, kind, bytes: bytes.byteLength, pages, paged };
+  }
+  const raw = dec(bytes);
+  return { path, kind, bytes: bytes.byteLength, pages: [kind === "html" ? htmlToText(raw) : raw], paged: false };
+}
+
+// ---------------------------------------------------------------------------
+// Headings: markdown "#", numbered ("1.2 Title", "Chapter 3") and short ALL
+// CAPS lines. Level = # count, number depth, or 1.
+// ---------------------------------------------------------------------------
+
+interface Heading {
+  title: string;
+  level: number;
+  page: number;
+  line: number;
+}
+
+function headingOf(line: string): { title: string; level: number } | null {
+  const t = line.trim();
+  if (t.length < 3 || t.length > 90) return null;
+  let m = /^(#{1,6})\s+(.+?)\s*#*$/.exec(t);
+  if (m) return { title: m[2], level: m[1].length };
+  m = /^((?:\d{1,2}\.)+\d{0,2}|\d{1,2})[.)]?\s+([A-ZÁÉÍÓÚÑ¿¡][^.!?;]*)$/.exec(t);
+  if (m && !/[.,;:]$/.test(t) && t.split(/\s+/).length <= 12) return { title: t, level: Math.max(1, m[1].split(".").filter(Boolean).length) };
+  m = /^(chapter|capítulo|section|sección|part|parte|appendix|anexo)\s+[\dIVXLC]+\b.*$/i.exec(t);
+  if (m) return { title: t, level: 1 };
+  if (/^[A-ZÁÉÍÓÚÑ0-9][A-ZÁÉÍÓÚÑ0-9 ,:'’()-]{3,}$/.test(t) && /[A-ZÁÉÍÓÚÑ]{3}/.test(t) && t.split(/\s+/).length <= 10) return { title: t, level: 1 };
+  return null;
+}
+
+function headingsOf(doc: LoadedDoc): Heading[] {
+  const out: Heading[] = [];
+  doc.pages.forEach((text, pi) => {
+    const lines = text.split("\n");
+    for (let li = 0; li < lines.length; li++) {
+      const h = headingOf(lines[li]);
+      if (h) out.push({ ...h, page: pi + 1, line: li + 1 });
+    }
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// doc_outline
+// ---------------------------------------------------------------------------
+
+const MAX_TITLES = 14;
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+function inferType(values: string[]): string {
+  const v = values.filter((x) => x !== "");
+  if (v.length === 0) return "empty";
+  if (v.every((x) => /^-?\d+$/.test(x))) return "integer";
+  if (v.every((x) => /^-?\d*\.?\d+(e[+-]?\d+)?$/i.test(x))) return "number";
+  if (v.every((x) => /^\d{4}-\d{2}-\d{2}([T ]|$)/.test(x))) return "date";
+  if (v.every((x) => /^(true|false)$/i.test(x))) return "boolean";
+  return "text";
+}
+
+function jsonShape(v: unknown, depth: number): unknown {
+  if (Array.isArray(v)) return depth <= 0 ? `array(${v.length})` : [`${v.length} ×`, v.length ? jsonShape(v[0], depth - 1) : "empty"];
+  if (v && typeof v === "object") {
+    const keys = Object.keys(v);
+    if (depth <= 0) return `object(${keys.length} keys)`;
+    const o: Record<string, unknown> = {};
+    for (const k of keys.slice(0, 12)) o[k] = jsonShape((v as Record<string, unknown>)[k], depth - 1);
+    if (keys.length > 12) o["…"] = `${keys.length - 12} more keys`;
+    return o;
+  }
+  return v === null ? "null" : typeof v;
+}
+
+const MAX_SAMPLE_ROWS = 2001;
+
+async function csvHead(reader: LocalReader, path: string, maxBytes: number): Promise<{ rows: string[][]; sampledAll: boolean; bytesSeen: number }> {
+  if (!reader.stream) throw new Error("This host cannot stream files.");
+  const stream = await reader.stream(path);
+  const r = stream.getReader();
+  const parser = new StreamingCSVParser();
+  const decoder = new TextDecoder();
+  const rows: string[][] = [];
+  let seen = 0;
+  let finished = false;
+  // Rows are added one by one (spreading a big array overflows the stack).
+  const add = (batch: string[][]) => {
+    for (const row of batch) if (rows.length < MAX_SAMPLE_ROWS) rows.push(row);
+  };
+  try {
+    while (seen < maxBytes && rows.length < MAX_SAMPLE_ROWS) {
+      const { done, value } = await r.read();
+      if (done) {
+        finished = true;
+        break;
+      }
+      seen += value.byteLength;
+      add(parser.push(decoder.decode(value, { stream: true })));
+    }
+    if (finished) {
+      add(parser.push(decoder.decode()));
+      add(parser.end());
+    }
+  } finally {
+    await r.cancel().catch(() => {});
+  }
+  return { rows, sampledAll: finished && rows.length < MAX_SAMPLE_ROWS, bytesSeen: seen };
+}
+
+export const docOutlineTool: McpTool = {
+  name: "doc_outline",
+  title: "Outline a local document",
+  description:
+    "Free, read-only, local. Map a document on disk without reading it into context: type, size, pages and detected headings for PDF/Markdown/HTML/text; columns, inferred types and estimated rows for CSV; shape for JSON. About 200 tokens. Then use doc_search to find a passage and doc_read to read it. Local companion only.",
+  annotations: { title: "Outline a local document", readOnlyHint: true, openWorldHint: false },
+  inputSchema: {
+    type: "object",
+    properties: { path: { type: "string", description: "Local file path (pdf, csv, json, html, md, txt)." } },
+    required: ["path"],
+  },
+  run() {
+    throw new Error("doc_outline is env-aware and must be called via runWithEnv");
+  },
+  async runWithEnv(args, env) {
+    const reader = readerOf(env);
+    const path = typeof args.path === "string" ? args.path : "";
+    if (!path) throw new Error("`path` is required.");
+    const kind = kindOf(path);
+    if (!kind) throw new Error(`Unsupported file type: ${path}. Supported: pdf, csv, tsv, json, html, md, txt, log, xml, yaml.`);
+    const limits = limitsOf(env);
+
+    if (kind === "csv") {
+      const { rows, sampledAll, bytesSeen } = await csvHead(reader, path, 512 * 1024);
+      const [header = [], ...body] = rows;
+      const sample = body.slice(0, 2000);
+      const files = await reader.list?.(path, { maxFiles: 1 });
+      const size = files?.files[0]?.bytes ?? bytesSeen;
+      // Bytes taken by the rows actually analysed (not the whole chunks read),
+      // so the estimate holds however many rows one chunk carries.
+      const enc = new TextEncoder();
+      const analysed = rows.reduce((n, r) => n + enc.encode(r.join(",")).length + 1, 0);
+      const avg = analysed / Math.max(1, rows.length);
+      return JSON.stringify({
+        type: "csv",
+        bytes: size,
+        columns: header.map((name, i) => ({ name, type: inferType(sample.map((r) => r[i] ?? "")) })),
+        rows: sampledAll ? body.length : `~${Math.max(0, Math.round(size / Math.max(1, avg)) - 1)} (estimated)`,
+        sample_row: body[0] ?? null,
+      });
+    }
+
+    const doc = await loadDoc(reader, path, limits);
+    if (kind === "json") {
+      let shape: unknown;
+      try {
+        shape = jsonShape(JSON.parse(doc.pages[0]), 3);
+      } catch (err) {
+        throw new Error(`Not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      return JSON.stringify({ type: "json", bytes: doc.bytes, shape });
+    }
+
+    const heads = headingsOf(doc);
+    const step = Math.max(1, Math.ceil(heads.length / MAX_TITLES));
+    const shown = heads.filter((_, i) => i % step === 0).slice(0, MAX_TITLES);
+    const chars = doc.pages.reduce((n, p) => n + p.length, 0);
+    return JSON.stringify({
+      type: kind,
+      bytes: doc.bytes,
+      ...(doc.paged ? { pages: doc.pages.length } : {}),
+      chars,
+      lines: doc.pages.reduce((n, p) => n + p.split("\n").length, 0),
+      headings: shown.map((h) => ({ title: clip(h.title, 60), ...(doc.paged ? { page: h.page } : { line: h.line }) })),
+      ...(heads.length > shown.length ? { headings_total: heads.length } : {}),
+      ...(doc.paged && chars < 40 * doc.pages.length ? { note: "Little or no text layer: this PDF may be scanned (no OCR)." } : {}),
+    });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// doc_search: BM25 or regex over a file or a folder
+// ---------------------------------------------------------------------------
+
+const DEFAULT_K = 8;
+const MAX_K = 30;
+const MAX_FILES = 300;
+const PASSAGE_LINES = 20;
+const SNIPPET = 240;
+/** Total bytes one search may read, files scored one at a time (their text is not kept). */
+const SEARCH_BYTES_BUDGET = 100_000_000;
+const MAX_PASSAGES = 500_000;
+/** A regex search as a whole stops here (each passage also has its own limit, set by the runner). */
+export const REGEX_TOTAL_MS = 10_000;
+const REGEX_PASSAGE_MS = 2_000;
+
+interface Passage {
+  file: string;
+  page?: number;
+  line?: number;
+  text: string;
+}
+
+const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const tokenize = (s: string) => fold(s).match(/[\p{L}\p{N}]+/gu) ?? [];
+
+function passagesOf(doc: LoadedDoc): Passage[] {
+  if (doc.paged) return doc.pages.map((text, i) => ({ file: doc.path, page: i + 1, text }));
+  const lines = doc.pages[0].split("\n");
+  const out: Passage[] = [];
+  for (let i = 0; i < lines.length; i += PASSAGE_LINES) {
+    const chunk = lines.slice(i, i + PASSAGE_LINES).join("\n");
+    if (chunk.trim()) out.push({ file: doc.path, ...(doc.kind === "pdf" ? { page: 1 } : {}), line: i + 1, text: chunk });
+  }
+  return out;
+}
+
+function snippetAround(text: string, at: number): string {
+  const start = Math.max(0, at - 80);
+  const s = text.slice(start, start + SNIPPET).replace(/\s+/g, " ").trim();
+  return (start > 0 ? "…" : "") + s + (start + SNIPPET < text.length ? "…" : "");
+}
+
+interface Cand {
+  file: string;
+  page?: number;
+  line?: number;
+  snippet: string;
+  /** regex: number of matches. */
+  count?: number;
+  /** bm25: length in tokens and frequency of each query term. */
+  len?: number;
+  tf?: Map<string, number>;
+}
+
+export const docSearchTool: McpTool = {
+  name: "doc_search",
+  title: "Search local documents",
+  description:
+    "Free, read-only, local. Find passages in a document or a folder on disk without loading them into context: BM25 ranking (default) or a regex. Returns file, page (PDF) or line, score and a short snippet per hit. Read a hit in full with doc_read. Local companion only.",
+  annotations: { title: "Search local documents", readOnlyHint: true, openWorldHint: false },
+  inputSchema: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "File or folder (searched recursively)." },
+      query: { type: "string", description: "Words to rank by (bm25) or a JavaScript regex (regex)." },
+      mode: { type: "string", enum: ["bm25", "regex"], description: "Default bm25." },
+      k: { type: "number", description: `Hits to return. Default ${DEFAULT_K}, max ${MAX_K}.` },
+    },
+    required: ["path", "query"],
+  },
+  run() {
+    throw new Error("doc_search is env-aware and must be called via runWithEnv");
+  },
+  async runWithEnv(args, env) {
+    const reader = readerOf(env);
+    const path = typeof args.path === "string" ? args.path : "";
+    const query = typeof args.query === "string" ? args.query : "";
+    if (!path) throw new Error("`path` is required.");
+    if (!query.trim()) throw new Error("`query` is required.");
+    if (!reader.list) throw new Error("This host cannot list folders.");
+    const mode = args.mode === "regex" ? "regex" : "bm25";
+    const k = Math.min(Math.max(1, Math.floor(Number(args.k ?? DEFAULT_K)) || DEFAULT_K), MAX_K);
+    const limits = limitsOf(env);
+
+    let runner: RegexRunner | null = null;
+    if (mode === "regex") {
+      if (query.length > 200) throw new Error("Regex too long (max 200 characters).");
+      try {
+        new RegExp(query, "gi");
+      } catch (err) {
+        throw new Error(`Invalid regex: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      const make = (env as InputEnv).regexRunner;
+      if (!make) throw new Error("Regex search needs the ToolSnap local companion.");
+      runner = make();
+    }
+    const terms = mode === "bm25" ? [...new Set(tokenize(query))] : [];
+    if (mode === "bm25" && terms.length === 0) throw new Error("`query` has no searchable words.");
+
+    const listing = await reader.list(path, { maxFiles: MAX_FILES, accept: (p) => kindOf(p) !== null });
+    const skipped: string[] = [...listing.skipped];
+    const notes: string[] = [];
+    if (listing.truncated) notes.push(`Folder has more than ${MAX_FILES} searchable files, or is too deep or large; only part of it was searched.`);
+
+    const cands: Cand[] = [];
+    const df = new Map<string, number>();
+    let N = 0;
+    let totalLen = 0;
+    let files = 0;
+    let budget = SEARCH_BYTES_BUDGET;
+    let stop = false;
+    const deadline = Date.now() + REGEX_TOTAL_MS;
+    try {
+      for (const f of listing.files) {
+        if (stop) break;
+        const kind = kindOf(f.path);
+        if (!kind) continue;
+        if (f.bytes > capFor(kind, limits)) {
+          skipped.push(`${f.path} (too large)`);
+          continue;
+        }
+        if (f.bytes > budget) {
+          skipped.push(`${f.path} (search budget of ${SEARCH_BYTES_BUDGET / 1_000_000} MB reached)`);
+          continue;
+        }
+        let doc: LoadedDoc;
+        try {
+          doc = await loadDoc(reader, f.path, limits);
+        } catch (err) {
+          if (!listing.isDir) throw err;
+          skipped.push(`${f.path} (${err instanceof Error ? err.message : String(err)})`);
+          continue;
+        }
+        budget -= f.bytes;
+        files++;
+        for (const u of passagesOf(doc)) {
+          if (N >= MAX_PASSAGES) {
+            notes.push(`Stopped after ${MAX_PASSAGES} passages.`);
+            stop = true;
+            break;
+          }
+          N++;
+          if (runner) {
+            const left = deadline - Date.now();
+            if (left <= 0) {
+              notes.push(`Regex search stopped after ${REGEX_TOTAL_MS / 1000} s: these are the hits found so far.`);
+              stop = true;
+              break;
+            }
+            let r: { count: number; first: number };
+            try {
+              r = await runner.run(u.text, Math.min(REGEX_PASSAGE_MS, left));
+            } catch (err) {
+              // Out of total time rather than a slow pattern: return what was found.
+              if ((err as { code?: string }).code === "REGEX_TIMEOUT" && left < REGEX_PASSAGE_MS) {
+                notes.push(`Regex search stopped after ${REGEX_TOTAL_MS / 1000} s: these are the hits found so far.`);
+                stop = true;
+                break;
+              }
+              throw err;
+            }
+            if (r.count) cands.push({ file: u.file, page: u.page, line: u.line, count: r.count, snippet: snippetAround(u.text, r.first) });
+            if (cands.length > 20_000) {
+              cands.sort((a, b) => (b.count ?? 0) - (a.count ?? 0));
+              cands.length = 5000;
+            }
+          } else {
+            const toks = tokenize(u.text);
+            totalLen += toks.length;
+            const tf = new Map<string, number>();
+            for (const t of toks) if (terms.includes(t)) tf.set(t, (tf.get(t) ?? 0) + 1);
+            if (tf.size === 0) continue;
+            for (const t of tf.keys()) df.set(t, (df.get(t) ?? 0) + 1);
+            const folded = fold(u.text);
+            const at = terms.map((t) => folded.indexOf(t)).filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? 0;
+            cands.push({ file: u.file, page: u.page, line: u.line, len: toks.length, tf, snippet: snippetAround(u.text, at) });
+          }
+        }
+      }
+    } finally {
+      runner?.close();
+    }
+    if (skipped.some((s) => s.includes("search budget"))) notes.push(`Search budget of ${SEARCH_BYTES_BUDGET / 1_000_000} MB reached: narrow the folder.`);
+
+    const avgLen = totalLen / (N || 1) || 1;
+    const scored = cands.map((c) => {
+      if (c.count !== undefined) return { c, score: c.count };
+      let score = 0;
+      for (const [t, f] of c.tf!) {
+        const n = df.get(t) ?? 0;
+        const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
+        score += (idf * (f * 2.5)) / (f + 1.5 * (0.25 + (0.75 * c.len!) / avgLen));
+      }
+      return { c, score: Math.round(score * 1000) / 1000 };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    return JSON.stringify({
+      query,
+      mode,
+      searched: { files, passages: N },
+      ...(notes.length ? { note: notes.join(" ") } : {}),
+      ...(skipped.length ? { skipped: skipped.slice(0, 10), ...(skipped.length > 10 ? { skipped_total: skipped.length } : {}) } : {}),
+      results: scored.slice(0, k).map(({ c, score }) => ({
+        file: c.file,
+        ...(c.page !== undefined && c.line === undefined ? { page: c.page } : {}),
+        ...(c.line !== undefined ? { line: c.line } : {}),
+        score,
+        snippet: c.snippet,
+      })),
+      total_hits: scored.length,
+    });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// doc_read
+// ---------------------------------------------------------------------------
+
+const READ_DEFAULT = 8000;
+const READ_MAX = 50_000;
+
+export const docReadTool: McpTool = {
+  name: "doc_read",
+  title: "Read part of a local document",
+  description:
+    "Free, read-only, local. Read one part of a document on disk: a page range (PDF), a section by heading title, or a character window (offset + length) of the extracted text. Use after doc_outline or doc_search so only the part you need enters your context. Local companion only.",
+  annotations: { title: "Read part of a local document", readOnlyHint: true, openWorldHint: false },
+  inputSchema: {
+    type: "object",
+    properties: {
+      path: { type: "string", description: "Local file path." },
+      pages: { type: "string", description: 'PDF pages, e.g. "12-14" or "3,7".' },
+      section: { type: "string", description: "Heading title (or part of it); reads to the next heading of the same or higher level." },
+      offset: { type: "number", description: "Start of a character window of the extracted text. Default 0." },
+      length: { type: "number", description: `Window size, chars. Default ${READ_DEFAULT}, max ${READ_MAX}.` },
+    },
+    required: ["path"],
+  },
+  run() {
+    throw new Error("doc_read is env-aware and must be called via runWithEnv");
+  },
+  async runWithEnv(args, env) {
+    const reader = readerOf(env);
+    const path = typeof args.path === "string" ? args.path : "";
+    if (!path) throw new Error("`path` is required.");
+    const limits = limitsOf(env);
+    const length = Math.min(Math.max(1, Math.floor(Number(args.length ?? READ_DEFAULT)) || READ_DEFAULT), READ_MAX);
+    const doc = await loadDoc(reader, path, limits);
+    const hasPages = typeof args.pages === "string" && args.pages.trim() !== "";
+    const hasSection = typeof args.section === "string" && args.section.trim() !== "";
+    if (hasPages && hasSection) throw new Error("Use only one of `pages` and `section`.");
+
+    let text: string;
+    let start = 0;
+    let label: string | undefined;
+    if (hasPages) {
+      if (!doc.paged) throw new Error("`pages` only applies to PDFs with a readable page structure. Use `offset` and `length`.");
+      const wanted = parsePageSpec(String(args.pages));
+      const bad = wanted.find((n) => n > doc.pages.length);
+      if (bad !== undefined) throw new Error(`Page ${bad} is out of range: the document has ${doc.pages.length} page${doc.pages.length === 1 ? "" : "s"}.`);
+      text = wanted.map((n) => `[Page ${n}]\n${doc.pages[n - 1] || "(no text on this page)"}`).join("\n\n");
+    } else if (hasSection) {
+      const needle = fold(String(args.section).trim());
+      const heads = headingsOf(doc);
+      const idx = heads.findIndex((h) => fold(h.title).includes(needle));
+      if (idx < 0) throw new Error(`No heading matches "${String(args.section)}". Run doc_outline to see the headings.`);
+      const h = heads[idx];
+      const next = heads.slice(idx + 1).find((x) => x.level <= h.level);
+      const all = doc.pages.map((p, i) => p.split("\n").map((l) => ({ l, page: i + 1 }))).flat();
+      const from = all.findIndex((x, i) => x.page === h.page && i >= 0 && headingOf(x.l)?.title === h.title);
+      let to = all.length;
+      if (next) {
+        const j = all.findIndex((x, i) => i > from && x.page === next.page && headingOf(x.l)?.title === next.title);
+        if (j > 0) to = j;
+      }
+      text = all.slice(from, to).map((x) => x.l).join("\n");
+      label = h.title;
+    } else {
+      const full = doc.paged ? doc.pages.map((p, i) => `[Page ${i + 1}]\n${p}`).join("\n\n") : doc.pages[0];
+      start = Math.max(0, Math.floor(Number(args.offset ?? 0)) || 0);
+      const slice = full.slice(start, start + length);
+      return JSON.stringify({ path, offset: start, length: slice.length, total_chars: full.length, next_offset: start + slice.length < full.length ? start + slice.length : null, text: slice });
+    }
+    const truncated = text.length > length;
+    return JSON.stringify({ path, ...(label ? { section: label } : {}), chars: Math.min(text.length, length), truncated, text: text.slice(0, length) });
+  },
+};
+
+export const docTools: McpTool[] = [docOutlineTool, docSearchTool, docReadTool];

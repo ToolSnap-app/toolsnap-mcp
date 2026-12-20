@@ -1072,6 +1072,35 @@ export function parsePageSpec(spec: string): number[] {
 }
 
 /**
+ * The text of every page of a PDF, one entry per page (page N is entry N-1),
+ * for the local companion's doc_* tools. When the page structure cannot be
+ * read, the whole text comes back as a single entry (so no page numbers).
+ */
+export async function extractPDFPages(buffer: ArrayBuffer): Promise<{ pages: string[]; paged: boolean }> {
+  const bytes = new Uint8Array(buffer);
+  assertPdfHeader(bytes);
+  let encryption: EncryptionInfo | null = null;
+  try {
+    encryption = await getEncryptionInfo(bytes);
+  } catch {
+    encryption = null;
+  }
+  const enc = encryption;
+  const decrypt = enc ? (data: Uint8Array, num: number, gen: number) => rc4(objectKey(enc, num, gen), data) : null;
+  const budget = new Budget();
+  try {
+    const doc = new PdfDocument(bytes, decrypt, budget);
+    await doc.loadObjectStreams();
+    const pageDicts = collectPages(doc);
+    const texts = await extractPageTexts(doc, pageDicts, pageDicts.map((_, i) => i), new OutputMeter(Number.POSITIVE_INFINITY));
+    if (texts.some((t) => t.trim())) return { pages: texts.map((t) => t.trim()), paged: true };
+  } catch (e) {
+    if (e instanceof PdfBudgetError) throw e;
+  }
+  return { pages: [joinTexts(await extractLegacyText(bytes, encryption, budget, Number.POSITIVE_INFINITY)) || NO_TEXT], paged: false };
+}
+
+/**
  * Extract text from a PDF. Without `pages`, the whole document as one text;
  * with `pages`, only those pages, each headed "[Page N]". Extraction stops
  * once more than `charLimit` characters are collected (the caller cuts the
@@ -1149,7 +1178,7 @@ export const pdfTextExtractTool: McpTool = {
     throw new Error("pdf_text_extract is env-aware and must be called via runWithEnv");
   },
   async runWithEnv(args, env) {
-    const input = await loadInput(args, env, { inline: "data", checkUrlScheme: true });
+    const input = await loadInput(args, env, { inline: "data", checkUrlScheme: true, fileLimit: "localPdfBytes" });
     const limits = limitsOf(env);
 
     const pages = args.pages !== undefined && args.pages !== null && String(args.pages).trim() !== ""

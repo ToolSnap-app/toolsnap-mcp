@@ -19,6 +19,19 @@ import { httpUrlArgError } from "./safe-fetch.js";
 /** Reads a local file for the companion. Must enforce maxBytes itself. */
 export interface LocalReader {
   read(path: string, opts: { maxBytes: number }): Promise<Uint8Array>;
+  /**
+   * Optional: the file as a byte stream, for tools that read by chunks
+   * (csv_query) and so have no size cap. Never loads the file whole.
+   */
+  stream?(path: string): Promise<ReadableStream<Uint8Array>>;
+  /**
+   * Optional: the readable files under a folder (recursive, no hidden
+   * entries), for doc_search. A file path lists itself.
+   */
+  list?(
+    path: string,
+    opts: { maxFiles: number; accept?: (path: string) => boolean },
+  ): Promise<{ files: { path: string; bytes: number }[]; truncated: boolean; isDir: boolean; skipped: string[] }>;
 }
 
 export interface InputLimits {
@@ -38,6 +51,8 @@ export interface InputLimits {
   htmlTableUrlBytes: number;
   /** Any tool: a file read through `path` (only with a localReader). */
   localFileBytes: number;
+  /** pdf_text_extract: a PDF read through `path`. The companion raises it above localFileBytes. */
+  localPdfBytes: number;
 }
 
 export const DEFAULT_LIMITS: Readonly<InputLimits> = Object.freeze({
@@ -49,12 +64,25 @@ export const DEFAULT_LIMITS: Readonly<InputLimits> = Object.freeze({
   jsonXlUrlBytes: 25_000_000,
   htmlTableUrlBytes: 3 * 1024 * 1024,
   localFileBytes: 20_000_000,
+  localPdfBytes: 20_000_000,
 });
 
 /** The optional parts of an env that the file tools read. */
 export interface InputEnv {
   localReader?: LocalReader;
+  /** doc_search regex mode: runs a pattern against texts off the main thread, with a time limit. */
+  regexRunner?: () => RegexRunner;
   limits?: Partial<InputLimits>;
+}
+
+/**
+ * One regex search: `run` per text, `close` at the end. `run` rejects with an
+ * error whose `code` is "REGEX_TIMEOUT" when one text takes longer than
+ * `timeoutMs` (default: the runner's own limit).
+ */
+export interface RegexRunner {
+  run(text: string, timeoutMs?: number): Promise<{ count: number; first: number }>;
+  close(): void;
 }
 
 export function limitsOf(env: unknown): InputLimits {
@@ -97,6 +125,8 @@ export interface InputSpec {
   inline: string;
   /** False for URL-only tools (the _xl tiers). Default true. */
   allowInline?: boolean;
+  /** Which limit caps a file read through `path`. Default localFileBytes. */
+  fileLimit?: "localFileBytes" | "localPdfBytes";
   /** Whether `path` is accepted. Default true. */
   allowPath?: boolean;
   /**
@@ -105,7 +135,15 @@ export interface InputSpec {
    * for them so their messages do not change.
    */
   checkUrlScheme?: boolean;
+  /**
+   * The tool reads files by chunks: with a reader that can `stream`, `path`
+   * comes back as `{kind: "stream"}` instead of a whole-file buffer.
+   */
+  stream?: boolean;
 }
+
+/** A local file handed over as a stream (only when `spec.stream` is set). */
+export type StreamedInput = { kind: "stream"; path: string; stream: ReadableStream<Uint8Array> };
 
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 
@@ -114,7 +152,17 @@ const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length 
  * URLs are returned unfetched: each tool fetches them as it always has.
  * Error messages for url/inline are the ones the tools used before.
  */
-export async function loadInput(args: Record<string, unknown>, env: unknown, spec: InputSpec): Promise<LoadedInput> {
+export async function loadInput(
+  args: Record<string, unknown>,
+  env: unknown,
+  spec: InputSpec & { stream: true },
+): Promise<LoadedInput | StreamedInput>;
+export async function loadInput(args: Record<string, unknown>, env: unknown, spec: InputSpec): Promise<LoadedInput>;
+export async function loadInput(
+  args: Record<string, unknown>,
+  env: unknown,
+  spec: InputSpec,
+): Promise<LoadedInput | StreamedInput> {
   const allowInline = spec.allowInline !== false;
   const allowPath = spec.allowPath !== false;
   const reader = (env as InputEnv | undefined)?.localReader;
@@ -132,7 +180,8 @@ export async function loadInput(args: Record<string, unknown>, env: unknown, spe
       );
     }
     const path = args.path as string;
-    const bytes = await reader.read(path, { maxBytes: limitsOf(env).localFileBytes });
+    if (spec.stream && reader.stream) return { kind: "stream", path, stream: await reader.stream(path) };
+    const bytes = await reader.read(path, { maxBytes: limitsOf(env)[spec.fileLimit ?? "localFileBytes"] });
     return { kind: "file", path, bytes };
   }
   if (hasPath && !hasUrl && !hasInline) throw localPathError();

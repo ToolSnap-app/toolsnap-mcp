@@ -18,7 +18,11 @@ const XL_HARD_MAX_LIMIT = 1_000;
 // of splitting the whole text into lines up front.
 // ---------------------------------------------------------------------------
 
+/** Largest field, and largest row, the parser will hold (characters). Valid CSV never gets near it. */
+export const MAX_CSV_FIELD_CHARS = 10_000_000;
+
 export class StreamingCSVParser {
+  private rowChars = 0;
   private field = "";
   private row: string[] = [];
   private inQuotes = false;
@@ -54,6 +58,7 @@ export class StreamingCSVParser {
    */
   private finishField(): void {
     this.row.push(this.fieldQuoted ? this.field : this.field.trim());
+    this.rowChars += this.field.length;
     this.field = "";
     this.fieldQuoted = false;
     this.afterClosingQuote = false;
@@ -85,7 +90,13 @@ export class StreamingCSVParser {
           this.pendingQuoteDecision = true;
           continue;
         } else {
-          this.field += ch;
+          // Copy the whole run up to the next quote at once: same result as
+          // one character at a time, without a chain of tiny string pieces
+          // (which made a long field cost many times its size in memory).
+          const next = chunk.indexOf('"', i);
+          const end = next < 0 ? chunk.length : next;
+          this.field += chunk.slice(i, end);
+          i = end - 1;
           continue;
         }
       }
@@ -107,10 +118,24 @@ export class StreamingCSVParser {
         this.finishField();
         const row = this.row;
         this.row = [];
+        this.rowChars = 0;
         this.field = "";
         if (this.sawContentThisRow || !(row.length === 1 && row[0].trim() === "")) rows.push(row);
         this.sawContentThisRow = false;
         if (ch === "\r") this.skipLFAfterCR = true;
+      } else if (!this.afterClosingQuote) {
+        // A run of ordinary characters, copied at once (same result as the
+        // per-character branch below when no closing quote precedes it).
+        let end = i + 1;
+        while (end < chunk.length) {
+          const c = chunk[end];
+          if (c === '"' || c === "," || c === "\r" || c === "\n") break;
+          end++;
+        }
+        const run = chunk.slice(i, end);
+        if (/\S/.test(run)) this.sawContentThisRow = true;
+        this.field += run;
+        i = end - 1;
       } else {
         // Whitespace AFTER the closing quote is padding too (`"a" , "b"`), but
         // only the padding immediately touching the quote — the first
@@ -126,6 +151,14 @@ export class StreamingCSVParser {
       }
     }
 
+    // A quote that never closes (or one enormous row) would otherwise grow
+    // without limit until the process dies.
+    if (this.field.length > MAX_CSV_FIELD_CHARS) {
+      throw new Error(`CSV field larger than ${MAX_CSV_FIELD_CHARS / 1_000_000} MB: probably an unclosed quote. Stopped.`);
+    }
+    if (this.rowChars + this.field.length > MAX_CSV_FIELD_CHARS) {
+      throw new Error(`CSV row larger than ${MAX_CSV_FIELD_CHARS / 1_000_000} MB. Stopped.`);
+    }
     return rows;
   }
 
@@ -395,6 +428,7 @@ async function runCsvQuery(
     inline: "csv",
     allowInline: opts.allowInline,
     allowPath: opts.allowInline,
+    stream: true,
   });
 
   const rawLimit = args.limit !== undefined ? Number(args.limit) : opts.defaultLimit;
@@ -403,7 +437,14 @@ async function runCsvQuery(
   const sortBy = typeof args.sort_by === "string" && args.sort_by.trim() ? args.sort_by.trim() : undefined;
   const sortDir = typeof args.sort_dir === "string" ? args.sort_dir : undefined;
 
-  const sink = makeSink(limit, filter, sortBy, sortDir);
+  let sink: RowSink;
+  try {
+    sink = makeSink(limit, filter, sortBy, sortDir);
+  } catch (err) {
+    // A local file stream is already open: release it before reporting the bad query.
+    if (input.kind === "stream") await input.stream.cancel().catch(() => {});
+    throw err;
+  }
   const parser = new StreamingCSVParser();
   let matchedIsExact = true;
 
@@ -433,7 +474,49 @@ async function runCsvQuery(
     return false;
   };
 
-  if (input.kind !== "url") {
+  // Reads a byte stream chunk by chunk, stopping early once no further row
+  // can change the output. Shared by the URL fetch and a local file stream.
+  const readStream = async (
+    body: ReadableStream<Uint8Array>,
+    maxBytes: number,
+    tooLarge: () => Error,
+    earlyExit = true
+  ): Promise<boolean> => {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let bytesRead = 0;
+    let stoppedEarly = false;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytesRead += value.byteLength;
+        if (bytesRead > maxBytes) throw tooLarge();
+        const text = decoder.decode(value, { stream: true });
+        if (earlyExit ? consumeWithEarlyExit(parser.push(text)) : (consumeAll(parser.push(text)), false)) {
+          stoppedEarly = true;
+          await reader.cancel().catch(() => {});
+          break;
+        }
+      }
+    } catch (err) {
+      // Too large, not CSV, a runaway field: stop reading and release the body.
+      await reader.cancel().catch(() => {});
+      throw err;
+    }
+    if (!stoppedEarly) {
+      consumeAll(parser.push(decoder.decode()));
+      consumeAll(parser.end());
+    }
+    return stoppedEarly;
+  };
+
+  if (input.kind === "stream") {
+    // Local file: no size cap, memory stays bounded by the chunk size. Every
+    // row is scanned (like inline text), so total_rows is exact and the output
+    // is the same as for the same CSV given inline; there is no bandwidth to save.
+    await readStream(input.stream, Infinity, () => new Error("unreachable"), false);
+  } else if (input.kind !== "url") {
     const raw = input.kind === "inline" ? input.text : fileText(input);
     consumeAll(parser.push(raw));
     consumeAll(parser.end());
@@ -465,38 +548,19 @@ async function runCsvQuery(
       throw new Error("Response had no readable body.");
     }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let bytesRead = 0;
-    let stoppedEarly = false;
-
     try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        bytesRead += value.byteLength;
-        if (bytesRead > opts.maxBytes) {
-          await reader.cancel().catch(() => {});
-          throw new Error(
+      const stoppedEarly = await readStream(
+        response.body,
+        opts.maxBytes,
+        () =>
+          new Error(
             `CSV too large for ${opts.toolName}: exceeded ${opts.maxBytes} bytes while streaming. ${opts.tooLargeHint}`
-          );
-        }
-        const text = decoder.decode(value, { stream: true });
-        if (consumeWithEarlyExit(parser.push(text))) {
-          stoppedEarly = true;
-          await reader.cancel().catch(() => {});
-          break;
-        }
-      }
-      if (!stoppedEarly) {
-        consumeAll(parser.push(decoder.decode()));
-        consumeAll(parser.end());
-      }
+          )
+      );
+      matchedIsExact = !stoppedEarly;
     } finally {
       clearTimeout(timer);
     }
-
-    matchedIsExact = !stoppedEarly;
   }
 
   return finalizeCsvOutput(sink, args, matchedIsExact);

@@ -85,16 +85,28 @@ function makeMockKv(usedNonces: Set<string> = new Set()): KVNamespace {
 
 const REAL_FETCH = globalThis.fetch;
 
+// Nonces the mocked chain reports as already used (authorizationState = true).
+const usedOnChain = new Set<string>();
+
 function mockFetchWithBalance(balanceHex: string): void {
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse((init?.body as string) ?? "{}");
-    // balanceOf call: eth_call with data starting with 0x70a08231
-    if (body.method === "eth_call" && typeof body.params?.[0]?.data === "string" && body.params[0].data.startsWith("0x70a08231")) {
-      const result = balanceHex.padStart(66, "0x" + "0".repeat(64)).slice(-64);
-      return new Response(
-        JSON.stringify({ jsonrpc: "2.0", id: body.id, result: "0x" + result }),
-        { headers: { "Content-Type": "application/json" } }
-      );
+    // verifyPayment batches balanceOf (0x70a08231) and authorizationState
+    // (0xe94a0102, nonce in the second word) into one JSON-RPC request.
+    const answer = (m: { id: number; method: string; params?: Array<{ data?: string }> }) => {
+      const data = m.params?.[0]?.data ?? "";
+      if (m.method === "eth_call" && data.startsWith("0x70a08231")) {
+        return { jsonrpc: "2.0", id: m.id, result: "0x" + balanceHex.padStart(66, "0x" + "0".repeat(64)).slice(-64) };
+      }
+      if (m.method === "eth_call" && data.startsWith("0xe94a0102")) {
+        const nonce = "0x" + data.slice(10 + 64, 10 + 128);
+        return { jsonrpc: "2.0", id: m.id, result: "0x" + (usedOnChain.has(nonce.toLowerCase()) ? "1" : "0").padStart(64, "0") };
+      }
+      return null;
+    };
+    const replies = Array.isArray(body) ? body.map(answer) : [answer(body)];
+    if (replies.every((r) => r !== null)) {
+      return new Response(JSON.stringify(Array.isArray(body) ? replies : replies[0]), { headers: { "Content-Type": "application/json" } });
     }
     // Fallback: real fetch for everything else (not needed in this test)
     return REAL_FETCH(input, init);
@@ -328,6 +340,27 @@ async function runTests(): Promise<void> {
     assert(
       "nonce already used → ok: false",
       result.ok === false,
+      result.ok ? "FAIL: expected rejection" : `PASS: reason=${result.reason}`
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Test 6b: nonce already used ON-CHAIN (KV empty) → ok: false.
+  // EIP-3009 does not bind a nonce to a recipient: the payer can spend the
+  // nonce on a transfer to itself first (review of PR #181, N1).
+  // -------------------------------------------------------------------------
+  {
+    const nonce = `0x${"dd".repeat(32)}` as Hex;
+    const payload = await buildPayload(account, { nonce });
+    usedOnChain.add(nonce.toLowerCase());
+    const balanceHex = (50_000n).toString(16).padStart(64, "0");
+    mockFetchWithBalance(balanceHex);
+    const result = await verifyPayment(payload, config, mockEnv, TOOL_PRICE.payPerCallMicro);
+    restoreFetch();
+
+    assert(
+      "nonce already used on-chain → ok: false",
+      result.ok === false && /already used or canceled on-chain/.test(result.reason ?? ""),
       result.ok ? "FAIL: expected rejection" : `PASS: reason=${result.reason}`
     );
   }

@@ -58,6 +58,10 @@ const PRICING_DATA = {
     pay_per_call: {
       how: 'Include a signed PaymentPayload in _meta["x402/payment"]. Server verifies off-chain, settles on-chain after successful execution. Price varies per tool — see each tool entry below (payPerCall).',
       first_call_free: false,
+      parallel_calls:
+        "One paid call per wallet at a time for tools with a real per-call cost (all paid tools except csv_query_xl and json_query_xl): a second call from the same wallet while one is running is refused with 'Payment in progress', and its authorization stays valid. For parallel calls use the prepaid balance below.",
+      validity:
+        "The authorization's validBefore must be at least 120 s and at most 1 hour ahead when it reaches the server (x402 clients sign now + maxTimeoutSeconds = 300 s, which fits).",
       first_call_free_note:
         "The first-call-free mechanism exists in code (per payer wallet) but every currently paid tool has real per-call COGS and is excluded from it, so in practice all paid calls settle from the first one. It will apply automatically to any future flat-rate (non-COGS) paid tool.",
     },

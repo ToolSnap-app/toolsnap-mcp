@@ -288,6 +288,43 @@ export function firstCallFreeEligible(toolName: string): boolean {
 }
 
 /**
+ * Paid tools whose marginal cost is near zero: the "_xl" file-size tiers (see
+ * TOOL_PRICE_OVERRIDES). Every OTHER paid tool spends real money per call
+ * (fal.ai, screenshot/render/keyword providers), including any paid tool added
+ * later, which is the safe default.
+ */
+const NEAR_ZERO_COGS_PAID_TOOLS = new Set(["csv_query_xl", "json_query_xl"]);
+
+/**
+ * Whether a paid tool has its own per-call cost (security review of PR #181,
+ * finding 4). The pay-per-call gate lets each payer run only one such call at
+ * a time, so N authorizations from a wallet holding the price of one cannot
+ * buy N provider calls.
+ */
+export function hasOwnCost(toolName: string): boolean {
+  return requiresPayment(toolName) && !NEAR_ZERO_COGS_PAID_TOOLS.has(toolName);
+}
+
+/**
+ * Validity window accepted for an EIP-3009 authorization.
+ *
+ * MAX: at most one hour ahead, for every caller (pay-per-call and deposits).
+ * x402 clients sign validBefore = now + maxTimeoutSeconds (300 in our
+ * requirements), so this rejects nobody legitimate, and it bounds how long a
+ * reserved nonce can matter, so x402_call_nonces rows with valid_before < now
+ * can be purged safely.
+ *
+ * PAY_PER_CALL_MIN: the authorization must outlive the tool run plus
+ * settlement. Signing validBefore = now + 7 s used to make settlement fail on
+ * purpose (the tool takes longer) and get the result for free. The longest
+ * paid tool run is ~60 s (fal.ai sync timeout) plus re-hosting; 120 s covers
+ * it. Not 300: a standard x402 client signs exactly now + 300, which is
+ * already < 300 by the time it reaches us.
+ */
+export const MAX_AUTHORIZATION_VALIDITY_SEC = 3_600;
+export const PAY_PER_CALL_MIN_REMAINING_SEC = 120;
+
+/**
  * Best-effort estimated COGS (USD) for a dynamically-priced tool call, for
  * analytics/margin auditing only (never used to charge). Approximated as
  * payPerCall / 2 — exact per the pricing formula (payPerCall = max(2×COGS,
@@ -452,6 +489,8 @@ export function buildPaymentRequiredResponse(
         },
       },
     ],
+    parallel_calls:
+      "Pay-per-call runs one paid call per wallet at a time (tools with a real per-call cost). For parallel calls, deposit once with account_deposit and spend from the prepaid balance.",
     fiat: {
       checkout: "https://mcp.toolsnap.app/checkout",
       how: "No crypto? Buy credits with a card and get an API key — send it as an Authorization: Bearer header, or embed it in the URL as /mcp/<key> if your client can't send custom headers.",
@@ -468,7 +507,7 @@ export function buildPaymentRequiredResponse(
   // second text block carries the actionable next steps in prose.
   const message =
     reason ??
-    `Payment required: $${config.priceUSDC} USDC on Base per call to ${config.resource}. No x402 wallet? Call the free wallet_setup tool. Prefer a card? Buy credits at https://mcp.toolsnap.app/checkout and send the API key as Authorization: Bearer. Most other tools in this catalog are free.`;
+    `Payment required: $${config.priceUSDC} USDC on Base per call to ${config.resource}. Pay-per-call runs one paid call per wallet at a time; for parallel calls, deposit once with account_deposit and pay from the prepaid balance (also cheaper). No x402 wallet? Call the free wallet_setup tool. Prefer a card? Buy credits at https://mcp.toolsnap.app/checkout and send the API key as Authorization: Bearer. Most other tools in this catalog are free.`;
 
   return {
     jsonrpc: "2.0",
@@ -504,7 +543,8 @@ export function isPaymentRequiredResult(rpc: unknown): boolean {
  *  4. Assert value >= PRICE_MICRO_USDC.
  *  5. Assert now within [validAfter, validBefore].
  *  6. Anti-replay: check nonce not already in KV.
- *  7. Balance guard: USDC balanceOf(from) >= value (via RPC).
+ *  7. Balance guard: USDC balanceOf(from) >= value, and the nonce not yet used
+ *     or canceled on-chain (authorizationState), in one batched RPC request.
  *
  * Does NOT write the nonce to KV (settlement does that).
  */
@@ -512,7 +552,8 @@ export async function verifyPayment(
   paymentPayload: unknown,
   config: PaymentConfig,
   env: X402Env,
-  minValueMicro: bigint = PRICE_MICRO_USDC
+  minValueMicro: bigint = PRICE_MICRO_USDC,
+  opts: { minRemainingSec?: number } = {}
 ): Promise<VerifyResult> {
   // --- 1. Parse payload ---
   if (!paymentPayload || typeof paymentPayload !== "object") {
@@ -630,11 +671,19 @@ export async function verifyPayment(
       reason: `Authorization not yet valid (validAfter=${validAfter}, now=${nowSec})`,
     };
   }
-  // 6-second buffer for block time (matching x402 reference impl)
-  if (validBeforeBig < nowSec + 6n) {
+  // 6-second buffer for block time (matching x402 reference impl); callers
+  // that run something before settling ask for more (minRemainingSec).
+  const minRemaining = BigInt(Math.max(6, Math.floor(opts.minRemainingSec ?? 6)));
+  if (validBeforeBig < nowSec + minRemaining) {
     return {
       ok: false,
-      reason: `Authorization expired or expiring too soon (validBefore=${validBefore}, now=${nowSec})`,
+      reason: `Authorization expired or expiring too soon (validBefore=${validBefore}, now=${nowSec}, need at least ${minRemaining}s left)`,
+    };
+  }
+  if (validBeforeBig > nowSec + BigInt(MAX_AUTHORIZATION_VALIDITY_SEC)) {
+    return {
+      ok: false,
+      reason: `Authorization valid for too long (validBefore=${validBefore}, now=${nowSec}, at most ${MAX_AUTHORIZATION_VALIDITY_SEC}s ahead)`,
     };
   }
 
@@ -657,19 +706,38 @@ export async function verifyPayment(
     };
   }
 
-  // --- 7. Balance guard: RPC call ---
+  // --- 7. Balance guard + on-chain nonce state: one batched RPC request ---
+  // authorizationState(from, nonce) already true means the nonce was used (or
+  // canceled) by ANOTHER authorization: EIP-3009 does not bind a nonce to a
+  // recipient or amount, so the payer could have spent it on a transfer to
+  // itself. Such an authorization can never pay us (review of PR #181, N1).
   try {
     const publicClient = createPublicClient({
       chain: base,
-      transport: http(env.BASE_RPC_URL),
+      transport: http(env.BASE_RPC_URL, { batch: true }),
     });
 
-    const balance = await publicClient.readContract({
-      address: USDC_ADDRESS,
-      abi: EIP3009_ABI,
-      functionName: "balanceOf",
-      args: [getAddress(from) as Address],
-    });
+    const [balance, nonceUsed] = await Promise.all([
+      publicClient.readContract({
+        address: USDC_ADDRESS,
+        abi: EIP3009_ABI,
+        functionName: "balanceOf",
+        args: [getAddress(from) as Address],
+      }),
+      publicClient.readContract({
+        address: USDC_ADDRESS,
+        abi: EIP3009_ABI,
+        functionName: "authorizationState",
+        args: [getAddress(from) as Address, nonce as Hex],
+      }),
+    ]);
+
+    if (nonceUsed) {
+      return {
+        ok: false,
+        reason: "Authorization nonce already used or canceled on-chain. Sign a new authorization (new nonce).",
+      };
+    }
 
     if ((balance as bigint) < valueBigInt) {
       return {
@@ -680,7 +748,7 @@ export async function verifyPayment(
   } catch (err) {
     return {
       ok: false,
-      reason: `Balance check RPC error: ${err instanceof Error ? err.message : String(err)}`,
+      reason: `Balance/nonce check RPC error: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
 

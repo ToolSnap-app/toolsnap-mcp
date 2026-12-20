@@ -12,6 +12,8 @@ import {
   requiresPayment,
   getToolPrice,
   firstCallFreeEligible,
+  hasOwnCost,
+  PAY_PER_CALL_MIN_REMAINING_SEC,
   buildPaymentRequiredResponse,
   verifyPayment,
   settlePayment,
@@ -32,7 +34,7 @@ import {
   debitBalance,
   refundDebit,
   getBalanceMicro,
-  creditDeposit,
+  creditDepositOnce,
 } from "../x402/prepaid.js";
 import { mcpDiscoveryFields, PUBLIC_ORIGIN } from "../x402/discovery.js";
 import { cdpEnabled, buildCdpRequest, cdpVerify, cdpSettle, type CdpRequest } from "../x402/cdp.js";
@@ -42,7 +44,9 @@ import { isD1Unavailable, d1UnavailableRpc } from "../d1-errors.js";
 import { verifyApiKey, touchKey, accountAddress, accountExists, type VerifiedKey } from "../fiat/keys.js";
 import type { VerifiedOAuthToken } from "../oauth/tokens.js";
 import { VIDEO_PAYMENT_CONTEXT_KEY, type VideoPaymentContext } from "../tools/video-generate.js";
-import { alertNonceNotRecorded } from "../x402/nonce-alert.js";
+import { alertNonceNotRecorded, alertPaymentUnresolved } from "../x402/nonce-alert.js";
+import { reserveCallNonce, releaseCallNonce, resolveCallNonce, recordAcceptedTx, IN_FLIGHT_WINDOW_SEC } from "../x402/call-nonce.js";
+import { confirmAuthorizationPaid } from "../x402/onchain.js";
 import { maybeCheckRelayerBalance } from "../alerts/relayer-balance.js";
 import type { SettlementResult } from "../x402/middleware.js";
 
@@ -239,75 +243,34 @@ async function handleAccountDeposit(
     return buildDepositRequiredResponse(id, env, v.reason);
   }
 
-  // Settle on-chain ONCE for the whole deposit. settlePayment only throws
-  // BEFORE the transfer is submitted, so "not charged" below is true; a KV
-  // failure after the transfer comes back as nonceRecorded=false instead.
+  // Reserve the authorization BEFORE settling (PR #181 finding 2): three
+  // parallel deposits with one authorization used to credit three times, the
+  // KV pre-check only seeing nonces already settled. Same atomic D1 INSERT as
+  // pay-per-call; a deposit reservation is never released.
   const depositStart = Date.now();
-  let settlement: SettlementResult;
-  try {
-    settlement = await settlePayment(v.authorization!, v.signature!, env);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+  const auth = v.authorization!;
+  const reservation = await reserveCallNonce(env.PREPAID_DB, {
+    payer: v.payer!,
+    nonce: auth.nonce,
+    tool: "account_deposit",
+    validBefore: Number(auth.validBefore),
+    oneInFlightPerPayer: false,
+  });
+  if (reservation.kind === "in_use" || reservation.kind === "payer_busy") {
+    return buildDepositRequiredResponse(
+      id,
+      env,
+      "This payment authorization is already in use by another deposit, or was already spent. Sign a new authorization (new nonce) and retry."
+    );
+  }
+  if (reservation.kind === "unavailable") {
     writeEvent(env, {
       toolName: "account_deposit",
       paymentType: "deposit_failed",
       payer: v.payer ?? "anon",
       revenueUsdc: 0,
       latencyMs: Date.now() - depositStart,
-      detail: msg,
-      client: clientUA,
-      internal: isInternal,
-      clientName,
-      clientVersion,
-    }, ctx);
-    return successResponse(id, {
-      content: [{ type: "text", text: `Deposit settlement failed (not charged): ${msg}` }],
-      isError: true,
-    });
-  }
-
-  // A16 — the relayer just paid gas: check it is still above Unai's floor.
-  ctx.waitUntil(maybeCheckRelayerBalance(env));
-
-  if (!settlement.nonceRecorded) {
-    // The ledger row written by creditDeposit below keeps the nonce anyway.
-    alertNonceNotRecorded(env, ctx, {
-      kind: "deposit",
-      payer: v.payer ?? "anon",
-      txHash: settlement.txHash,
-      nonce: v.authorization!.nonce,
-    });
-  }
-
-  // Credit the FULL deposited amount — to an existing fiat account_id if
-  // credit_to was passed and resolves, otherwise to the paying wallet address.
-  const creditMicro = BigInt(v.authorization!.value);
-  const requestedCreditTo =
-    typeof params.arguments?.credit_to === "string" ? params.arguments.credit_to.trim() : "";
-  const creditToAccount = requestedCreditTo && (await accountExists(env.PREPAID_DB, requestedCreditTo))
-    ? requestedCreditTo
-    : null;
-  const creditTarget = creditToAccount ? accountAddress(creditToAccount) : v.payer!;
-
-  let balanceAfter: bigint;
-  try {
-    balanceAfter = await creditDeposit(
-      env.PREPAID_DB,
-      creditTarget,
-      creditMicro,
-      settlement.txHash,
-      v.authorization!.nonce
-    );
-  } catch (err) {
-    // Settled on-chain but crediting failed: surface the tx hash for recovery.
-    const msg = err instanceof Error ? err.message : String(err);
-    writeEvent(env, {
-      toolName: "account_deposit",
-      paymentType: "deposit_failed",
-      payer: v.payer ?? "anon",
-      revenueUsdc: Number(creditMicro) / 1_000_000,
-      latencyMs: Date.now() - depositStart,
-      detail: `credit_failed after settlement tx ${settlement.txHash}: ${msg}`,
+      detail: `nonce_reservation_unavailable: ${reservation.reason}`,
       client: clientUA,
       internal: isInternal,
       clientName,
@@ -317,61 +280,234 @@ async function handleAccountDeposit(
       content: [
         {
           type: "text",
-          text: `Deposit settled on-chain (tx ${settlement.txHash}) but crediting the balance failed: ${msg}. Keep this tx hash for recovery.`,
+          text: "Deposit could not be processed right now (temporary database problem). Nothing was charged and your authorization was not used. Retry in a few minutes.",
         },
       ],
       isError: true,
-      _meta: {
-        [MCP_PAYMENT_RESPONSE_META_KEY]: {
-          success: false,
-          transaction: settlement.txHash,
-          network: "eip155:8453",
-          payer: v.payer,
-          errorReason: "credit_failed",
-        },
-      },
     });
   }
 
-  writeEvent(env, {
-    toolName: "account_deposit",
-    paymentType: "deposit_success",
-    payer: v.payer ?? "anon",
-    revenueUsdc: Number(creditMicro) / 1_000_000,
-    latencyMs: Date.now() - depositStart,
-    client: clientUA,
-    internal: isInternal,
-    clientName,
-    clientVersion,
-  }, ctx);
+  // Settle on-chain ONCE, then credit only what the CHAIN shows reached us
+  // (PR #181 decisions 3 and 8): a receipt with status success carrying both
+  // USDC's AuthorizationUsed(payer, nonce) and Transfer(payer -> us, >= value).
+  // A submitted transfer can still revert, and a used nonce proves nothing on
+  // its own (the payer can spend it on a transfer to itself).
+  //
+  // Decision 10: from here on the work runs inside ctx.waitUntil, so a client
+  // that disconnects (or a cancelled request) does not stop the confirmation
+  // and the credit. The credit is unique per (payer, nonce) in D1.
+  const work = (async (): Promise<JsonRpcResponse> => {
+    let settlement: SettlementResult | null = null;
+    let settleErr: string | null = null;
+    try {
+      settlement = await settlePayment(auth, v.signature!, env);
+    } catch (err) {
+      settleErr = err instanceof Error ? err.message : String(err);
+    }
+    // A16 — the relayer just paid gas: check it is still above Unai's floor.
+    if (settlement) ctx.waitUntil(maybeCheckRelayerBalance(env));
 
-  return successResponse(id, {
-    content: [
-      {
-        type: "text",
-        text: JSON.stringify(
-          {
-            deposited_usdc: microToUsdc(creditMicro),
-            balance_usdc: microToUsdc(balanceAfter),
-            balance_micro_usdc: balanceAfter.toString(),
-            prepaid_price_usdc: env.X402_PREPAID_PRICE_USDC,
-            address: v.payer,
-            credited_to: creditToAccount ? `account:${creditToAccount}` : v.payer,
+    const creditMicro = BigInt(auth.value);
+    const check = await confirmAuthorizationPaid(env, {
+      ...auth,
+      payTo: env.X402_PAY_TO_ADDRESS,
+      txHash: settlement?.txHash ?? null,
+    });
+    const submittedTx = settlement?.txHash ?? null;
+
+    if (check.status !== "paid") {
+      const detail = [settleErr, `on-chain: ${check.reason}`].filter(Boolean).join("; ");
+      writeEvent(env, {
+        toolName: "account_deposit",
+        paymentType: "deposit_failed",
+        payer: v.payer ?? "anon",
+        revenueUsdc: 0,
+        latencyMs: Date.now() - depositStart,
+        detail: `${check.status}${submittedTx ? ` tx ${submittedTx}` : ""}: ${detail}`,
+        client: clientUA,
+        internal: isInternal,
+        clientName,
+        clientVersion,
+      }, ctx);
+      // Decision 9: every deposit with a transaction sent and no credit pages
+      // someone, and so does any outcome the chain could not settle. Decision
+      // 15: an authorization the payer canceled on-chain is final and quiet.
+      const canceled = check.status === "unpaid" && check.canceled === true;
+      if (!canceled && (submittedTx || check.status === "unresolved" || check.status === "pending")) {
+        alertPaymentUnresolved(env, ctx, {
+          kind: "deposit",
+          payer: v.payer ?? "anon",
+          amountMicro: auth.value,
+          nonce: auth.nonce,
+          txHash: submittedTx,
+          reason: `${check.status}: ${detail}`,
+        });
+      }
+      if (check.status === "unpaid") {
+        return successResponse(id, {
+          content: [
+            {
+              type: "text",
+              text: `Deposit did not reach us, so nothing was credited: ${detail}. If no transfer to us appears on-chain you were not charged. Sign a new authorization (new nonce) and retry.`,
+            },
+          ],
+          isError: true,
+          _meta: {
+            [MCP_PAYMENT_RESPONSE_META_KEY]: {
+              success: false,
+              transaction: submittedTx ?? "",
+              network: "eip155:8453",
+              payer: v.payer,
+              errorReason: "deposit_not_paid",
+            },
           },
-          null,
-          2
-        ),
+        });
+      }
+      // pending / unresolved: never credit blind; a human checks and credits.
+      return successResponse(id, {
+        content: [
+          {
+            type: "text",
+            text: `Deposit ${submittedTx ? `submitted in tx ${submittedTx} but ` : ""}not confirmed on-chain yet, so your balance was not credited. If the transfer to us confirms, it will be reviewed and credited manually; keep this ${submittedTx ? "tx hash" : "authorization nonce"} (${submittedTx ?? auth.nonce}). Do not resend the same authorization.`,
+          },
+        ],
+        isError: true,
+        _meta: {
+          [MCP_PAYMENT_RESPONSE_META_KEY]: {
+            success: false,
+            transaction: submittedTx ?? "",
+            network: "eip155:8453",
+            payer: v.payer,
+            errorReason: "deposit_unconfirmed",
+          },
+        },
+      });
+    }
+    const depositTx = check.txHash;
+
+    if (settlement && !settlement.nonceRecorded) {
+      // x402_call_nonces and x402_deposit_credits keep the nonce anyway.
+      alertNonceNotRecorded(env, ctx, {
+        kind: "deposit",
+        payer: v.payer ?? "anon",
+        txHash: depositTx,
+        nonce: auth.nonce,
+      });
+    }
+
+    // Credit the FULL deposited amount — to an existing fiat account_id if
+    // credit_to was passed and resolves, otherwise to the paying wallet address.
+    const requestedCreditTo =
+      typeof params.arguments?.credit_to === "string" ? params.arguments.credit_to.trim() : "";
+    let creditToAccount: string | null = null;
+    let balanceAfter: bigint | null = null;
+    let creditErr: string | null = null;
+    try {
+      creditToAccount = requestedCreditTo && (await accountExists(env.PREPAID_DB, requestedCreditTo))
+        ? requestedCreditTo
+        : null;
+      const creditTarget = creditToAccount ? accountAddress(creditToAccount) : v.payer!;
+      const credit = await creditDepositOnce(env.PREPAID_DB, {
+        payer: v.payer!,
+        nonce: auth.nonce,
+        creditTo: creditTarget,
+        amountMicro: creditMicro,
+        txHash: depositTx,
+      });
+      if (credit.kind === "already_credited") creditErr = "this deposit was already credited";
+      else if (credit.kind === "tx_already_counted") creditErr = `transaction ${depositTx} was already counted as payment for another authorization`;
+      else balanceAfter = credit.balanceAfter;
+    } catch (err) {
+      creditErr = err instanceof Error ? err.message : String(err);
+    }
+
+    if (balanceAfter === null) {
+      // Paid on-chain but not credited now: surface the tx hash for recovery.
+      writeEvent(env, {
+        toolName: "account_deposit",
+        paymentType: "deposit_failed",
+        payer: v.payer ?? "anon",
+        revenueUsdc: Number(creditMicro) / 1_000_000,
+        latencyMs: Date.now() - depositStart,
+        detail: `credit_failed after settlement tx ${depositTx}: ${creditErr}`,
+        client: clientUA,
+        internal: isInternal,
+        clientName,
+        clientVersion,
+      }, ctx);
+      if (creditErr !== "this deposit was already credited") {
+        alertPaymentUnresolved(env, ctx, {
+          kind: "deposit",
+          payer: v.payer ?? "anon",
+          amountMicro: auth.value,
+          nonce: auth.nonce,
+          txHash: depositTx,
+          reason: `paid on-chain, credit failed: ${creditErr}`,
+        });
+      }
+      return successResponse(id, {
+        content: [
+          {
+            type: "text",
+            text: `Deposit settled on-chain (tx ${depositTx}) but crediting the balance failed: ${creditErr}. Keep this tx hash for recovery.`,
+          },
+        ],
+        isError: true,
+        _meta: {
+          [MCP_PAYMENT_RESPONSE_META_KEY]: {
+            success: false,
+            transaction: depositTx,
+            network: "eip155:8453",
+            payer: v.payer,
+            errorReason: "credit_failed",
+          },
+        },
+      });
+    }
+
+    writeEvent(env, {
+      toolName: "account_deposit",
+      paymentType: "deposit_success",
+      payer: v.payer ?? "anon",
+      revenueUsdc: Number(creditMicro) / 1_000_000,
+      latencyMs: Date.now() - depositStart,
+      client: clientUA,
+      internal: isInternal,
+      clientName,
+      clientVersion,
+    }, ctx);
+
+    return successResponse(id, {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              deposited_usdc: microToUsdc(creditMicro),
+              balance_usdc: microToUsdc(balanceAfter),
+              balance_micro_usdc: balanceAfter.toString(),
+              prepaid_price_usdc: env.X402_PREPAID_PRICE_USDC,
+              address: v.payer,
+              credited_to: creditToAccount ? `account:${creditToAccount}` : v.payer,
+            },
+            null,
+            2
+          ),
+        },
+      ],
+      _meta: {
+        [MCP_PAYMENT_RESPONSE_META_KEY]: {
+          success: true,
+          transaction: depositTx,
+          network: "eip155:8453",
+          payer: v.payer,
+        },
       },
-    ],
-    _meta: {
-      [MCP_PAYMENT_RESPONSE_META_KEY]: {
-        success: true,
-        transaction: settlement.txHash,
-        network: "eip155:8453",
-        payer: v.payer,
-      },
-    },
-  });
+    });
+  })();
+  // Keep running if the request goes away; the caller still awaits it normally.
+  ctx.waitUntil(work.catch((err) => console.error("account_deposit background work failed:", err)));
+  return work;
 }
 
 function successResponse(id: string | number | null, result: unknown): JsonRpcResponse {
@@ -446,9 +582,11 @@ type PerCallSettlement = SettlementResult & { pending: boolean; detail: string }
  * CdpRequest was prepared (cdpEnabled + CDP verify passed), else through our
  * relayer. If CDP is unreachable at settle time the relayer takes over; that
  * cannot charge twice, because the EIP-3009 authorization settles at most once
- * on-chain whoever submits it. Throws on a terminal failure (the caller keeps
- * its existing settle_failed handling). Writes the nonce to KV like the
- * relayer path does, best-effort (`nonceRecorded`): the money has already moved.
+ * on-chain whoever submits it. Throws on a terminal failure; the caller then
+ * asks the chain whether the authorization was used anyway (a settler's
+ * failure does not prove nothing was submitted). Writes the nonce to KV like
+ * the relayer path does, best-effort (`nonceRecorded`): the money has already
+ * moved.
  */
 async function settleX402(
   env: Env,
@@ -1216,7 +1354,11 @@ export async function dispatch(
         }
 
         // Step 2: off-chain verification (require at least the per-tool price)
-        const verifyResult = await verifyPayment(paymentPayload, config, env, price.payPerCallMicro);
+        // The authorization must outlive the tool run plus settlement (PR #181
+        // finding 1): a short validBefore used to make settlement fail on purpose.
+        const verifyResult = await verifyPayment(paymentPayload, config, env, price.payPerCallMicro, {
+          minRemainingSec: PAY_PER_CALL_MIN_REMAINING_SEC,
+        });
         if (!verifyResult.ok) {
           log({
             toolName,
@@ -1285,159 +1427,349 @@ export async function dispatch(
           }
         }
 
-        // Step 3: check first-call-free (per payer address).
-        // COGS tools (screenshot_url) are excluded — they always settle, so a
-        // free call can't be used to drain the screenshot provider's quota.
         const payer = verifyResult.payer!;
-        const freeCallKey = `first_free:${payer.toLowerCase()}`;
-        const hasUsedFreeCall = await env.X402_NONCES.get(freeCallKey);
-        const isFreeCall = hasUsedFreeCall === null && firstCallFreeEligible(toolName);
+        const nonce = verifyResult.authorization!.nonce;
+        const ownCost = hasOwnCost(toolName);
 
-        // Step 4: execute the tool FIRST — do not charge on failure
-        let toolResult: string;
-        try {
-          toolResult = await callTool(
+        // Step 2c: reserve the authorization BEFORE running anything (security
+        // review 2026-12-20, PR #180 finding 2). verifyPayment's KV check only
+        // sees nonces that already SETTLED, so N copies of one authorization
+        // sent in parallel all passed it and all ran the tool. The D1 INSERT
+        // on PRIMARY KEY (payer, nonce) is atomic: exactly one copy runs. For
+        // tools with their own cost, the same INSERT also refuses while this
+        // payer has another call in flight (PR #181 finding 4). See
+        // src/x402/call-nonce.ts for the lifecycle and why D1 rather than KV.
+        const reservation = await reserveCallNonce(env.PREPAID_DB, {
+          payer,
+          nonce,
+          tool: toolName,
+          validBefore: Number(verifyResult.authorization!.validBefore),
+          oneInFlightPerPayer: ownCost,
+        });
+        if (reservation.kind === "in_use") {
+          const reason =
+            "This payment authorization is already in use by another call, or was already spent. Sign a new authorization (new nonce) and retry.";
+          log({
             toolName,
-            withVideoPaymentContext(toolName, toolArgs, {
-              paymentType: "x402",
-              payer,
-              // Pay-per-call settles on-chain right after this call succeeds —
-              // no refund path if the render later fails (see video-generate.ts).
-              refundAddress: null,
-              refundNonce: null,
-              priceMicro: price.payPerCallMicro,
-            }),
-            env
-          );
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          // Tool failed → do NOT settle or consume free call, return error
+            paymentType: "402_rejected",
+            payer,
+            revenueUsdc: 0,
+            latencyMs: Date.now() - t0,
+            detail: "nonce_in_use",
+            client: clientUA,
+            internal: isInternal,
+          });
+          return buildPaymentRequiredResponse(
+            config,
+            id,
+            reason,
+            mcpDiscoveryFields(toolName, price.payPerCallStr)
+          ) as JsonRpcResponse;
+        }
+        if (reservation.kind === "payer_busy") {
           log({
             toolName,
             paymentType: "tool_error",
             payer,
             revenueUsdc: 0,
             latencyMs: Date.now() - t0,
-            detail: message,
+            detail: "payer_call_in_flight",
             client: clientUA,
             internal: isInternal,
           });
           return successResponse(id, {
-            content: [{ type: "text", text: message }],
+            content: [
+              {
+                type: "text",
+                text: `Payment in progress: another paid call from this wallet is still running. ${toolName} runs one call per wallet at a time when paid per call. Retry when it finishes (at most ${IN_FLIGHT_WINDOW_SEC} s); this authorization was not used and is still valid. For parallel calls, use a prepaid balance (account_deposit) instead.`,
+              },
+            ],
+            isError: true,
+          });
+        }
+        if (reservation.kind === "unavailable") {
+          // Fail closed: without the reservation the replay guard is gone, and
+          // every paid tool has a real cost. Nothing ran, nothing is charged.
+          log({
+            toolName,
+            paymentType: "tool_error",
+            payer,
+            revenueUsdc: 0,
+            latencyMs: Date.now() - t0,
+            detail: `nonce_reservation_unavailable: ${reservation.reason}`,
+            client: clientUA,
+            internal: isInternal,
+          });
+          return successResponse(id, {
+            content: [
+              {
+                type: "text",
+                text: "Payment could not be processed right now (temporary database problem). The tool did not run and nothing was charged; your authorization was not used. Retry in a few minutes.",
+              },
+            ],
             isError: true,
           });
         }
 
-        // Step 5: handle free call — mark used, skip settlement
-        if (isFreeCall) {
-          // Best-effort (Fase 25.14): the tool already ran and the caller is
-          // owed its result. If the marker can't be written the payer may get
-          // one more free call later — cheaper than a 500 after doing the work.
-          try {
-            await env.X402_NONCES.put(freeCallKey, new Date().toISOString());
-          } catch (err) {
-            console.warn("first_free KV write failed:", err instanceof Error ? err.message : String(err));
+        let released = false;
+        let resolved = false;
+        try {
+          // Step 3: check first-call-free (per payer address).
+          // COGS tools (all current paid tools) are excluded: they always settle,
+          // so a free call can't be used to drain a provider's quota. The KV read
+          // only happens for an eligible tool, and a KV failure means "no free
+          // call" (PR #181 finding 6: it used to throw a 500 after reserving).
+          const freeCallKey = `first_free:${payer.toLowerCase()}`;
+          let isFreeCall = false;
+          if (firstCallFreeEligible(toolName)) {
+            try {
+              isFreeCall = (await env.X402_NONCES.get(freeCallKey)) === null;
+            } catch (err) {
+              console.warn("first_free KV read failed, charging normally:", err instanceof Error ? err.message : String(err));
+            }
           }
+
+          // Step 4: execute the tool FIRST — do not charge on failure
+          let toolResult: string;
+          try {
+            toolResult = await callTool(
+              toolName,
+              withVideoPaymentContext(toolName, toolArgs, {
+                paymentType: "x402",
+                payer,
+                // Pay-per-call settles on-chain right after this call succeeds —
+                // no refund path if the render later fails (see video-generate.ts).
+                refundAddress: null,
+                refundNonce: null,
+                priceMicro: price.payPerCallMicro,
+              }),
+              env
+            );
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            // Tool failed → do NOT settle or consume free call, return error.
+            // Give the authorization back: nothing was charged and the client
+            // may retry with the same signature.
+            released = true;
+            await releaseCallNonce(env.PREPAID_DB, payer, nonce);
+            log({
+              toolName,
+              paymentType: "tool_error",
+              payer,
+              revenueUsdc: 0,
+              latencyMs: Date.now() - t0,
+              detail: message,
+              client: clientUA,
+              internal: isInternal,
+            });
+            return successResponse(id, {
+              content: [{ type: "text", text: message }],
+              isError: true,
+            });
+          }
+
+          // Step 5: handle free call — mark used, skip settlement
+          if (isFreeCall) {
+            // The authorization was not spent (nothing settles): give it back.
+            released = true;
+            await releaseCallNonce(env.PREPAID_DB, payer, nonce);
+            // Best-effort (Fase 25.14): the tool already ran and the caller is
+            // owed its result. If the marker can't be written the payer may get
+            // one more free call later — cheaper than a 500 after doing the work.
+            try {
+              await env.X402_NONCES.put(freeCallKey, new Date().toISOString());
+            } catch (err) {
+              console.warn("first_free KV write failed:", err instanceof Error ? err.message : String(err));
+            }
+            log({
+              toolName,
+              paymentType: "x402_free_first",
+              payer,
+              revenueUsdc: 0,
+              latencyMs: Date.now() - t0,
+              client: clientUA,
+              internal: isInternal,
+            });
+            return successResponse(id, {
+              content: [{ type: "text", text: toolResult }],
+              _meta: {
+                [MCP_PAYMENT_RESPONSE_META_KEY]: {
+                  success: true,
+                  free: true,
+                  transaction: null,
+                  network: "eip155:8453",
+                  payer,
+                  note: "First call free — no charge this time. Subsequent calls cost $0.02 USDC.",
+                },
+              },
+            });
+          }
+
+          // Step 6: settle, then decide from the CHAIN whether this call was paid
+          // (PR #181 decisions 1 and 2). No paid tool hands out its result
+          // unpaid: a failing settlement used to deliver it anyway, and could be
+          // provoked at will (short validBefore, replay after KV forgot the nonce).
+          //  - CDP settled and confirmed: paid.
+          //  - CDP pending or relayer submitted: confirmed on-chain (receipt with
+          //    AuthorizationUsed); if still unconfirmed, a tx we know of is in
+          //    flight, so the result goes out marked pending, as before.
+          //  - settlement threw: the chain decides (the settler's error does not
+          //    prove nothing landed: CDP "pending" then "nonce used", or CDP
+          //    timing out after submitting). Used -> paid. Otherwise withheld.
+          // The D1 reservation stays in every case: this authorization is spent
+          // for us (a retry needs a new signature).
+          const auth = verifyResult.authorization!;
+          let settlement: PerCallSettlement | null = null;
+          let settleErr: string | null = null;
+          try {
+            const s = await settleX402(env, cdpRequest, auth, verifyResult.signature!);
+            settlement = s;
+            // A16 — the relayer paid the gas (CDP off or unavailable): check its floor.
+            if (s.detail.startsWith("settler=relayer")) ctx.waitUntil(maybeCheckRelayerBalance(env));
+            // Keep the "cdp verify unavailable" note when the relayer settled.
+            if (cdpRequest) settleDetail = s.detail;
+          } catch (err) {
+            settleErr = err instanceof Error ? err.message : String(err);
+          }
+
+          let paidTx: string | null = null;
+          let pending = false;
+          let unpaidReason = "";
+          const relayerSettled = settlement !== null && settlement.detail.startsWith("settler=relayer");
+          if (settlement && !settlement.pending && !relayerSettled) {
+            paidTx = settlement.txHash;
+          } else {
+            const check = await confirmAuthorizationPaid(env, {
+              ...auth,
+              payTo: env.X402_PAY_TO_ADDRESS,
+              txHash: settlement?.txHash ?? null,
+            });
+            if (check.status === "paid") {
+              paidTx = check.txHash;
+              if (settleErr) settleDetail = `${settleDetail}; settle error but paid on-chain: ${settleErr}`;
+            } else if (settlement && check.status === "pending") {
+              // Our (or CDP's) transaction is out there, not mined yet, and the
+              // nonce is still unused: delivered marked pending, as before.
+              paidTx = settlement.txHash;
+              pending = true;
+            } else {
+              unpaidReason = settleErr ? `${settleErr} (on-chain: ${check.reason})` : `transfer not confirmed on-chain: ${check.reason}`;
+              if (check.status !== "unpaid") {
+                // Decision 9: spent without a visible transaction, or the chain
+                // could not be read. Withheld, and a human looks it up.
+                alertPaymentUnresolved(env, ctx, {
+                  kind: "pay_per_call",
+                  tool: toolName,
+                  payer,
+                  amountMicro: auth.value,
+                  nonce: auth.nonce,
+                  txHash: settlement?.txHash ?? null,
+                  reason: `${check.status}: ${unpaidReason}`,
+                });
+              }
+            }
+          }
+
+          // Decision 14: the accepted transaction is recorded on the reservation,
+          // unique. A transaction already counted for another authorization
+          // never pays twice. (It also resolves the in-flight block.)
+          if (paidTx !== null) {
+            const accepted = await recordAcceptedTx(env.PREPAID_DB, payer, nonce, paidTx);
+            if (accepted.kind === "tx_already_counted") {
+              unpaidReason = `transaction ${paidTx} was already counted as payment for another authorization`;
+              alertPaymentUnresolved(env, ctx, {
+                kind: "pay_per_call",
+                tool: toolName,
+                payer,
+                amountMicro: auth.value,
+                nonce: auth.nonce,
+                txHash: paidTx,
+                reason: unpaidReason,
+              });
+              paidTx = null;
+            } else if (accepted.kind === "error") {
+              // Paid is proven (by CDP or on-chain); a D1 hiccup here must not
+              // cost the payer its result.
+              console.warn(`x402 accepted-tx record failed: ${accepted.reason}`);
+            }
+            // That UPDATE also resolved the in-flight block, but only if it
+            // went through: otherwise the finally below still resolves it, so a
+            // failed record never leaves the payer blocked (review 4, N2).
+            if (accepted.kind === "recorded") resolved = true;
+          }
+
+          if (paidTx === null) {
+            log({
+              toolName,
+              paymentType: "settle_failed",
+              payer,
+              revenueUsdc: 0,
+              latencyMs: Date.now() - t0,
+              detail: `${unpaidReason} (result withheld)`,
+              client: clientUA,
+              internal: isInternal,
+            });
+            return successResponse(id, {
+              content: [
+                {
+                  type: "text",
+                  text: `Payment did not go through, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. You were not charged. Sign a new payment authorization (new nonce) and retry. Detail: ${unpaidReason}`,
+                },
+              ],
+              isError: true,
+              _meta: {
+                [MCP_PAYMENT_RESPONSE_META_KEY]: {
+                  success: false,
+                  network: "eip155:8453",
+                  transaction: "",
+                  errorReason: `Settlement failed after tool execution: ${unpaidReason}`,
+                  payer,
+                  result_withheld: true,
+                },
+              },
+            });
+          }
+
+          if (settlement && !settlement.nonceRecorded) {
+            alertNonceNotRecorded(env, ctx, {
+              kind: "pay_per_call",
+              payer,
+              txHash: settlement.txHash,
+              nonce: auth.nonce,
+            });
+          }
+
           log({
             toolName,
-            paymentType: "x402_free_first",
+            paymentType: "x402_paid",
             payer,
-            revenueUsdc: 0,
+            revenueUsdc: Number(price.payPerCallStr),
             latencyMs: Date.now() - t0,
+            detail: `${settleDetail}${pending ? " unconfirmed" : ""}`,
             client: clientUA,
             internal: isInternal,
+            cogsUsdc: estimateCogsUsdc(toolName, price),
           });
+
+          // Step 7: return tool result with settlement metadata
           return successResponse(id, {
             content: [{ type: "text", text: toolResult }],
             _meta: {
               [MCP_PAYMENT_RESPONSE_META_KEY]: {
                 success: true,
-                free: true,
-                transaction: null,
+                transaction: paidTx,
                 network: "eip155:8453",
                 payer,
-                note: "First call free — no charge this time. Subsequent calls cost $0.02 USDC.",
+                // Submitted on-chain but not yet observed confirmed.
+                ...(pending ? { pending: true } : {}),
               },
             },
           });
+        } finally {
+          // Decision 11: however this ends (a throw included), stop blocking
+          // this payer's next costly call. A released row is already gone.
+          if (ownCost && !released && !resolved) await resolveCallNonce(env.PREPAID_DB, payer, nonce);
         }
-
-        // Step 6: settle on-chain (only if tool succeeded and not a free call)
-        let settlement: PerCallSettlement | null = null;
-        try {
-          const s = await settleX402(env, cdpRequest, verifyResult.authorization!, verifyResult.signature!);
-          settlement = s;
-          // A16 — the relayer paid the gas (CDP off or unavailable): check its floor.
-          if (s.detail.startsWith("settler=relayer")) ctx.waitUntil(maybeCheckRelayerBalance(env));
-          // Keep the "cdp verify unavailable" note when the relayer settled.
-          if (cdpRequest) settleDetail = s.detail;
-        } catch (err) {
-          // Settlement failure BEFORE the transfer was submitted: log but still
-          // return the tool result. The nonce has NOT been written to KV, so the
-          // client could retry settlement, but we surface the error in _meta so
-          // the caller is aware. (A KV failure after the transfer no longer
-          // lands here: it comes back as nonceRecorded=false.)
-          const settleErr = err instanceof Error ? err.message : String(err);
-          log({
-            toolName,
-            paymentType: "settle_failed",
-            payer,
-            revenueUsdc: 0,
-            latencyMs: Date.now() - t0,
-            detail: settleErr,
-            client: clientUA,
-            internal: isInternal,
-          });
-          return successResponse(id, {
-            content: [{ type: "text", text: toolResult }],
-            _meta: {
-              [MCP_PAYMENT_RESPONSE_META_KEY]: {
-                success: false,
-                network: "eip155:8453",
-                transaction: "",
-                errorReason: `Settlement failed after tool execution: ${settleErr}`,
-                payer,
-              },
-            },
-          });
-        }
-
-        if (!settlement.nonceRecorded) {
-          alertNonceNotRecorded(env, ctx, {
-            kind: "pay_per_call",
-            payer,
-            txHash: settlement.txHash,
-            nonce: verifyResult.authorization!.nonce,
-          });
-        }
-
-        log({
-          toolName,
-          paymentType: "x402_paid",
-          payer,
-          revenueUsdc: Number(price.payPerCallStr),
-          latencyMs: Date.now() - t0,
-          detail: settleDetail,
-          client: clientUA,
-          internal: isInternal,
-          cogsUsdc: estimateCogsUsdc(toolName, price),
-        });
-
-        // Step 7: return tool result with settlement metadata
-        return successResponse(id, {
-          content: [{ type: "text", text: toolResult }],
-          _meta: {
-            [MCP_PAYMENT_RESPONSE_META_KEY]: {
-              success: true,
-              transaction: settlement.txHash,
-              network: "eip155:8453",
-              payer,
-              // Submitted on-chain but not yet observed confirmed (CDP
-              // settlement_pending); the relayer path never waits either.
-              ...(settlement.pending ? { pending: true } : {}),
-            },
-          },
-        });
       }
 
       // -----------------------------------------------------------------------

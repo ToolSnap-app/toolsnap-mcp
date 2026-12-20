@@ -351,3 +351,68 @@ export async function creditDeposit(
 
   return balanceAfter;
 }
+
+export type DepositCreditResult =
+  | { kind: "credited"; balanceAfter: bigint }
+  | { kind: "already_credited" }
+  /** The transaction was already accepted as payment for another authorization. */
+  | { kind: "tx_already_counted" };
+
+/**
+ * Credit an x402 deposit at most once per (payer, nonce), and a payment
+ * transaction at most once overall (review of PR #181, decisions 10 and 14).
+ * The claim of the tx hash on the reservation, the marker row in
+ * x402_deposit_credits, the balance upsert and the ledger row go in ONE D1
+ * batch, which D1 runs as a transaction: if the marker or the tx hash already
+ * exists, the whole batch rolls back. Throws on other D1 errors (nothing
+ * credited then either).
+ */
+export async function creditDepositOnce(
+  db: D1Database,
+  args: { payer: string; nonce: string; creditTo: string; amountMicro: bigint; txHash: string }
+): Promise<DepositCreditResult> {
+  const payer = args.payer.toLowerCase();
+  const nonce = args.nonce.toLowerCase();
+  const addr = args.creditTo.toLowerCase();
+  const amount = Number(args.amountMicro);
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    await db.batch([
+      // Claims the transaction for this (payer, nonce): the unique index on
+      // x402_call_nonces.tx_hash rolls the whole batch back if it already paid
+      // for another authorization (decision 14).
+      db
+        .prepare("UPDATE x402_call_nonces SET tx_hash = ?, resolved = 1 WHERE payer = ? AND nonce = ?")
+        .bind(args.txHash.toLowerCase(), payer, nonce),
+      db
+        .prepare(
+          "INSERT INTO x402_deposit_credits (payer, nonce, credited_to, amount_micro, tx_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+        )
+        .bind(payer, nonce, addr, amount, args.txHash, now),
+      db
+        .prepare(
+          `INSERT INTO balances (address, balance_micro, total_deposited_micro, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(address) DO UPDATE SET
+             balance_micro = balance_micro + excluded.balance_micro,
+             total_deposited_micro = total_deposited_micro + excluded.total_deposited_micro,
+             updated_at = excluded.updated_at`
+        )
+        .bind(addr, amount, amount, now, now),
+      db
+        .prepare(
+          "INSERT INTO ledger (address, kind, amount_micro, balance_after, tx_hash, nonce, created_at) VALUES (?, 'deposit', ?, (SELECT balance_micro FROM balances WHERE address = ?), ?, ?, ?)"
+        )
+        .bind(addr, amount, addr, args.txHash, nonce, now),
+    ]);
+  } catch (err) {
+    const seen = await db
+      .prepare("SELECT 1 AS hit FROM x402_deposit_credits WHERE payer = ? AND nonce = ?")
+      .bind(payer, nonce)
+      .first();
+    if (seen) return { kind: "already_credited" };
+    if (/UNIQUE constraint failed/i.test(err instanceof Error ? err.message : String(err))) return { kind: "tx_already_counted" };
+    throw err;
+  }
+  return { kind: "credited", balanceAfter: await getBalanceMicro(db, addr) };
+}

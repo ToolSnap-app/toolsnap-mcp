@@ -279,7 +279,8 @@ npx wrangler secret put VIGIA_CF_TOKEN
 - **Payment:** x402 v2 · EIP-3009 on Base mainnet · USDC
 - **Verification:** off-chain EIP-712 signature recovery (viem)
 - **Settlement:** on-chain `transferWithAuthorization` via relayer wallet
-- **Anti-replay:** Cloudflare KV nonce store (7-day TTL)
+- **Anti-replay:** each x402 authorization (pay-per-call and `account_deposit`) is reserved atomically in D1 (`x402_call_nonces`, primary key payer + nonce) before anything runs or settles, so one signature buys one execution or one credit; settled nonces are also cached in Cloudflare KV (7-day TTL) and the chain refuses a reused EIP-3009 nonce
+- **No result without payment:** a paid result (or a deposit credit) is only handed out once the payment is confirmed: by CDP, or on-chain as one transaction sent straight to the USDC contract that calls `transferWithAuthorization` with exactly this authorization (payer, our address, amount, validity, nonce) and succeeded. Event logs are never trusted to decide it, and an accepted transaction is recorded, unique, so it can pay only once
 - **First-call-free:** mechanism exists in code (KV key `first_free:{address}`) for future flat-rate tools; all current paid tools have real COGS and are excluded, so every call settles
 
 ---

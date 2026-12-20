@@ -15,6 +15,11 @@ import { handleX402HttpTool } from "../src/x402/http-door.js";
 import { buildCdpRequest, cdpJwt, cdpEnabled } from "../src/x402/cdp.js";
 import { getToolPrice, USDC_ADDRESS, USDC_EIP712_NAME, USDC_EIP712_VERSION } from "../src/x402/middleware.js";
 import type { Env } from "../src/index.js";
+import { makeSqliteD1 } from "./_support/sqlite-d1.js";
+import { setChainPollDelaysForTest } from "../src/x402/onchain.js";
+
+// Settlement outcomes are now confirmed on-chain; poll without real waits.
+setChainPollDelaysForTest([0, 0]);
 
 let failures = 0;
 function assert(cond: boolean, msg: string): void {
@@ -50,9 +55,10 @@ let verifyReplies: CdpReply[] = [];
 let settleReplies: CdpReply[] = [];
 let rawTxSent = 0;
 
-function rpcResult(method: string): unknown {
+function rpcResult(method: string, params?: any[]): unknown {
   switch (method) {
-    case "eth_call": return "0x" + (10n ** 12n).toString(16).padStart(64, "0"); // balanceOf: 1,000,000 USDC
+    case "eth_call": // authorizationState(address,bytes32): never used; balanceOf: 1,000,000 USDC
+      return params?.[0]?.data?.startsWith("0xe94a0102") ? "0x" + "0".repeat(64) : "0x" + (10n ** 12n).toString(16).padStart(64, "0");
     case "eth_chainId": return "0x2105";
     case "eth_getTransactionCount": return "0x0";
     case "eth_estimateGas": return "0x186a0";
@@ -60,6 +66,11 @@ function rpcResult(method: string): unknown {
     case "eth_gasPrice": return "0x2";
     case "eth_getBlockByNumber": return { number: "0x1", baseFeePerGas: "0x1", hash: "0x" + "11".repeat(32), timestamp: "0x1" };
     case "eth_sendRawTransaction": rawTxSent++; return "0x" + "cd".repeat(32);
+    // Settlement is confirmed on-chain now; this mock models no blocks, so a
+    // submitted tx is "not mined yet" (null receipt, nonce unused): the result
+    // goes out marked pending. test/x402-call-nonce.ts models the chain.
+    case "eth_getTransactionReceipt": return null;
+    case "eth_getTransactionByHash": return null;
     default: throw new Error(`unmocked RPC ${method}`);
   }
 }
@@ -72,7 +83,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   calls.push({ url, body, headers: req.headers });
 
   if (url === RPC_URL) {
-    const one = (m: { id: number; method: string }) => ({ jsonrpc: "2.0", id: m.id, result: rpcResult(m.method) });
+    const one = (m: { id: number; method: string; params?: any[] }) => ({ jsonrpc: "2.0", id: m.id, result: rpcResult(m.method, m.params) });
     return new Response(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)), { headers: { "content-type": "application/json" } });
   }
   if (url === `${CDP}/verify` || url === `${CDP}/settle`) {
@@ -92,6 +103,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 // Env
 // ---------------------------------------------------------------------------
 const kv = new Map<string, string>();
+// Real SQLite with the repo's migrations: the pay-per-call gate reserves the
+// authorization nonce in D1 (x402_call_nonces) before running the tool, and
+// records the accepted tx hash, unique. A fresh database per env: the CDP mock
+// below answers every settlement with the same tx hash, which one shared
+// database would rightly refuse to count twice.
 function makeEnv(over: Partial<Record<string, unknown>> = {}): Env {
   return {
     X402_PAY_TO_ADDRESS: PAY_TO,
@@ -112,7 +128,7 @@ function makeEnv(over: Partial<Record<string, unknown>> = {}): Env {
     },
     ABUSE_RL: { limit: async () => ({ success: true }) },
     FREE_FETCH_RL: { limit: async () => ({ success: true }) },
-    PREPAID_DB: { prepare: () => ({ bind: () => ({ run: async () => ({}), first: async () => null }) }) },
+    PREPAID_DB: makeSqliteD1().db,
     ...over,
   } as unknown as Env;
 }

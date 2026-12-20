@@ -124,3 +124,29 @@ export async function releaseCallNonce(db: D1Database, payer: string, nonce: str
     console.warn("x402 call-nonce release failed (authorization stays spent):", err instanceof Error ? err.message : String(err));
   }
 }
+
+export type AcceptTxResult =
+  | { kind: "recorded" }
+  /** This transaction was already accepted as payment for another authorization. */
+  | { kind: "tx_already_counted" }
+  | { kind: "error"; reason: string };
+
+/**
+ * Record the transaction accepted as payment for this reservation (review of
+ * PR #181, decision 14), and resolve it in the same statement. The unique
+ * index on tx_hash refuses a transaction already counted for another
+ * authorization. Never throws.
+ */
+export async function recordAcceptedTx(db: D1Database, payer: string, nonce: string, txHash: string): Promise<AcceptTxResult> {
+  try {
+    await db
+      .prepare("UPDATE x402_call_nonces SET tx_hash = ?, resolved = 1 WHERE payer = ? AND nonce = ?")
+      .bind(txHash.toLowerCase(), payer.toLowerCase(), nonce.toLowerCase())
+      .run();
+    return { kind: "recorded" };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    if (/UNIQUE constraint failed/i.test(reason)) return { kind: "tx_already_counted" };
+    return { kind: "error", reason };
+  }
+}

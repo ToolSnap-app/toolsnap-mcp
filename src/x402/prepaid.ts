@@ -352,14 +352,20 @@ export async function creditDeposit(
   return balanceAfter;
 }
 
-export type DepositCreditResult = { kind: "credited"; balanceAfter: bigint } | { kind: "already_credited" };
+export type DepositCreditResult =
+  | { kind: "credited"; balanceAfter: bigint }
+  | { kind: "already_credited" }
+  /** The transaction was already accepted as payment for another authorization. */
+  | { kind: "tx_already_counted" };
 
 /**
- * Credit an x402 deposit at most once per (payer, nonce) (review of PR #181,
- * decision 10). The marker row in x402_deposit_credits, the balance upsert and
- * the ledger row go in ONE D1 batch, which D1 runs as a transaction: if the
- * marker already exists the whole batch rolls back. Throws on other D1 errors
- * (nothing credited then either).
+ * Credit an x402 deposit at most once per (payer, nonce), and a payment
+ * transaction at most once overall (review of PR #181, decisions 10 and 14).
+ * The claim of the tx hash on the reservation, the marker row in
+ * x402_deposit_credits, the balance upsert and the ledger row go in ONE D1
+ * batch, which D1 runs as a transaction: if the marker or the tx hash already
+ * exists, the whole batch rolls back. Throws on other D1 errors (nothing
+ * credited then either).
  */
 export async function creditDepositOnce(
   db: D1Database,
@@ -372,6 +378,12 @@ export async function creditDepositOnce(
   const now = Math.floor(Date.now() / 1000);
   try {
     await db.batch([
+      // Claims the transaction for this (payer, nonce): the unique index on
+      // x402_call_nonces.tx_hash rolls the whole batch back if it already paid
+      // for another authorization (decision 14).
+      db
+        .prepare("UPDATE x402_call_nonces SET tx_hash = ?, resolved = 1 WHERE payer = ? AND nonce = ?")
+        .bind(args.txHash.toLowerCase(), payer, nonce),
       db
         .prepare(
           "INSERT INTO x402_deposit_credits (payer, nonce, credited_to, amount_micro, tx_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)"
@@ -399,6 +411,7 @@ export async function creditDepositOnce(
       .bind(payer, nonce)
       .first();
     if (seen) return { kind: "already_credited" };
+    if (/UNIQUE constraint failed/i.test(err instanceof Error ? err.message : String(err))) return { kind: "tx_already_counted" };
     throw err;
   }
   return { kind: "credited", balanceAfter: await getBalanceMicro(db, addr) };

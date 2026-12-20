@@ -27,6 +27,7 @@ import {
   parseTransaction,
   decodeFunctionData,
   decodeAbiParameters,
+  encodeFunctionData,
   toFunctionSelector,
   encodeEventTopics,
   type Address,
@@ -35,7 +36,10 @@ import {
 import { dispatch } from "../src/mcp/server.js";
 import { handleX402HttpTool } from "../src/x402/http-door.js";
 import { getToolPrice, USDC_ADDRESS, USDC_EIP712_NAME, USDC_EIP712_VERSION } from "../src/x402/middleware.js";
-import { setChainPollDelaysForTest, AUTHORIZATION_USED_EVENT, TRANSFER_EVENT } from "../src/x402/onchain.js";
+import { setChainPollDelaysForTest, AUTHORIZATION_USED_EVENT, AUTHORIZATION_CANCELED_EVENT, isExactAuthorizationCall } from "../src/x402/onchain.js";
+import { parseAbiItem } from "viem";
+
+const TRANSFER_EVENT = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 import { resetPaymentAlertThrottle } from "../src/x402/nonce-alert.js";
 import { creditDepositOnce } from "../src/x402/prepaid.js";
 import type { Env } from "../src/index.js";
@@ -69,7 +73,7 @@ const jwk = edPriv.export({ format: "jwk" }) as { d: string; x: string };
 const CDP_SECRET = Buffer.concat([Buffer.from(jwk.d, "base64url"), Buffer.from(jwk.x, "base64url")]).toString("base64");
 
 // ---------------------------------------------------------------------------
-// Simulated chain
+// Simulated chain: transactions with their `to` and calldata, receipts, logs.
 // ---------------------------------------------------------------------------
 const TWA_ABI = [
   {
@@ -86,52 +90,109 @@ const TWA_ABI = [
 ] as const;
 const SEL_BALANCE = toFunctionSelector("balanceOf(address)");
 const SEL_AUTH_STATE = toFunctionSelector("authorizationState(address,bytes32)");
+const SEL_CANCEL = toFunctionSelector("cancelAuthorization(address,bytes32,uint8,bytes32,bytes32)");
 const BLOCK = 0x100000n;
+/** A batching contract the attacker controls (finding H1). */
+const MULTICALL: Address = "0xcA11bde05977b3631167028862bE2a173976CA11";
+/** What CDP appends to its settlement calldata: an ERC-8021 builder-code suffix. */
+const CDP_SUFFIX = Buffer.from("aakbc_tyhmcm97awjcdp_facil1").toString("hex") + "0b" + "8021".repeat(8);
 
-/** A mined transferWithAuthorization: who signed, where the USDC went, how much. */
-type Receipt = { status: "0x1" | "0x0"; from: string; to: string; value: bigint; nonce: string };
+type Auth = { from: string; to: string; value: bigint; validAfter: bigint; validBefore: bigint; nonce: string };
+type Log = { address: string; topics: Hex[]; data: Hex };
+type ChainTx = { to: string; input: Hex; status: "0x1" | "0x0"; logs: Log[] };
 const chain = {
-  used: new Map<string, string>(), // payer:nonce -> tx hash that used it
-  canceled: new Set<string>(),
-  receipts: new Map<string, Receipt>(),
+  txs: new Map<string, ChainTx>(), // tx hash -> mined transaction
+  spentBy: new Map<string, string>(), // payer:nonce -> tx hash that used it
+  canceledBy: new Map<string, string>(), // payer:nonce -> tx hash that canceled it
 };
 /** What the relayer's raw transaction does once broadcast. */
 let relayerTx: "mine" | "revert" | "stuck" = "mine";
-/** A load-balanced RPC lagging behind: this many receipt/log reads come back empty. */
+/** A load-balanced RPC lagging behind: this many tx/receipt/log reads come back empty. */
 let rpcLag = 0;
+/** The RPC answers HTTP 503 to everything. */
+let rpcDown = false;
 /** Called when the relayer starts preparing its transaction (before broadcasting). */
 let onRelayerPrepare: (() => void) | null = null;
 /** Called when fal.ai is hit (the tool is running, settlement not started). */
 let onFal: (() => void) | null = null;
 const key = (from: string, nonce: string) => `${from.toLowerCase()}:${nonce.toLowerCase()}`;
-function useAuth(from: string, nonce: string, txHash: string, to: string = PAY_TO, value = 1n): boolean {
-  const k = key(from, nonce);
-  if (chain.used.has(k) || chain.canceled.has(k)) return false;
-  chain.used.set(k, txHash);
-  chain.receipts.set(txHash, { status: "0x1", from, to, value, nonce });
-  return true;
+const spent = (from: string, nonce: string) => chain.spentBy.has(key(from, nonce)) || chain.canceledBy.has(key(from, nonce));
+const txHashOf = (tag: string) => keccak256(("0x" + Buffer.from(tag).toString("hex")) as Hex);
+
+function usedLog(a: Auth): Log {
+  return { address: USDC_ADDRESS, topics: encodeEventTopics({ abi: [AUTHORIZATION_USED_EVENT], eventName: "AuthorizationUsed", args: { authorizer: getAddress(a.from), nonce: a.nonce as Hex } }) as Hex[], data: "0x" };
 }
-/** The attack of finding N1: the payer spends the nonce on a transfer to itself. */
+function transferLog(from: string, to: string, value: bigint): Log {
+  return { address: USDC_ADDRESS, topics: encodeEventTopics({ abi: [TRANSFER_EVENT], eventName: "Transfer", args: { from: getAddress(from), to: getAddress(to) } }) as Hex[], data: ("0x" + value.toString(16).padStart(64, "0")) as Hex };
+}
+function twaInput(a: Auth, suffix = ""): Hex {
+  return (encodeFunctionData({
+    abi: TWA_ABI,
+    functionName: "transferWithAuthorization",
+    args: [getAddress(a.from), getAddress(a.to), a.value, a.validAfter, a.validBefore, a.nonce as Hex, 27, ("0x" + "11".repeat(32)) as Hex, ("0x" + "22".repeat(32)) as Hex],
+  }) + suffix) as Hex;
+}
+/** Mine a direct USDC.transferWithAuthorization call. Reverts if the nonce is spent. */
+function mineTwa(hash: string, a: Auth, suffix = ""): boolean {
+  const ok = !spent(a.from, a.nonce);
+  chain.txs.set(hash, { to: USDC_ADDRESS, input: twaInput(a, suffix), status: ok ? "0x1" : "0x0", logs: ok ? [usedLog(a), transferLog(a.from, a.to, a.value)] : [] });
+  if (ok) chain.spentBy.set(key(a.from, a.nonce), hash);
+  return ok;
+}
+const authOf = (p: Record<string, any>): Auth => {
+  const a = p.payload.authorization;
+  return { from: a.from, to: a.to, value: BigInt(a.value), validAfter: BigInt(a.validAfter), validBefore: BigInt(a.validBefore), nonce: a.nonce };
+};
+/** Finding N1: the payer spends the nonce on a transfer of 1 micro-USDC to itself. */
 function selfTransfer(from: string, nonce: string): string {
-  const hash = keccak256(("0x" + Buffer.from(`self:${nonce}`).toString("hex")) as Hex);
-  useAuth(from, nonce, hash, from, 1n);
+  const hash = txHashOf(`self:${nonce}`);
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  mineTwa(hash, { from, to: from, value: 1n, validAfter: now - 60n, validBefore: now + 300n, nonce });
+  return hash;
+}
+/**
+ * Finding H1: one multicall that spends k nonces on self-transfers and makes
+ * a single real transfer of `paid` to us. Every nonce's AuthorizationUsed sits
+ * in the same receipt as a Transfer(payer -> us, paid).
+ */
+function multicallAttack(from: string, nonces: string[], paid: bigint): string {
+  const hash = txHashOf(`multi:${nonces.join(",")}`);
+  const logs: Log[] = [];
+  for (const nonce of nonces) {
+    chain.spentBy.set(key(from, nonce), hash);
+    logs.push(usedLog({ from, to: from, value: 1n, validAfter: 0n, validBefore: 0n, nonce }), transferLog(from, from, 1n));
+  }
+  logs.push(transferLog(from, PAY_TO, paid));
+  chain.txs.set(hash, { to: MULTICALL, input: "0x252dba42", status: "0x1", logs });
+  return hash;
+}
+/** The payer cancels its own authorization on-chain (USDC.cancelAuthorization). */
+function cancelAuth(from: string, nonce: string): string {
+  const hash = txHashOf(`cancel:${nonce}`);
+  chain.canceledBy.set(key(from, nonce), hash);
+  chain.txs.set(hash, {
+    to: USDC_ADDRESS,
+    input: SEL_CANCEL,
+    status: "0x1",
+    logs: [{ address: USDC_ADDRESS, topics: encodeEventTopics({ abi: [AUTHORIZATION_CANCELED_EVENT], eventName: "AuthorizationCanceled", args: { authorizer: getAddress(from), nonce: nonce as Hex } }) as Hex[], data: "0x" }],
+  });
   return hash;
 }
 
-function receiptJson(hash: string, r: Receipt) {
-  const base = { blockNumber: "0x" + BLOCK.toString(16), transactionHash: hash, transactionIndex: "0x0", blockHash: "0x" + "22".repeat(32), removed: false };
-  const usedTopics = encodeEventTopics({ abi: [AUTHORIZATION_USED_EVENT], eventName: "AuthorizationUsed", args: { authorizer: getAddress(r.from), nonce: r.nonce as Hex } });
-  const transferTopics = encodeEventTopics({ abi: [TRANSFER_EVENT], eventName: "Transfer", args: { from: getAddress(r.from), to: getAddress(r.to) } });
+const blockHex = "0x" + BLOCK.toString(16);
+const blockMeta = (hash: string, i = 0) => ({ blockNumber: blockHex, blockHash: "0x" + "22".repeat(32), transactionHash: hash, transactionIndex: "0x0", logIndex: "0x" + i.toString(16), removed: false });
+function txJson(hash: string, t: ChainTx) {
   return {
-    transactionHash: hash, transactionIndex: "0x0", blockHash: "0x" + "22".repeat(32), blockNumber: "0x" + BLOCK.toString(16),
-    from: PAY_TO, to: USDC_ADDRESS, cumulativeGasUsed: "0x1", gasUsed: "0x1", effectiveGasPrice: "0x1", contractAddress: null,
-    logsBloom: "0x" + "00".repeat(256), type: "0x2", status: r.status,
-    logs: r.status === "0x1"
-      ? [
-          { ...base, address: USDC_ADDRESS, topics: usedTopics, data: "0x", logIndex: "0x0" },
-          { ...base, address: USDC_ADDRESS, topics: transferTopics, data: "0x" + r.value.toString(16).padStart(64, "0"), logIndex: "0x1" },
-        ]
-      : [],
+    hash, ...blockMeta(hash), from: "0x" + "ab".repeat(20), to: t.to, input: t.input, value: "0x0", gas: "0x1", gasPrice: "0x1",
+    maxFeePerGas: "0x1", maxPriorityFeePerGas: "0x1", nonce: "0x0", type: "0x2", chainId: "0x2105", v: "0x0", r: "0x1", s: "0x1", yParity: "0x0", accessList: [],
+  };
+}
+function receiptJson(hash: string, t: ChainTx) {
+  return {
+    transactionHash: hash, transactionIndex: "0x0", blockHash: "0x" + "22".repeat(32), blockNumber: blockHex,
+    from: "0x" + "ab".repeat(20), to: t.to, cumulativeGasUsed: "0x1", gasUsed: "0x1", effectiveGasPrice: "0x1", contractAddress: null,
+    logsBloom: "0x" + "00".repeat(256), type: "0x2", status: t.status,
+    logs: t.status === "0x1" ? t.logs.map((l, i) => ({ ...l, ...blockMeta(hash, i) })) : [],
   };
 }
 
@@ -142,46 +203,51 @@ function rpcResult(method: string, params: any[]): unknown {
       if (data.startsWith(SEL_BALANCE)) return "0x" + (10n ** 12n).toString(16).padStart(64, "0");
       if (data.startsWith(SEL_AUTH_STATE)) {
         const [from, nonce] = decodeAbiParameters([{ type: "address" }, { type: "bytes32" }], ("0x" + data.slice(10)) as Hex);
-        const k = key(from, nonce);
-        return "0x" + (chain.used.has(k) || chain.canceled.has(k) ? "1" : "0").padStart(64, "0");
+        return "0x" + (spent(from, nonce) ? "1" : "0").padStart(64, "0");
       }
       throw new Error("unmocked eth_call");
     }
     case "eth_chainId": return "0x2105";
-    case "eth_blockNumber": return "0x" + BLOCK.toString(16);
+    case "eth_blockNumber": return blockHex;
     case "eth_getTransactionCount": onRelayerPrepare?.(); return "0x0";
     case "eth_estimateGas": {
       const { args } = decodeFunctionData({ abi: TWA_ABI, data: params[0].data ?? params[0].input });
-      const k = key(args[0], args[5]);
-      if (chain.used.has(k) || chain.canceled.has(k)) throw new Error("execution reverted: FiatTokenV2: authorization is used or canceled");
+      if (spent(args[0], args[5])) throw new Error("execution reverted: FiatTokenV2: authorization is used or canceled");
       return "0x186a0";
     }
     case "eth_maxPriorityFeePerGas": return "0x1";
     case "eth_gasPrice": return "0x2";
-    case "eth_getBlockByNumber": return { number: "0x" + BLOCK.toString(16), baseFeePerGas: "0x1", hash: "0x" + "11".repeat(32), timestamp: "0x1" };
+    case "eth_getBlockByNumber": return { number: blockHex, baseFeePerGas: "0x1", hash: "0x" + "11".repeat(32), timestamp: "0x1" };
     case "eth_sendRawTransaction": {
       rawTxSent++;
       const raw = params[0] as Hex;
       const hash = keccak256(raw);
       const { args } = decodeFunctionData({ abi: TWA_ABI, data: parseTransaction(raw).data! });
-      const r: Receipt = { status: "0x0", from: args[0], to: args[1], value: args[2], nonce: args[5] };
-      if (relayerTx === "mine") {
-        if (!useAuth(args[0], args[5], hash, args[1], args[2])) chain.receipts.set(hash, r);
-      } else if (relayerTx === "revert") chain.receipts.set(hash, r);
+      const a: Auth = { from: args[0], to: args[1], value: args[2], validAfter: args[3], validBefore: args[4], nonce: args[5] };
+      if (relayerTx === "mine") mineTwa(hash, a);
+      else if (relayerTx === "revert") chain.txs.set(hash, { to: USDC_ADDRESS, input: twaInput(a), status: "0x0", logs: [] });
       return hash;
+    }
+    case "eth_getTransactionByHash": {
+      if (rpcLag > 0) { rpcLag--; return null; }
+      const t = chain.txs.get(String(params[0]));
+      return t ? txJson(String(params[0]), t) : null;
     }
     case "eth_getTransactionReceipt": {
       if (rpcLag > 0) { rpcLag--; return null; }
-      const r = chain.receipts.get(String(params[0]));
-      return r ? receiptJson(String(params[0]), r) : null;
+      const t = chain.txs.get(String(params[0]));
+      return t ? receiptJson(String(params[0]), t) : null;
     }
     case "eth_getLogs": {
       if (rpcLag > 0) { rpcLag--; return []; }
-      const t = params[0].topics as string[];
+      const want = params[0].topics as Array<string | string[] | null>;
+      const eq = (x: string | string[] | null, y: string | undefined) =>
+        x === null || (Array.isArray(x) ? x.some((v) => v.toLowerCase() === y?.toLowerCase()) : x.toLowerCase() === y?.toLowerCase());
       const out = [];
-      for (const hash of chain.used.values()) {
-        for (const log of receiptJson(hash, chain.receipts.get(hash)!).logs) {
-          if (t.every((x, i) => x === null || String(x).toLowerCase() === String(log.topics[i]).toLowerCase())) out.push(log);
+      for (const [hash, t] of chain.txs) {
+        if (t.status !== "0x1") continue;
+        for (const [i, l] of receiptJson(hash, t).logs.entries()) {
+          if (l.address.toLowerCase() === USDC_ADDRESS.toLowerCase() && want.every((x, j) => eq(x, l.topics[j]))) out.push({ ...l, logIndex: "0x" + i.toString(16) });
         }
       }
       return out;
@@ -218,6 +284,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const body = text && (text.startsWith("{") || text.startsWith("[")) ? JSON.parse(text) : null;
 
   if (url === RPC_URL) {
+    if (rpcDown) return new Response("<html>503 Service Unavailable</html>", { status: 503 });
     const one = (m: { id: number; method: string; params: any[] }) => {
       try {
         return { jsonrpc: "2.0", id: m.id, result: rpcResult(m.method, m.params ?? []) };
@@ -231,19 +298,19 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (url === `${CDP}/verify`) {
     const a = body?.paymentPayload?.payload?.authorization;
-    const k = key(a.from, a.nonce);
-    if (chain.used.has(k) || chain.canceled.has(k)) return json({ isValid: false, invalidReason: "invalid_exact_evm_payload_authorization_nonce_used" }, 400);
+    if (spent(a.from, a.nonce)) return json({ isValid: false, invalidReason: "invalid_exact_evm_payload_authorization_nonce_used" }, 400);
     return json({ isValid: true, payer: a.from });
   }
   if (url === `${CDP}/settle`) {
     cdpSettleCalls++;
     const a = body?.paymentPayload?.payload?.authorization;
+    const auth: Auth = { from: a.from, to: a.to, value: BigInt(a.value), validAfter: BigInt(a.validAfter), validBefore: BigInt(a.validBefore), nonce: a.nonce };
     await sleep(5);
-    const cdpTx = keccak256(("0x" + Buffer.from(`cdp:${a.nonce}:${cdpSettleCalls}`).toString("hex")) as Hex);
+    const cdpTx = txHashOf(`cdp:${a.nonce}:${cdpSettleCalls}`);
     if (settleMode === "unreachable") throw new TypeError("fetch failed");
     if (settleMode === "fail") return json({ success: false, errorReason: "insufficient_funds", transaction: "", network: "eip155:8453" }, 400);
     if (settleMode === "pending_then_nonce_used") {
-      if (!chain.used.has(key(a.from, a.nonce)) && useAuth(a.from, a.nonce, cdpTx, a.to, BigInt(a.value))) {
+      if (!spent(a.from, a.nonce) && mineTwa(cdpTx, auth, CDP_SUFFIX)) {
         return json({ success: false, errorReason: "settlement_pending", transaction: cdpTx, network: "eip155:8453" }, 500);
       }
       return json({ success: false, errorReason: "invalid_exact_evm_payload_authorization_nonce_used", transaction: "", network: "eip155:8453" }, 400);
@@ -253,10 +320,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       return json({ success: false, errorReason: "settlement_pending", transaction: "0x" + "ee".repeat(32), network: "eip155:8453" }, 500);
     }
     if (settleMode === "cdp_502_after_submit") {
-      useAuth(a.from, a.nonce, cdpTx, a.to, BigInt(a.value));
+      mineTwa(cdpTx, auth, CDP_SUFFIX);
       return new Response("<html>502 Bad Gateway</html>", { status: 502 });
     }
-    if (!useAuth(a.from, a.nonce, cdpTx, a.to, BigInt(a.value))) {
+    if (!mineTwa(cdpTx, auth, CDP_SUFFIX)) {
       return json({ success: false, errorReason: "invalid_exact_evm_payload_authorization_nonce_used", transaction: "", network: "eip155:8453" }, 400);
     }
     cdpSettleOk++;
@@ -346,6 +413,7 @@ function reset(mode: SettleMode = "chain") {
   settleMode = mode;
   relayerTx = "mine";
   rpcLag = 0;
+  rpcDown = false;
   onRelayerPrepare = null;
   onFal = null;
   pages.length = 0;
@@ -532,7 +600,7 @@ console.log("C3. CDP 502 after submitting, relayer then reverts at estimateGas -
   assert(rawTxSent === 0, "the relayer never broadcast a second transfer");
 }
 
-console.log("C4. Payer cancels the authorization on-chain before settlement -> withheld");
+console.log("C4. Payer cancels the authorization on-chain while the tool runs -> withheld, no page");
 {
   reset("chain");
   const h = makeHarness({ settler: "relayer" });
@@ -541,14 +609,14 @@ console.log("C4. Payer cancels the authorization on-chain before settlement -> w
   const orig = globalThis.fetch;
   // Cancel as soon as fal.ai starts (the tool is running, settlement not yet).
   globalThis.fetch = (async (i: RequestInfo | URL, init?: RequestInit) => {
-    if (String(i instanceof Request ? i.url : i).startsWith("https://fal.run/")) chain.canceled.add(key(a.from, a.nonce));
+    if (String(i instanceof Request ? i.url : i).startsWith("https://fal.run/") && !spent(a.from, a.nonce)) cancelAuth(a.from, a.nonce);
     return orig(i, init);
   }) as typeof fetch;
   const r = await imageCall(h.env, p);
   globalThis.fetch = orig;
   await flushBackground();
-  assert(!hasImage(r) && meta(r)?.result_withheld === true, "used-or-canceled with no AuthorizationUsed event: withheld (unresolved, not paid)", text(r).slice(0, 200));
-  assert(unresolvedPages().length === 1, "and a human is paged", `${unresolvedPages().length} pages`);
+  assert(!hasImage(r) && meta(r)?.result_withheld === true && /canceled/.test(text(r)), "AuthorizationCanceled: unpaid for good, withheld", text(r).slice(0, 200));
+  assert(unresolvedPages().length === 0, "and nobody is paged (decision 15)", `${unresolvedPages().length} pages`);
 }
 
 console.log("C5. Relayer transfer reverts (payer moved its USDC) -> withheld");
@@ -754,6 +822,7 @@ console.log("H3. Deposit request cancelled mid-way: confirmation and credit keep
 console.log("H4. A deposit credit is unique per (payer, nonce)");
 {
   const d1 = makeSqliteD1();
+  d1.sqlite.exec(`INSERT INTO x402_call_nonces (payer, nonce, tool, valid_before, resolved, created_at) VALUES ('0xabc','0x01','account_deposit',1,1,1)`);
   const args = { payer: "0xAbC", nonce: "0x01", creditTo: "0xabc", amountMicro: 500_000n, txHash: "0xtx" };
   const first = await creditDepositOnce(d1.db, args);
   const again = await creditDepositOnce(d1.db, { ...args, payer: "0xabc", nonce: "0X01".toLowerCase() });
@@ -762,9 +831,101 @@ console.log("H4. A deposit credit is unique per (payer, nonce)");
   assert(first.kind === "credited" && again.kind === "already_credited" && bal.b === 500_000 && ledger.n === 1, "second credit (a later reconciliation) rolls back: balance and ledger once");
 }
 
+console.log("H1. One transfer to us paying several authorizations (multicall)");
+{
+  // Deposits: three authorizations of 100 USDC, all spent in ONE multicall
+  // that sends 100 USDC to us once and 1 micro-USDC to the payer three times.
+  reset();
+  const h = makeHarness({ settler: "relayer" });
+  const acct = privateKeyToAccount(generatePrivateKey());
+  const ps = await Promise.all([0, 1, 2].map(() => signedPayload(100_000_000n, acct)));
+  onRelayerPrepare = () => { multicallAttack(acct.address, ps.map((p) => p.payload.authorization.nonce), 100_000_000n); onRelayerPrepare = null; };
+  const rs = [];
+  for (const p of ps) rs.push(await call(h.env, "account_deposit", {}, p));
+  await flushBackground();
+  const row = h.d1.sqlite.prepare("SELECT balance_micro AS b FROM balances WHERE address = ?").get(acct.address.toLowerCase());
+  assert(!row, "nothing credited: the multicall is not a direct transferWithAuthorization of any of them", JSON.stringify(row));
+  assert(rs.every((r) => r.result?.isError || r.error), "every deposit is refused");
+
+  // Pay-per-call: k nonces spent in one multicall during the tool run.
+  reset();
+  const h2 = makeHarness();
+  const acct2 = privateKeyToAccount(generatePrivateKey());
+  const p1 = await signedPayload(IMAGE_PRICE, acct2);
+  const p2 = await signedPayload(IMAGE_PRICE, acct2);
+  onFal = () => { multicallAttack(acct2.address, [p1.payload.authorization.nonce, p2.payload.authorization.nonce], IMAGE_PRICE * 2n); onFal = null; };
+  const r1 = await imageCall(h2.env, p1);
+  assert(!hasImage(r1) && meta(r1)?.result_withheld === true, "image_generate: withheld (even though we received a transfer in that tx)", text(r1).slice(0, 200));
+
+  // The transfer of another, legitimate payment in the same transaction does not count either.
+  reset();
+  const h3 = makeHarness({ settler: "relayer" });
+  const acct3 = privateKeyToAccount(generatePrivateKey());
+  const p3 = await signedPayload(QUERY_PRICE, acct3);
+  onRelayerPrepare = () => { multicallAttack(acct3.address, [p3.payload.authorization.nonce], 5_000_000n); onRelayerPrepare = null; };
+  const r3 = await queryCall(h3.env, p3);
+  assert(!hasData(r3) && meta(r3)?.result_withheld === true, "json_query_xl: withheld");
+}
+
+console.log("H5. Deposit whose authorization the payer cancels mid-way");
+{
+  reset();
+  const h = makeHarness({ settler: "relayer" });
+  const acct = privateKeyToAccount(generatePrivateKey());
+  const p = await signedPayload(500_000n, acct);
+  onRelayerPrepare = () => { cancelAuth(acct.address, p.payload.authorization.nonce); onRelayerPrepare = null; };
+  const r = await call(h.env, "account_deposit", {}, p);
+  await flushBackground();
+  const row = h.d1.sqlite.prepare("SELECT balance_micro AS b FROM balances WHERE address = ?").get(acct.address.toLowerCase());
+  assert(!row && meta(r)?.errorReason === "deposit_not_paid", "not credited, answered as not paid (final)", text(r).slice(0, 200));
+  assert(unresolvedPages().length === 0, "no page for a cancellation (decision 15)");
+}
+
+console.log("H6. Deposit pages: at most one per payer every 10 min");
+{
+  reset();
+  relayerTx = "revert";
+  const h = makeHarness({ settler: "relayer" });
+  const acct = privateKeyToAccount(generatePrivateKey());
+  for (let i = 0; i < 3; i++) await call(h.env, "account_deposit", {}, await signedPayload(500_000n, acct));
+  await call(h.env, "account_deposit", {}, await signedPayload(500_000n)); // another payer
+  await flushBackground();
+  assert(unresolvedPages().length === 2, "three reverted deposits from one payer page once; another payer pages too", `${unresolvedPages().length}`);
+}
+
+console.log("H7. The exact-call rule");
+{
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  const a: Auth = { from: "0x" + "12".repeat(20), to: PAY_TO, value: 20_000n, validAfter: now - 60n, validBefore: now + 300n, nonce: "0x" + "34".repeat(32) };
+  const want = { ...a, payTo: PAY_TO };
+  assert(isExactAuthorizationCall({ to: USDC_ADDRESS, input: twaInput(a) }, want), "direct call with this authorization: accepted");
+  assert(isExactAuthorizationCall({ to: USDC_ADDRESS, input: twaInput(a, CDP_SUFFIX) }, want), "same with CDP's ERC-8021 suffix: accepted");
+  const bytesSig = encodeFunctionData({
+    abi: [parseAbiItem("function transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,bytes)")],
+    args: [getAddress(a.from), getAddress(a.to), a.value, a.validAfter, a.validBefore, a.nonce as Hex, ("0x" + "aa".repeat(65)) as Hex],
+  });
+  assert(isExactAuthorizationCall({ to: USDC_ADDRESS, input: bytesSig }, want), "bytes-signature overload (smart-wallet payers): accepted");
+  assert(!isExactAuthorizationCall({ to: MULTICALL, input: twaInput(a) }, want), "same calldata sent to another contract: refused");
+  assert(!isExactAuthorizationCall({ to: USDC_ADDRESS, input: twaInput({ ...a, to: a.from }) }, want), "transfer to someone else: refused");
+  assert(!isExactAuthorizationCall({ to: USDC_ADDRESS, input: twaInput({ ...a, value: 19_999n }) }, want), "another amount: refused");
+  assert(!isExactAuthorizationCall({ to: USDC_ADDRESS, input: twaInput({ ...a, validBefore: a.validBefore + 1n }) }, want), "another validBefore: refused");
+  assert(!isExactAuthorizationCall({ to: USDC_ADDRESS, input: ("0x095ea7b3" + twaInput(a).slice(10)) as Hex }, want), "another function: refused");
+}
+
+console.log("H8. A transaction already counted never pays again (unique tx hash)");
+{
+  const d1 = makeSqliteD1();
+  const now = Math.floor(Date.now() / 1000);
+  d1.sqlite.exec(`INSERT INTO x402_call_nonces (payer, nonce, tool, valid_before, resolved, created_at) VALUES ('0xa','0x1','account_deposit',${now + 300},1,${now}),('0xa','0x2','account_deposit',${now + 300},1,${now})`);
+  const first = await creditDepositOnce(d1.db, { payer: "0xa", nonce: "0x1", creditTo: "0xa", amountMicro: 500_000n, txHash: "0xTX" });
+  const second = await creditDepositOnce(d1.db, { payer: "0xa", nonce: "0x2", creditTo: "0xa", amountMicro: 500_000n, txHash: "0xtx" });
+  const bal = d1.sqlite.prepare("SELECT balance_micro AS b FROM balances WHERE address = '0xa'").get() as { b: number };
+  assert(first.kind === "credited" && second.kind === "tx_already_counted" && bal.b === 500_000, "the same tx for a second nonce: rolled back, credited once", `${second.kind} ${bal.b}`);
+}
+
 console.log("S. Subrequests per invocation, worst cases, production polling (4 attempts)");
 {
-  await presign(IMAGE_PRICE, 4);
+  await presign(IMAGE_PRICE, 5);
   await presign(500_000n, 1);
   setChainPollDelaysForTest([0, 1, 1, 1]);
   const worst: Array<[string, number]> = [];
@@ -789,6 +950,11 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
   rpcLag = 1_000;
   h = makeHarness({ settler: "relayer" });
   await measure("account_deposit: relayer, RPC lagging (unresolved, paged)", () => call(h.env, "account_deposit", {}, signedPayloadSync(500_000n)));
+  reset("unreachable");
+  h = makeHarness();
+  onFal = () => { rpcDown = true; onFal = null; }; // RPC fine at verification, then 503 for everything
+  await measure("image_generate: CDP settle down -> relayer, RPC answering 503", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  rpcDown = false;
   reset();
   h = makeHarness();
   await measure("image_generate: happy path via CDP", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
@@ -808,10 +974,10 @@ console.log("E. Normal paid call: storage writes per payment");
   const paymentPuts = h.kvPuts.filter((k) => !k.startsWith("alert:"));
   assert(paymentPuts.length === 1, "one KV write per payment (the settled nonce), same as before", `writes: ${JSON.stringify(h.kvPuts)}`);
   const writes = () => h.d1.log.filter((s) => /x402_call_nonces/.test(s) && /^\s*(INSERT|UPDATE|DELETE)/i.test(s)).length;
-  assert(writes() === 1, "json_query_xl: one D1 statement on x402_call_nonces (the INSERT)", `${writes()}`);
+  assert(writes() === 2, "json_query_xl: two D1 statements on x402_call_nonces (INSERT, UPDATE recording the accepted tx)", `${writes()}`);
   h.d1.log.length = 0;
   r = await imageCall(h.env, await signedPayload(IMAGE_PRICE));
-  assert(hasImage(r) && writes() === 2, "image_generate (own cost): INSERT + the UPDATE that ends its in-flight block", `${writes()}`);
+  assert(hasImage(r) && writes() === 2, "image_generate (own cost): INSERT + one UPDATE (records the tx and ends the in-flight block)", `${writes()}`);
 }
 
 if (failures > 0) {

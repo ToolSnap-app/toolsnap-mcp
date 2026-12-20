@@ -70,6 +70,7 @@ function rpcResult(method: string, params?: any[]): unknown {
     // submitted tx is "not mined yet" (null receipt, nonce unused): the result
     // goes out marked pending. test/x402-call-nonce.ts models the chain.
     case "eth_getTransactionReceipt": return null;
+    case "eth_getTransactionByHash": return null;
     default: throw new Error(`unmocked RPC ${method}`);
   }
 }
@@ -103,8 +104,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 // ---------------------------------------------------------------------------
 const kv = new Map<string, string>();
 // Real SQLite with the repo's migrations: the pay-per-call gate reserves the
-// authorization nonce in D1 (x402_call_nonces) before running the tool.
-const d1 = makeSqliteD1();
+// authorization nonce in D1 (x402_call_nonces) before running the tool, and
+// records the accepted tx hash, unique. A fresh database per env: the CDP mock
+// below answers every settlement with the same tx hash, which one shared
+// database would rightly refuse to count twice.
 function makeEnv(over: Partial<Record<string, unknown>> = {}): Env {
   return {
     X402_PAY_TO_ADDRESS: PAY_TO,
@@ -125,7 +128,7 @@ function makeEnv(over: Partial<Record<string, unknown>> = {}): Env {
     },
     ABUSE_RL: { limit: async () => ({ success: true }) },
     FREE_FETCH_RL: { limit: async () => ({ success: true }) },
-    PREPAID_DB: d1.db,
+    PREPAID_DB: makeSqliteD1().db,
     ...over,
   } as unknown as Env;
 }

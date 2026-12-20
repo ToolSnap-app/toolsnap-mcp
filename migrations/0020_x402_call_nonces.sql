@@ -39,8 +39,16 @@ CREATE TABLE IF NOT EXISTS x402_call_nonces (
   valid_before INTEGER NOT NULL,   -- authorization.validBefore, unix segundos
   resolved     INTEGER NOT NULL,   -- 0 = en curso (tool con coste propio), 1 = resuelta
   created_at   INTEGER NOT NULL,   -- unix segundos
+  tx_hash      TEXT,               -- transacción aceptada como pago (NULL hasta entonces)
   PRIMARY KEY (payer, nonce)
 ) WITHOUT ROWID;
+
+-- Una transacción paga una sola autorización (revisión de la PR #181,
+-- decisión 14). La regla de pago ya lo garantiza (una llamada directa a
+-- transferWithAuthorization gasta un solo nonce); esto lo hace imposible
+-- también en la base, sea cual sea el camino que acepte el pago.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_x402_call_nonces_tx
+  ON x402_call_nonces (tx_hash) WHERE tx_hash IS NOT NULL;
 
 -- Solo las reservas en curso (resolved = 0), para que la comprobación «este
 -- pagador ya tiene una llamada en vuelo» lea una o dos filas y no todo el

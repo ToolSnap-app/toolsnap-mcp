@@ -67,12 +67,15 @@ export interface PaymentUnresolvedInfo {
   reason: string;
 }
 
-const PAY_PER_CALL_ALERT_MIN_INTERVAL_MS = 10 * 60 * 1000;
+const PAYMENT_ALERT_MIN_INTERVAL_MS = 10 * 60 * 1000;
 let lastPayPerCallAlertAt = 0;
+/** Deposit pages, per payer (decision 15). Bounded: oldest entries dropped past 500. */
+const lastDepositAlertAt = new Map<string, number>();
 
 /** Test hook. */
 export function resetPaymentAlertThrottle(): void {
   lastPayPerCallAlertAt = 0;
+  lastDepositAlertAt.clear();
 }
 
 /**
@@ -82,10 +85,10 @@ export function resetPaymentAlertThrottle(): void {
  * Someone has to look the nonce up on Basescan: if a transaction moved the
  * authorized amount from the payer to us, credit or refund by hand.
  *
- * Deposits are never throttled: each is money possibly owed, and they are
- * rare. Pay-per-call pages at most once per 10 min per isolate: a payer that
- * cancels its own authorizations could otherwise flood the pager (each try
- * costs it gas and is limited to one call in flight). Never throws.
+ * Deposits page at most once per 10 min per payer, pay-per-call at most once
+ * per 10 min per isolate (decision 15): a payer could otherwise flood the
+ * pager for the cost of gas. An authorization canceled on-chain is final and
+ * does not page at all (the caller skips it). Never throws.
  */
 export function alertPaymentUnresolved(
   env: TelegramEnv,
@@ -94,8 +97,14 @@ export function alertPaymentUnresolved(
   now: number = Date.now()
 ): boolean {
   if (info.kind === "pay_per_call") {
-    if (now - lastPayPerCallAlertAt < PAY_PER_CALL_ALERT_MIN_INTERVAL_MS) return false;
+    if (now - lastPayPerCallAlertAt < PAYMENT_ALERT_MIN_INTERVAL_MS) return false;
     lastPayPerCallAlertAt = now;
+  } else {
+    const payer = info.payer.toLowerCase();
+    if (now - (lastDepositAlertAt.get(payer) ?? 0) < PAYMENT_ALERT_MIN_INTERVAL_MS) return false;
+    lastDepositAlertAt.delete(payer);
+    lastDepositAlertAt.set(payer, now);
+    if (lastDepositAlertAt.size > 500) lastDepositAlertAt.delete(lastDepositAlertAt.keys().next().value!);
   }
   const text = [
     info.kind === "deposit"

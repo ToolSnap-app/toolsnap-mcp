@@ -1,44 +1,60 @@
 /**
  * Did an EIP-3009 authorization actually pay US? Asked of the chain, not of a
- * settler (security review of PR #181, decisions 1, 8 and 9).
+ * settler, and without interpreting event logs to decide it (security review
+ * of PR #181, decisions 13, 15 and 16, replacing 1 and 8).
  *
- * A settler's answer is not enough to decide whether to hand out a paid
- * result or credit a deposit: CDP can answer "pending" and then "nonce used"
- * because its own first transaction already landed; it can time out after
- * submitting; the relayer only knows it submitted, not that the transfer
- * succeeded.
+ * Why not logs: EIP-3009 does not bind a nonce to a recipient or an amount,
+ * and a transaction can carry any mix of events. A payer can spend the nonce
+ * on a transfer to itself (finding N1), or batch k such self-transfers with a
+ * single real transfer to us in one multicall, so that "this receipt has the
+ * nonce's AuthorizationUsed and a Transfer to us" holds for k authorizations
+ * at once (finding H1). Every log-based rule tried so far had such a hole.
  *
- * Nor is "the nonce is used" enough. EIP-3009 does not bind a nonce to a
- * recipient or an amount: the payer can sign a SECOND authorization with the
- * same nonce, to itself, for one micro-USDC, and mine it. Our transfer then
- * reverts, authorizationState(from, nonce) is true and USDC even emits
- * AuthorizationUsed(from, nonce), all without a cent reaching us (review of
- * PR #181, finding N1). So a payment counts ONLY when one transaction receipt,
- * with status success, carries both of these USDC events:
+ * The rule now: a payment is ONE transaction that
+ *   - is sent straight to the USDC contract (tx.to == USDC), so it is not a
+ *     multicall and USDC runs exactly one function;
+ *   - calls transferWithAuthorization (either overload: v,r,s or bytes
+ *     signature) with exactly THIS authorization's parameters: from = payer,
+ *     to = our X402_PAY_TO_ADDRESS, value, validAfter, validBefore, nonce;
+ *   - has a receipt with status success.
+ * Such a call, whoever sends it, moves exactly `value` from the payer to us
+ * and spends this nonce. Extra bytes after the arguments are allowed: CDP
+ * appends an ERC-8021 builder-code suffix to its settlement calldata, which
+ * Solidity ignores (checked on Base: every settlement carrying CDP's
+ * `cdp_facil1` code goes straight to USDC with transferWithAuthorization).
  *
- *   AuthorizationUsed(authorizer = payer, nonce)
- *   Transfer(from = payer, to = payTo, value >= the authorized value)
- *
- * Lookup order: the receipt of the transaction we know of (relayer or CDP),
- * if any; otherwise authorizationState and, when true, the AuthorizationUsed
- * log in the recent blocks and the receipt of the transaction that emitted it.
+ * Lookup: the transaction we know of (our relayer's, or the hash CDP returned)
+ * if any; otherwise the one that emitted AuthorizationUsed(payer, nonce), found
+ * through the logs but judged by the rule above. Any other transaction that
+ * spent the nonce means "unpaid", for good. AuthorizationCanceled(payer,
+ * nonce) means "unpaid", for good, too (decision 15).
  *
  * Outcomes:
- *  - paid:       that receipt exists.
+ *  - paid:       a transaction meeting the rule (its hash is returned; the
+ *                caller records it, unique, so it can never count twice).
  *  - unpaid:     final: the nonce is not used (and no tx of ours is pending),
- *                or it was used by a transaction that did not pay us.
- *  - pending:    a transaction we know of is not mined yet and the nonce is
- *                still unused.
- *  - unresolved: the nonce is used but the evidence is not visible yet (a
- *                load-balanced RPC lagging on receipts or logs), or the chain
- *                could not be read. Never treated as paid OR as unpaid:
- *                callers withhold and page a human (decision 9).
+ *                was canceled, or was spent by a transaction that is not this
+ *                exact call to us.
+ *  - pending:    a transaction we know of is not mined yet, nonce still unused.
+ *  - unresolved: the nonce is spent but the transaction is not visible yet (a
+ *                lagging load-balanced RPC), or the chain could not be read.
+ *                Callers withhold and page a human.
  *
- * Polls a few times (Base produces a block every ~2 s). RPC calls per check:
- * at most 4 per attempt plus one block-number read, 17 with the default
- * schedule, and only off the happy CDP path.
+ * Reads use retryCount 0 (decision 16): this loop is the retry. RPC calls per
+ * check: at most 6 per attempt plus one block-number read, and the expensive
+ * branch ends the check, so the worst real case stays near 20.
  */
-import { createPublicClient, http, getAddress, parseAbiItem, encodeEventTopics, hexToBigInt, type Address, type Hex } from "viem";
+import {
+  createPublicClient,
+  http,
+  getAddress,
+  parseAbiItem,
+  encodeEventTopics,
+  decodeAbiParameters,
+  toFunctionSelector,
+  type Address,
+  type Hex,
+} from "viem";
 import { base } from "viem/chains";
 import { USDC_ADDRESS } from "./middleware.js";
 
@@ -58,9 +74,25 @@ const AUTHORIZATION_STATE_ABI = [
 export const AUTHORIZATION_USED_EVENT = parseAbiItem(
   "event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)"
 );
-export const TRANSFER_EVENT = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
+export const AUTHORIZATION_CANCELED_EVENT = parseAbiItem(
+  "event AuthorizationCanceled(address indexed authorizer, bytes32 indexed nonce)"
+);
 
-/** Blocks searched for AuthorizationUsed: ~1 h on Base, the longest validity verifyPayment accepts. */
+/** The six authorization parameters, then the signature in one of two shapes. */
+const TWA_HEAD = [
+  { type: "address" },
+  { type: "address" },
+  { type: "uint256" },
+  { type: "uint256" },
+  { type: "uint256" },
+  { type: "bytes32" },
+] as const;
+const TWA_SELECTORS = new Map<string, readonly { type: string }[]>([
+  [toFunctionSelector("transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,uint8,bytes32,bytes32)"), [...TWA_HEAD, { type: "uint8" }, { type: "bytes32" }, { type: "bytes32" }]],
+  [toFunctionSelector("transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,bytes)"), [...TWA_HEAD, { type: "bytes" }]],
+]);
+
+/** Blocks searched for the nonce's events: ~1 h on Base, the longest validity verifyPayment accepts. */
 const LOG_WINDOW_BLOCKS = 1_800n;
 
 let pollDelaysMs = [0, 2_500, 2_500, 3_000];
@@ -72,7 +104,7 @@ export function setChainPollDelaysForTest(delays: number[]): void {
 
 export type PaidCheck =
   | { status: "paid"; txHash: string }
-  | { status: "unpaid"; reason: string }
+  | { status: "unpaid"; reason: string; canceled?: boolean }
   | { status: "pending"; reason: string }
   | { status: "unresolved"; reason: string };
 
@@ -80,53 +112,82 @@ export interface PaidCheckEnv {
   BASE_RPC_URL: string;
 }
 
+/** This authorization, as signed and verified, plus our receiving address. */
 export interface PaidCheckRequest {
   from: string;
-  nonce: string;
-  /** Our receiving address (X402_PAY_TO_ADDRESS). */
+  /** Our receiving address (X402_PAY_TO_ADDRESS); verifyPayment already checked authorization.to equals it. */
   payTo: string;
-  /** The authorized value, micro-USDC: the Transfer to us must be at least this. */
-  minValue: bigint;
+  value: string | bigint;
+  validAfter: string | bigint;
+  validBefore: string | bigint;
+  nonce: string;
   /** A transaction we (or CDP) submitted for this authorization, if known. */
   txHash?: string | null;
 }
 
 const sleep = (ms: number) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
-type Log = { address: string; topics: readonly (Hex | null)[] | Hex[]; data: Hex };
-type Receipt = { status: "success" | "reverted"; transactionHash: Hex; logs: readonly Log[] };
-
-/** True when this receipt moved at least `minValue` from the payer to us AND used this nonce. */
-function receiptPaysUs(r: Receipt, req: { usedTopics: string[]; transferTopics: string[]; minValue: bigint }): boolean {
-  if (r.status !== "success") return false;
-  const usdc = USDC_ADDRESS.toLowerCase();
-  const matches = (l: Log, want: string[]) =>
-    l.address.toLowerCase() === usdc && l.topics.length >= want.length && want.every((t, i) => l.topics[i]?.toLowerCase() === t);
-  const used = r.logs.some((l) => matches(l, req.usedTopics));
-  const paid = r.logs.some((l) => {
-    if (!matches(l, req.transferTopics) || !l.data || l.data === "0x") return false;
-    try {
-      return hexToBigInt(l.data) >= req.minValue;
-    } catch {
-      return false;
-    }
-  });
-  return used && paid;
+/**
+ * True when `tx` is a call straight to USDC's transferWithAuthorization with
+ * exactly this authorization's parameters (trailing calldata allowed).
+ */
+export function isExactAuthorizationCall(
+  tx: { to: string | null; input: string },
+  req: { from: string; payTo: string; value: bigint; validAfter: bigint; validBefore: bigint; nonce: string }
+): boolean {
+  if (!tx.to || tx.to.toLowerCase() !== USDC_ADDRESS.toLowerCase()) return false;
+  const input = tx.input.toLowerCase();
+  const params = TWA_SELECTORS.get(input.slice(0, 10));
+  if (!params) return false;
+  try {
+    const args = decodeAbiParameters(params, ("0x" + input.slice(10)) as Hex);
+    return (
+      String(args[0]).toLowerCase() === req.from.toLowerCase() &&
+      String(args[1]).toLowerCase() === req.payTo.toLowerCase() &&
+      args[2] === req.value &&
+      args[3] === req.validAfter &&
+      args[4] === req.validBefore &&
+      String(args[5]).toLowerCase() === req.nonce.toLowerCase()
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheckRequest): Promise<PaidCheck> {
   const from = getAddress(req.from) as Address;
-  const payTo = getAddress(req.payTo) as Address;
   const nonce = req.nonce.toLowerCase() as Hex;
   const want = {
-    usedTopics: (encodeEventTopics({ abi: [AUTHORIZATION_USED_EVENT], eventName: "AuthorizationUsed", args: { authorizer: from, nonce } }) as Hex[]).map((t) => t.toLowerCase()),
-    transferTopics: (encodeEventTopics({ abi: [TRANSFER_EVENT], eventName: "Transfer", args: { from, to: payTo } }) as Hex[]).map((t) => t.toLowerCase()),
-    minValue: req.minValue,
+    from,
+    payTo: getAddress(req.payTo),
+    value: BigInt(req.value),
+    validAfter: BigInt(req.validAfter),
+    validBefore: BigInt(req.validBefore),
+    nonce,
   };
-  const client = createPublicClient({ chain: base, transport: http(env.BASE_RPC_URL, { retryCount: 1 }) });
-  const receiptOf = async (hash: Hex): Promise<Receipt | null> => {
+  const [usedSig, authorizerTopic, nonceTopic] = encodeEventTopics({
+    abi: [AUTHORIZATION_USED_EVENT],
+    eventName: "AuthorizationUsed",
+    args: { authorizer: from, nonce },
+  }) as Hex[];
+  const canceledSig = (encodeEventTopics({ abi: [AUTHORIZATION_CANCELED_EVENT], eventName: "AuthorizationCanceled" }) as Hex[])[0];
+  const client = createPublicClient({ chain: base, transport: http(env.BASE_RPC_URL, { retryCount: 0 }) });
+
+  const txCache = new Map<string, { to: string | null; input: string } | null>();
+  const getTx = async (hash: string) => {
+    if (txCache.has(hash)) return txCache.get(hash)!;
+    let tx: { to: string | null; input: string } | null = null;
     try {
-      return (await client.getTransactionReceipt({ hash })) as unknown as Receipt;
+      tx = (await client.getTransaction({ hash: hash as Hex })) as unknown as { to: string | null; input: string };
+    } catch (err) {
+      if (!(err instanceof Error && err.name === "TransactionNotFoundError")) throw err;
+    }
+    if (tx) txCache.set(hash, tx); // a missing tx may appear later: do not cache the miss
+    return tx;
+  };
+  const getReceiptStatus = async (hash: string): Promise<"success" | "reverted" | null> => {
+    try {
+      return (await client.getTransactionReceipt({ hash: hash as Hex })).status;
     } catch (err) {
       if (err instanceof Error && err.name === "TransactionReceiptNotFoundError") return null;
       throw err;
@@ -138,12 +199,22 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
   for (const delay of pollDelaysMs) {
     await sleep(delay);
     try {
-      let ours: Receipt | null = null;
+      // 1. The transaction we know of, if any.
+      let oursMined = false;
+      let oursExact = false;
       if (req.txHash) {
-        ours = await receiptOf(req.txHash as Hex);
-        if (ours && receiptPaysUs(ours, want)) return { status: "paid", txHash: ours.transactionHash };
+        const tx = await getTx(req.txHash);
+        oursExact = !!tx && isExactAuthorizationCall(tx, want);
+        if (oursExact) {
+          const status = await getReceiptStatus(req.txHash);
+          if (status === "success") return { status: "paid", txHash: req.txHash };
+          oursMined = status !== null;
+        } else if (tx) {
+          oursMined = true; // not our call (a settler returned an unrelated hash): ignore it
+        }
       }
 
+      // 2. Is the nonce spent at all?
       const used = await client.readContract({
         address: USDC_ADDRESS,
         abi: AUTHORIZATION_STATE_ABI,
@@ -152,34 +223,52 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
       });
       if (!used) {
         last =
-          req.txHash && !ours
+          req.txHash && !oursMined
             ? { status: "pending", reason: `transaction ${req.txHash} not mined yet` }
             : { status: "unpaid", reason: "authorization not used on-chain" };
         continue;
       }
 
-      // Used (or canceled). Find the transaction that used it and look at what it moved.
+      // 3. Spent: by what? One query for both events of this (payer, nonce).
       latest ??= await client.getBlockNumber();
-      const logs = await client.getLogs({
-        address: USDC_ADDRESS,
-        event: AUTHORIZATION_USED_EVENT,
-        args: { authorizer: from, nonce },
-        fromBlock: latest > LOG_WINDOW_BLOCKS ? latest - LOG_WINDOW_BLOCKS : 0n,
-      });
-      const usedBy = logs[0]?.transactionHash ?? null;
+      const logs = (await client.request({
+        method: "eth_getLogs",
+        params: [
+          {
+            address: USDC_ADDRESS,
+            fromBlock: `0x${(latest > LOG_WINDOW_BLOCKS ? latest - LOG_WINDOW_BLOCKS : 0n).toString(16)}`,
+            toBlock: "latest",
+            topics: [[usedSig, canceledSig], authorizerTopic, nonceTopic],
+          },
+        ],
+      })) as Array<{ topics: Hex[]; transactionHash: Hex }>;
+      if (logs.some((l) => l.topics[0]?.toLowerCase() === canceledSig.toLowerCase())) {
+        return { status: "unpaid", reason: "authorization canceled on-chain by the payer", canceled: true };
+      }
+      const usedBy = logs.find((l) => l.topics[0]?.toLowerCase() === usedSig.toLowerCase())?.transactionHash ?? null;
       if (!usedBy) {
-        // Canceled, or used by a tx our RPC does not show yet: we cannot tell.
-        last = { status: "unresolved", reason: "authorization used or canceled on-chain, no AuthorizationUsed event visible yet" };
+        last = { status: "unresolved", reason: "nonce spent on-chain, but the transaction that spent it is not visible yet" };
         continue;
       }
-      const theirs = ours && ours.transactionHash.toLowerCase() === usedBy.toLowerCase() ? ours : await receiptOf(usedBy);
+      if (req.txHash && usedBy.toLowerCase() === req.txHash.toLowerCase()) {
+        if (!oursExact) {
+          return { status: "unpaid", reason: `nonce spent by ${usedBy}, which is not a direct transferWithAuthorization of this authorization to us` };
+        }
+        // Our exact call spent it, its receipt is just not served yet (lagging RPC).
+        last = { status: "unresolved", reason: `nonce spent by ${usedBy} (ours), receipt not visible yet` };
+        continue;
+      }
+      const theirs = await getTx(usedBy);
       if (!theirs) {
-        last = { status: "unresolved", reason: `authorization used by ${usedBy}, receipt not available yet` };
+        last = { status: "unresolved", reason: `nonce spent by ${usedBy}, transaction not visible yet` };
         continue;
       }
-      if (receiptPaysUs(theirs, want)) return { status: "paid", txHash: theirs.transactionHash };
-      // A nonce is used once: whatever used it did not pay us, and nothing else ever can.
-      return { status: "unpaid", reason: `authorization used by transaction ${usedBy}, which did not transfer the authorized amount to us` };
+      if (!isExactAuthorizationCall(theirs, want)) {
+        return { status: "unpaid", reason: `nonce spent by ${usedBy}, which is not a direct transferWithAuthorization of this authorization to us` };
+      }
+      const status = await getReceiptStatus(usedBy);
+      if (status === "success") return { status: "paid", txHash: usedBy };
+      last = { status: "unresolved", reason: `nonce spent by ${usedBy}, receipt not visible yet` };
     } catch (err) {
       last = { status: "unresolved", reason: `chain read failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}` };
     }

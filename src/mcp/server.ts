@@ -44,7 +44,7 @@ import { verifyApiKey, touchKey, accountAddress, accountExists, type VerifiedKey
 import type { VerifiedOAuthToken } from "../oauth/tokens.js";
 import { VIDEO_PAYMENT_CONTEXT_KEY, type VideoPaymentContext } from "../tools/video-generate.js";
 import { alertNonceNotRecorded, alertPaymentUnresolved } from "../x402/nonce-alert.js";
-import { reserveCallNonce, releaseCallNonce, resolveCallNonce, IN_FLIGHT_WINDOW_SEC } from "../x402/call-nonce.js";
+import { reserveCallNonce, releaseCallNonce, resolveCallNonce, recordAcceptedTx, IN_FLIGHT_WINDOW_SEC } from "../x402/call-nonce.js";
 import { confirmAuthorizationPaid } from "../x402/onchain.js";
 import { maybeCheckRelayerBalance } from "../alerts/relayer-balance.js";
 import type { SettlementResult } from "../x402/middleware.js";
@@ -304,10 +304,8 @@ async function handleAccountDeposit(
 
     const creditMicro = BigInt(auth.value);
     const check = await confirmAuthorizationPaid(env, {
-      from: auth.from,
-      nonce: auth.nonce,
+      ...auth,
       payTo: env.X402_PAY_TO_ADDRESS,
-      minValue: creditMicro,
       txHash: settlement?.txHash ?? null,
     });
     const submittedTx = settlement?.txHash ?? null;
@@ -327,8 +325,10 @@ async function handleAccountDeposit(
         clientVersion,
       }, ctx);
       // Decision 9: every deposit with a transaction sent and no credit pages
-      // someone, and so does any outcome the chain could not settle.
-      if (submittedTx || check.status === "unresolved" || check.status === "pending") {
+      // someone, and so does any outcome the chain could not settle. Decision
+      // 15: an authorization the payer canceled on-chain is final and quiet.
+      const canceled = check.status === "unpaid" && check.canceled === true;
+      if (!canceled && (submittedTx || check.status === "unresolved" || check.status === "pending")) {
         alertPaymentUnresolved(env, ctx, {
           kind: "deposit",
           payer: v.payer ?? "anon",
@@ -410,6 +410,7 @@ async function handleAccountDeposit(
         txHash: depositTx,
       });
       if (credit.kind === "already_credited") creditErr = "this deposit was already credited";
+      else if (credit.kind === "tx_already_counted") creditErr = `transaction ${depositTx} was already counted as payment for another authorization`;
       else balanceAfter = credit.balanceAfter;
     } catch (err) {
       creditErr = err instanceof Error ? err.message : String(err);
@@ -1467,6 +1468,7 @@ export async function dispatch(
         }
 
         let released = false;
+        let resolved = false;
         try {
           // Step 3: check first-call-free (per payer address).
           // COGS tools (all current paid tools) are excluded: they always settle,
@@ -1594,10 +1596,8 @@ export async function dispatch(
             paidTx = settlement.txHash;
           } else {
             const check = await confirmAuthorizationPaid(env, {
-              from: auth.from,
-              nonce: auth.nonce,
+              ...auth,
               payTo: env.X402_PAY_TO_ADDRESS,
-              minValue: BigInt(auth.value),
               txHash: settlement?.txHash ?? null,
             });
             if (check.status === "paid") {
@@ -1611,8 +1611,8 @@ export async function dispatch(
             } else {
               unpaidReason = settleErr ? `${settleErr} (on-chain: ${check.reason})` : `transfer not confirmed on-chain: ${check.reason}`;
               if (check.status !== "unpaid") {
-                // Decision 9: used without visible evidence, or the chain could
-                // not be read. Withheld, and a human looks it up.
+                // Decision 9: spent without a visible transaction, or the chain
+                // could not be read. Withheld, and a human looks it up.
                 alertPaymentUnresolved(env, ctx, {
                   kind: "pay_per_call",
                   tool: toolName,
@@ -1624,6 +1624,31 @@ export async function dispatch(
                 });
               }
             }
+          }
+
+          // Decision 14: the accepted transaction is recorded on the reservation,
+          // unique. A transaction already counted for another authorization
+          // never pays twice. (It also resolves the in-flight block.)
+          if (paidTx !== null) {
+            const accepted = await recordAcceptedTx(env.PREPAID_DB, payer, nonce, paidTx);
+            if (accepted.kind === "tx_already_counted") {
+              unpaidReason = `transaction ${paidTx} was already counted as payment for another authorization`;
+              alertPaymentUnresolved(env, ctx, {
+                kind: "pay_per_call",
+                tool: toolName,
+                payer,
+                amountMicro: auth.value,
+                nonce: auth.nonce,
+                txHash: paidTx,
+                reason: unpaidReason,
+              });
+              paidTx = null;
+            } else if (accepted.kind === "error") {
+              // Paid is proven (by CDP or on-chain); a D1 hiccup here must not
+              // cost the payer its result. The in-flight block expires alone.
+              console.warn(`x402 accepted-tx record failed: ${accepted.reason}`);
+            }
+            resolved = true;
           }
 
           if (paidTx === null) {
@@ -1696,7 +1721,7 @@ export async function dispatch(
         } finally {
           // Decision 11: however this ends (a throw included), stop blocking
           // this payer's next costly call. A released row is already gone.
-          if (ownCost && !released) await resolveCallNonce(env.PREPAID_DB, payer, nonce);
+          if (ownCost && !released && !resolved) await resolveCallNonce(env.PREPAID_DB, payer, nonce);
         }
       }
 

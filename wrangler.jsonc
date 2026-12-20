@@ -152,6 +152,17 @@
     // accumulated estimated COGS would exceed this many USD. Lower it in
     // .dev.vars to test the breaker locally.
     "FAL_DAILY_BUDGET_USD": "5",
+    // Fase 4/6 — AI document tools (doc_find, doc_ask, doc_extract, src/ai/*).
+    // Turned on only after migrations/0021_ai_spend.sql is applied and the
+    // ANTHROPIC_API_KEY secret exists (TYPESAFE_API_KEY too while the judge is
+    // Jev). The site build reads this same value (site/scripts/generate-data.mts),
+    // so /pricing and /tools show them only when the Worker serves them.
+    // AI_FIND_JUDGE: passage judge of doc_find and doc_ask, "jev" or "haiku";
+    // "haiku" until TypeSafe confirms doc_find fits its terms (MCA 3.3).
+    // AI_DAILY_BUDGET_USD: daily COGS circuit breaker (src/ai/daily-budget.ts).
+    "AI_TOOLS_ENABLED": "true",
+    "AI_FIND_JUDGE": "haiku",
+    "AI_DAILY_BUDGET_USD": "5",
     // Accion A14 — vigilancia de despliegues (src/alerts/deploy-watch.ts). Corre
     // en el cron de 5 minutos; necesita ademas el secret VIGIA_CF_TOKEN.
     "VIGIA_ACCOUNT_ID": "561a4c3a5324b4554556517bd1929bc1",

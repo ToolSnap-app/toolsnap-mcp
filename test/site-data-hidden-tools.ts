@@ -8,7 +8,10 @@
  *
  * Run: npx tsx test/site-data-hidden-tools.ts
  */
-import { buildSiteData } from "../site/scripts/site-data.mjs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildSiteData, workerVar } from "../site/scripts/site-data.mjs";
 import { AI_TOOL_NAMES, isHiddenTool } from "../src/ai/config.js";
 import { tools as registry } from "../src/tools/index.js";
 import { requiresPayment } from "../src/x402/middleware.js";
@@ -46,6 +49,26 @@ for (const v of ["true", "1"]) {
   const names = data.tools.tools.map((t) => t.name);
   assert(hidden.every((n) => names.includes(n)) && data.tools.total === registry.length, `AI_TOOLS_ENABLED=${v}: the three appear and total is ${registry.length}`);
   assert(data.families.some((f) => f.id === "ai" && f.toolCount === 3), `AI_TOOLS_ENABLED=${v}: the "ai" family appears with 3 tools`);
+  // Balance-only price (review of PR #180, decision 12): no per-call x402
+  // price, not "from", only the balance price of 0.015.
+  const ai = data.tools.tools.filter((t) => AI_TOOL_NAMES.has(t.name));
+  assert(
+    ai.length === 3 && ai.every((t) => t.balance_only && t.price_usdc === null && t.prepaid_price_usdc === 0.015 && !t.dynamic),
+    `AI_TOOLS_ENABLED=${v}: the AI tools show only the balance price (0.015), no per-call price, not "from"`
+  );
+  assert(data.tools.tools.filter((t) => !AI_TOOL_NAMES.has(t.name)).every((t) => !t.balance_only), `AI_TOOLS_ENABLED=${v}: no other tool is marked balance-only`);
+}
+
+console.log("The build follows the Worker's switch in wrangler.jsonc");
+{
+  const dir = mkdtempSync(join(tmpdir(), "site-data-"));
+  const file = join(dir, "wrangler.jsonc");
+  writeFileSync(file, `{\n  "vars": {\n    // "AI_TOOLS_ENABLED": "false",\n    "X": "1",\n    "AI_TOOLS_ENABLED": "true"\n  }\n}\n`);
+  assert(workerVar(file, "AI_TOOLS_ENABLED") === "true", "a commented-out line is skipped; the real value is read");
+  writeFileSync(file, `{\n  "vars": {\n    "X": "1"\n  }\n}\n`);
+  assert(workerVar(file, "AI_TOOLS_ENABLED") === undefined, "absent var: undefined (the build stays off)");
+  const real = workerVar(join(import.meta.dirname, "..", "wrangler.jsonc"), "AI_TOOLS_ENABLED");
+  assert(real === undefined || real === "true" || real === "false", `the repo's wrangler.jsonc value is readable (${real})`);
 }
 
 console.log(failures === 0 ? "\nAll site data tests passed." : `\n${failures} failure(s).`);

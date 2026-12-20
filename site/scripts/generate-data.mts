@@ -5,18 +5,22 @@
 // Tools hidden on the server (the AI document tools while AI_TOOLS_ENABLED
 // is off) are left out of the site too: see site-data.mts. To publish them,
 // build with AI_TOOLS_ENABLED=true, only once they are on in production.
+// Without the environment variable the build reads the Worker's own value in
+// wrangler.jsonc (vars.AI_TOOLS_ENABLED), so the deploy that turns the tools
+// on also publishes them, and one that turns them off hides them again.
 import { writeFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import { RECIPES } from "../../src/recipes.js";
-import { buildSiteData } from "./site-data.mjs";
+import { buildSiteData, workerVar } from "./site-data.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = join(__dirname, "..", "src", "data");
 mkdirSync(OUT_DIR, { recursive: true });
 
-const { tools, families } = buildSiteData({ AI_TOOLS_ENABLED: process.env.AI_TOOLS_ENABLED });
+const aiSwitch = process.env.AI_TOOLS_ENABLED ?? workerVar(join(__dirname, "..", "..", "wrangler.jsonc"), "AI_TOOLS_ENABLED");
+const { tools, families } = buildSiteData({ AI_TOOLS_ENABLED: aiSwitch });
 
 writeFileSync(join(OUT_DIR, "tools.json"), JSON.stringify(tools, null, 2));
 
@@ -40,5 +44,5 @@ writeFileSync(
 );
 
 console.log(
-  `[generate-data] ${tools.total} tools (${tools.free} free / ${tools.paid} paid), ${families.length} families, ${RECIPES.length} recipes -> site/src/data/*.json${process.env.AI_TOOLS_ENABLED ? ` (AI_TOOLS_ENABLED=${process.env.AI_TOOLS_ENABLED})` : ""}`
+  `[generate-data] ${tools.total} tools (${tools.free} free / ${tools.paid} paid), ${families.length} families, ${RECIPES.length} recipes -> site/src/data/*.json${aiSwitch ? ` (AI_TOOLS_ENABLED=${aiSwitch})` : ""}`
 );

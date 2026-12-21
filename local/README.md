@@ -5,11 +5,67 @@ that read your files run on your machine, so a document never has to pass
 through your agent's context to be read, and everything else is forwarded to
 ToolSnap's server with your credentials.
 
-**Status: not published yet.**
+Needs Node.js 20 or later. Nothing to install by hand: your MCP client runs
+it with `npx`.
 
 ```bash
-node local/dist/toolsnap.mjs [--offline] [--root <folder>]... [--out-dir <folder>] [--allow-hidden]
+npx -y toolsnap [--offline] [--root <folder>]... [--out-dir <folder>] [--allow-hidden]
 ```
+
+## Install
+
+**Claude Code.** It shares the project folder with the companion (MCP
+roots), so no `--root` is needed; if no folder is shared, every tool says to
+pass `--root`:
+
+```bash
+claude mcp add toolsnap -- npx -y toolsnap
+```
+
+**API key (any client, for paid tools).** Keep it in a file only you can read,
+and the companion finds it on its own:
+
+```bash
+mkdir -p ~/.config/toolsnap && touch ~/.config/toolsnap/api-key && chmod 600 ~/.config/toolsnap/api-key
+# then paste the key into that file with your editor
+```
+
+`TOOLSNAP_API_KEY` also works (`claude mcp add -e TOOLSNAP_API_KEY=...`), but
+it leaves the key in your shell history and in plain text in the client's
+configuration. Free tools need no key.
+
+**Claude Desktop.** Settings, Developer, Edit Config, then add to
+`claude_desktop_config.json` and restart Claude Desktop. Name the folders it
+may read with `--root` (one per folder):
+
+```json
+{
+  "mcpServers": {
+    "toolsnap": {
+      "command": "npx",
+      "args": ["-y", "toolsnap", "--root", "/Users/you/Documents/contracts"]
+    }
+  }
+}
+```
+
+On Windows, use `"command": "cmd"` and
+`"args": ["/c", "npx", "-y", "toolsnap", "--root", "C:\\Users\\you\\Documents\\contracts"]`.
+
+**Cursor.** In `.cursor/mcp.json` (this project) or `~/.cursor/mcp.json` (every
+project), the same `mcpServers` block as Claude Desktop, with
+`"type": "stdio"`. In a project file, `"--root", "${workspaceFolder}"` gives it
+the open project.
+
+**Any other MCP client:** command `npx`, arguments `-y toolsnap` plus your
+options, transport stdio. To keep everything on your machine, add `--offline`.
+
+Check it from a terminal: `npx -y toolsnap --version`.
+
+`npx -y toolsnap` takes the latest version each time it starts. To stay on one
+version (it can sign payments if you give it a wallet), write `toolsnap@0.1.0`
+instead and update on purpose. Every version is published from this
+repository's workflow with npm provenance: `npm audit signatures` checks it.
 
 ## Two modes
 
@@ -162,9 +218,21 @@ npm run build:local   # local/dist/toolsnap.mjs (no runtime dependencies) and lo
 npm run test:local    # builds, then runs local/test/*.ts (online tests use a simulated server)
 ```
 
+`npm run build:local` also writes `dist/THIRD_PARTY_LICENSES.txt` with the
+licences of the packages bundled inside (`local/licenses.mjs`).
 `npm run build:local:release` (and `prepublishOnly`) also runs
 `local/release-check.mjs`, which fails while `ALLOWED_PAY_TO` is empty or the
-bundle was built before it changed.
+bundle was built before it changed, and `local/version-check.mjs`, which fails
+unless `package.json`, `version.ts` and the npm entry of `server.json` agree.
+
+Releases are staged on npm by `.github/workflows/publish-local.yml` when a
+`local-v<version>` tag is pushed (Trusted Publishing, no token, with
+provenance), and go public only when a maintainer approves them with 2FA after
+rebuilding the tarball from the tag and comparing its shasum. The workflow
+builds without install scripts in one job and stages that tarball from another,
+the only one that can ask for an OIDC token. Never publish by hand: `npm
+publish --ignore-scripts` skips `prepublishOnly`, and with it the
+`ALLOWED_PAY_TO`, version and licence checks.
 
 `local/test/e2e/billing.ts` runs against the real Worker under `wrangler dev`
 with a throwaway key and balance in the local D1; see its header.

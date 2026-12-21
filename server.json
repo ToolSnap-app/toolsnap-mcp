@@ -3,7 +3,7 @@
   "name": "app.toolsnap/toolsnap-mcp",
   "title": "ToolSnap MCP",
   "description": "Deterministic AI agent microtools, no accounts/API keys. fetch_extract: 98% token cut. 47 tools.",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "websiteUrl": "https://mcp.toolsnap.app",
   "repository": {
     "url": "https://github.com/ToolSnap-app/toolsnap-mcp",
@@ -13,6 +13,25 @@
     {
       "type": "streamable-http",
       "url": "https://mcp.toolsnap.app/mcp"
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "toolsnap",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "TOOLSNAP_API_KEY",
+          "description": "Optional. ToolSnap API key for paid tools; free tools work without it.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
     }
   ]
 }

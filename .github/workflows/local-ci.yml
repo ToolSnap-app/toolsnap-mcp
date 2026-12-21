@@ -3,10 +3,10 @@ name: Local companion
 on:
   push:
     branches: [main]
-    paths: ["local/**", "src/tools/**", "package.json", "package-lock.json", ".github/workflows/local-ci.yml"]
+    paths: ["local/**", "src/tools/**", "package.json", "package-lock.json", "server.json", ".github/workflows/local-ci.yml"]
   pull_request:
     branches: [main]
-    paths: ["local/**", "src/tools/**", "package.json", "package-lock.json", ".github/workflows/local-ci.yml"]
+    paths: ["local/**", "src/tools/**", "package.json", "package-lock.json", "server.json", ".github/workflows/local-ci.yml"]
 
 permissions:
   contents: read
@@ -29,6 +29,8 @@ jobs:
       - run: npm ci
       - name: Build the bundle and run the companion's tests
         run: npm run test:local
+      - name: Versions agree (package.json, version.ts, server.json)
+        run: node local/version-check.mjs
       - name: The bundle answers initialize and tools/list
         shell: bash
         run: |

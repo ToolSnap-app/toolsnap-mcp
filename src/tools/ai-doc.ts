@@ -24,7 +24,8 @@ import type { McpTool } from "../mcp/types.js";
 import type { Message, TextBlock, TextBlockParam, DocumentBlockParam } from "@anthropic-ai/sdk/resources/messages/messages";
 import {
   AI_CHARGE_LINE,
-  AI_PRIVACY_LINE,
+  AI_EXTRACT_PRIVACY_LINE,
+  aiMark,
   AiToolError,
   aiToolsEnabled,
   ASK_MAX_TOKENS,
@@ -189,7 +190,7 @@ const refusalCategory = (msg: Message): string | null => (msg.stop_details as { 
 export const docFindTool: McpTool = {
   name: "doc_find",
   description:
-    `Find which pages of a long document talk about something, without reading it: a keyword prefilter picks the 20 best passages and an AI judge checks each one. Returns the relevant pages in order, each with a level (high or medium) and a short snippet. Input: url (PDF, HTML, text), pages ([{page, text}]) or text. ${PRICE_LINE} ${UNTRUSTED_LINE} ${AI_PRIVACY_LINE}`,
+    `Find which pages of a long document talk about something, without reading it: a keyword prefilter picks the 20 best passages and an AI judge checks each one. Returns the relevant pages in order, each with a level (high or medium) and a short snippet; an empty result (no relevant page) is charged too. Input: url (PDF, HTML, text), pages ([{page, text}]) or text. ${PRICE_LINE} ${UNTRUSTED_LINE} ${aiMark("privacy_find")}`,
   inputSchema: {
     type: "object",
     properties: {
@@ -247,7 +248,7 @@ const ASK_SYSTEM =
 export const docAskTool: McpTool = {
   name: "doc_ask",
   description:
-    `Ask a question about a long document and get a short answer with literal quotes and page numbers, without loading the document into your context. An AI judge picks the relevant passages and Claude Haiku reads only those. If no passage is relevant, it says the document does not contain the answer (and returns the closest pages) without calling the model. Input: url (PDF, HTML, text), pages ([{page, text}]) or text. ${PRICE_LINE} The model can be wrong: check the quotes. ${UNTRUSTED_LINE} ${AI_PRIVACY_LINE}`,
+    `Ask a question about a long document and get a short answer with literal quotes and page numbers, without loading the document into your context. An AI judge picks the relevant passages and Claude Haiku reads only those. If no passage is relevant, it says the document does not contain the answer (and returns the closest pages) without calling the answer model; this result is charged. Input: url (PDF, HTML, text), pages ([{page, text}]) or text. ${PRICE_LINE} The model can be wrong: check the quotes. ${UNTRUSTED_LINE} ${aiMark("privacy_ask")}`,
   inputSchema: {
     type: "object",
     properties: {
@@ -361,7 +362,7 @@ function documentText(pages: DocPage[]): string {
 export const docExtractTool: McpTool = {
   name: "doc_extract",
   description:
-    `Extract typed fields from a document (invoice, contract, form, product page) without reading it: give a flat schema like {"invoice_number": "string", "total": "number", "due": "date?", "paid": {"type": "boolean", "description": "..."}} (types string, number, boolean, date; ? marks optional; max 30 fields) and get the values plus the page each came from. Fields not in the document come back null (required ones are listed as missing). Uses Claude Haiku with structured output. Documents over 90,000 tokens are rejected without charge: narrow them with pages. Input: url (PDF, HTML, text), pages ([{page, text}]) or text. ${PRICE_LINE} The model can be wrong: check the values. ${UNTRUSTED_LINE} ${AI_PRIVACY_LINE}`,
+    `Extract typed fields from a document (invoice, contract, form, product page) without reading it: give a flat schema like {"invoice_number": "string", "total": "number", "due": "date?", "paid": {"type": "boolean", "description": "..."}} (types string, number, boolean, date; ? marks optional; max 30 fields) and get the values plus the page each came from. Fields not in the document come back null (required ones are listed as missing). Uses Claude Haiku with structured output. Documents over 90,000 tokens are rejected without charge: narrow them with pages. Input: url (PDF, HTML, text), pages ([{page, text}]) or text. ${PRICE_LINE} The model can be wrong: check the values. ${UNTRUSTED_LINE} ${AI_EXTRACT_PRIVACY_LINE}`,
   inputSchema: {
     type: "object",
     properties: {

@@ -8,8 +8,10 @@ interface Props {
   /** True for tools priced per-call from real args (e.g. media generation) —
    *  the price shown is a representative example quote, not a flat rate. */
   dynamic?: boolean;
+  /** Paid from a balance only (credits or prepaid), no per-call x402 price. */
+  balanceOnly?: boolean;
 }
-const { name, description, tier, priceUsdc, prepaidUsdc, dynamic } = Astro.props;
+const { name, description, tier, priceUsdc, prepaidUsdc, dynamic, balanceOnly } = Astro.props;
 const pricePrefix = dynamic ? 'from ' : '';
 ---
 
@@ -18,6 +20,8 @@ const pricePrefix = dynamic ? 'from ' : '';
   <span class="tool-desc">{description}</span>
   {tier === 'free' ? (
     <span class="badge badge--free">FREE</span>
+  ) : balanceOnly ? (
+    <span class="badge badge--price mono">${prepaidUsdc?.toFixed(3).replace(/0$/, '')} from balance</span>
   ) : (
     <span class="badge badge--price mono">{pricePrefix}${priceUsdc?.toFixed(2)} &middot; ${prepaidUsdc?.toFixed(3).replace(/0$/, '')} prepaid</span>
   )}

@@ -16,6 +16,9 @@ const PAID_TOOL_BLURBS: Record<string, string> = {
   remove_background: 'ML background removal, returns a hosted PNG',
   csv_query_xl: 'csv_query for URL-hosted CSVs up to 100 MB, streamed server-side',
   json_query_xl: 'json_query for URL-hosted JSON up to 25 MB',
+  doc_find: 'Finds the pages of a long document that talk about something',
+  doc_ask: 'Answers a question about a document, with quotes and page numbers',
+  doc_extract: 'Extracts typed fields (invoice, contract, form) with their pages',
 };
 
 const paidTools = toolsData.tools
@@ -23,7 +26,9 @@ const paidTools = toolsData.tools
   .map((t: any) => ({
     name: t.name,
     desc: PAID_TOOL_BLURBS[t.name] ?? t.description,
-    pay: `$${t.price_usdc}`,
+    // Balance-only tools (the AI document tools) have no per-call x402 price.
+    // "balance only": card credits or a USDC prepaid deposit both work, per-call x402 does not.
+    pay: t.balance_only ? 'balance only' : `$${t.price_usdc}`,
     credit: `$${t.prepaid_price_usdc}`,
   }));
 

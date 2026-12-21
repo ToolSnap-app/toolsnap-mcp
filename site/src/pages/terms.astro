@@ -1,12 +1,15 @@
 ---
 import DocsLayout from '../layouts/DocsLayout.astro';
+import ai from '../data/ai.json';
+// The AI document tools add Anthropic (and TypeSafe with the Jev judge) as processors only while they are on.
+const updated = ai.enabled ? '2026-12-20' : '2026-07-14';
 ---
 
 <DocsLayout
   title="Terms of Service, ToolSnap MCP"
   description="Terms of Service for ToolSnap MCP, operated by Icosaedro Music &amp; Human Development LLC."
   heroTitle="Terms of Service"
-  lead="Last updated 2026-07-14."
+  lead={`Last updated ${updated}.`}
 >
   <div class="legal">
     <p>ToolSnap MCP is operated by <strong>Icosaedro Music &amp; Human Development LLC</strong>, 2201 Menaul Blvd NE Ste A, Albuquerque, NM 87107, USA. By purchasing credits or using paid tools, you agree to these terms.</p>
@@ -25,7 +28,7 @@ import DocsLayout from '../layouts/DocsLayout.astro';
     <h2>Availability &amp; warranty disclaimer</h2>
     <p>The service is provided "as is" and "as available," without warranty of any kind, express or implied. We do not guarantee uptime or a specific service level for the free tier. To the maximum extent permitted by law, our total liability for any claim arising from your use of the service is limited to the amount you paid us in the 12 months preceding the claim.</p>
     <h2>Third-party processors</h2>
-    <p>We rely on the following processors to operate the service: Cloudflare (compute, storage, and edge network), Polar (Merchant of Record for card payments). Tools that call an external provider on your behalf, and only when you call them, additionally use: fal.ai (remove_background), DataForSEO (keyword_research), and ScreenshotOne or Microlink (screenshot_url).</p>
+    <p>We rely on the following processors to operate the service: Cloudflare (compute, storage, and edge network), Polar (Merchant of Record for card payments). Tools that call an external provider on your behalf, and only when you call them, additionally use: fal.ai (remove_background), DataForSEO (keyword_research), and ScreenshotOne or Microlink (screenshot_url){ai.enabled ? `, and Anthropic (Claude Haiku: doc_find, doc_ask, doc_extract)${ai.typesafe ? ' and TypeSafe (Jev: doc_find, doc_ask)' : ''}` : ''}.</p>
     <h2>Acceptable use</h2>
     <p>Automated abuse, resale without agreement, or circumventing rate limits may result in account suspension.</p>
     <h2>Governing law</h2>

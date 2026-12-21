@@ -43,7 +43,7 @@ import { toolCatalogTool } from "./tool-catalog.js";
 import { useToolTool } from "./use-tool.js";
 import { memorySnippetTool } from "./memory-snippet.js";
 import { aiDocTools } from "./ai-doc.js";
-import { isHiddenTool } from "../ai/config.js";
+import { isHiddenTool, aiJudge, resolveAiText } from "../ai/config.js";
 import { CORE_TOOLS } from "./catalog.js";
 import { annotationsFor, titleFor } from "./annotations.js";
 
@@ -119,10 +119,12 @@ export const tools: McpTool[] = registry.map((t) => ({
  * complete for registries/directories that crawl the whole catalog.
  */
 export function listTools(scope: "core" | "full" = "full", env?: unknown): McpToolDefinition[] {
+  // Provider names in the AI tools' privacy line follow AI_FIND_JUDGE (src/ai/config.ts).
+  const judge = aiJudge(env);
   const defs = ({ name, title, description, inputSchema, annotations }: McpTool): McpToolDefinition => ({
     name,
     ...(title ? { title } : {}),
-    description,
+    description: resolveAiText(description, judge),
     inputSchema,
     ...(annotations ? { annotations } : {}),
   });

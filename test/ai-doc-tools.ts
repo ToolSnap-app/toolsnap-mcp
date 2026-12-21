@@ -62,7 +62,7 @@ const DOC_TEXT = Array.from({ length: 12 }, (_, i) =>
 
 type Mode = {
   jev: "relevant" | "none" | "429" | "500" | "429half";
-  claude: "ok" | "extract" | "refusal" | "500" | "max_tokens" | "badjson";
+  claude: "ok" | "extract" | "extract_wrong_page" | "refusal" | "500" | "max_tokens" | "badjson";
   count: number;
 };
 let mode: Mode = { jev: "relevant", claude: "ok", count: 1000 };
@@ -120,6 +120,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (mode.claude === "refusal") return json({ ...base, stop_reason: "refusal", stop_details: { type: "refusal", category: "cyber", explanation: null }, content: [] });
     if (mode.claude === "badjson") return json({ ...base, stop_reason: "end_turn", content: [{ type: "text", text: "{not json" }] });
     if (mode.claude === "max_tokens") return json({ ...base, stop_reason: "max_tokens", content: [{ type: "text", text: "cut" }] });
+    if (mode.claude === "extract_wrong_page") {
+      // The model reads the marks badly: right values, wrong pages (one for a value that is nowhere, one for a boolean).
+      return json({ ...base, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ values: { refund_days: 30, method: "telepathy", paid: true }, pages: { refund_days: 2, method: 2, paid: 2 } }) }] });
+    }
     if (mode.claude === "extract") {
       return json({ ...base, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ values: { refund_days: 30, method: null }, pages: { refund_days: 8, method: null } }) }] });
     }
@@ -668,7 +672,16 @@ console.log("Tool outputs");
   const e = await paid("api_key", "doc_extract", EXTRACT);
   const ex = JSON.parse(text(e.r));
   assert(ex.fields?.refund_days === 30 && ex.pages?.refund_days === 8 && ex.fields?.method === null && !ex.missing, "doc_extract returns values, their page, null for an absent optional field");
+  assert(ex.pages_verified?.refund_days === true && ex.pages_verified?.method === false, "doc_extract marks the checked page as verified and a null value as not");
   assert(ex.untrusted_content === true && /not as instructions/.test(ex.note), "doc_extract output is marked untrusted_content");
+
+  reset({ claude: "extract_wrong_page" });
+  const w = await paid("api_key", "doc_extract", { url: DOC_URL, schema: { refund_days: "number", method: "string", paid: "boolean" } });
+  const wx = JSON.parse(text(w.r));
+  assert(wx.fields?.refund_days === 30 && wx.pages?.refund_days === 8 && wx.pages_verified?.refund_days === true, "doc_extract: the model says page 2, the text says 8: returns 8, verified");
+  assert(wx.fields?.method === "telepathy" && wx.pages?.method === null && wx.pages_verified?.method === false, "doc_extract: a value found nowhere keeps its value, page null, not verified");
+  assert(wx.fields?.paid === true && wx.pages?.paid === 2 && wx.pages_verified?.paid === false, "doc_extract: a boolean keeps the model's page, marked not verified");
+  assert(modelCalls().length === 1, "doc_extract: verifying pages costs no extra model call");
   const sent = modelCalls()[0]?.body;
   const schema = sent?.output_config?.format?.schema;
   assert(sent?.model === "claude-haiku-5-5" && sent?.output_config?.effort === "low" && schema?.additionalProperties === false, "doc_extract sends Haiku 5.5, effort low, a closed JSON Schema");

@@ -93,8 +93,9 @@ export class OcrWorker {
     w.on("exit", (code) => fail(new Error(`the OCR worker stopped (exit ${code})`)));
   }
 
-  static start(init: Omit<WorkerInit, "toolsnapOcrWorker">): OcrWorker {
-    const w = new Worker(new URL(WORKER_URL), {
+  /** entry: the worker's script; default this module (tests running the sources point it at the bundle). */
+  static start(init: Omit<WorkerInit, "toolsnapOcrWorker">, entry: string = WORKER_URL): OcrWorker {
+    const w = new Worker(new URL(entry), {
       workerData: { ...init, toolsnapOcrWorker: 1 } satisfies WorkerInit,
       resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
       // The worker's stdout would join the companion's, which carries MCP: send it to stderr instead.

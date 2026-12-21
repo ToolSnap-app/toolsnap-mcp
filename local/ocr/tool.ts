@@ -131,6 +131,8 @@ export interface OcrCallDeps {
   /** Writes the searchable PDF through the companion's output rules and returns the receipt (JSON). */
   writePdf(target: string, data: Uint8Array, overwrite: boolean): Promise<string>;
   engineDir?: string;
+  /** The worker's entry script; default the module itself (see worker.ts). */
+  workerUrl?: string;
   /** Time limits; default ocrLimits(). */
   limits?: OcrLimits;
 }
@@ -170,7 +172,7 @@ export async function runPdfOcr(args: Record<string, unknown>, deps: OcrCallDeps
   // Every page is read in a worker thread that can be stopped (review A1).
   let worker: OcrWorker | null = null;
   const open = async (): Promise<number> => {
-    worker = OcrWorker.start({ dir, langs, pdf });
+    worker = OcrWorker.start({ dir, langs, pdf }, deps.workerUrl);
     return (await worker.request<{ total: number }>({ cmd: "open" }, OPEN_SECONDS * 1000)).total;
   };
   const results: PageResult[] = [];

@@ -13,7 +13,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { PDFiumLibrary } from "@hyzyla/pdfium";
-import { check, done, tmpDir } from "./_support.js";
+import { pathToFileURL } from "node:url";
+import { BUNDLE, check, done, tmpDir } from "./_support.js";
 import { engineDir, engineStatus } from "../ocr/engine.js";
 import { runPdfOcr } from "../ocr/tool.js";
 import { noisePng, png } from "./_ocr-fixtures.js";
@@ -28,6 +29,8 @@ if (mode === "case") {
     await runPdfOcr(
       { path: file, output_path: "copy.pdf", pages, include_text: false },
       {
+        // The worker runs from the built bundle, as in the package (and tsx's hooks do not reach workers on Node 20).
+        workerUrl: pathToFileURL(BUNDLE).href,
         reader: {
           // As the companion's reader: refuses past maxBytes.
           read: async (p, { maxBytes }) => {

@@ -14,7 +14,14 @@ const d4 = readJSONL(path.join(HERE, `results/judged-${ROUND}.jsonl`)).filter((x
 const runs = new Map(readJSONL(path.join(HERE, `results/runs-${ROUND}.jsonl`)).map((r: any) => [`${r.q}|${r.arm}`, r]));
 const d3 = ROUND === "test" ? readJSONL(path.join(HERE, "../doc-index-d3/results/judged-test.jsonl")).filter((x: any) => x.reader === "haiku" && F.d3[x.q] && ["AJ", "D"].includes(x.arm)) : [];
 const d3runs = ROUND === "test" ? new Map(readJSONL(path.join(HERE, "../doc-index-d3/results/runs-test.jsonl")).filter((r: any) => r.reader === "haiku").map((r: any) => [`${r.q}|${r.arm}`, r])) : new Map();
-const rows = [...d4.map((x: any) => ({ ...x, src: "D4" })),
+// Un barrido servido desde la caché (misma pregunta convertida igual que en otro brazo) no costó ni tardó en esa ejecución:
+// se le suma el coste y la pared reales del barrido original, para comparar coste y latencia como si no hubiera caché.
+function real(x: any) {
+  const r: any = runs.get(`${x.q}|${x.arm}`); let usd = x.usd, ms = x.ms;
+  for (const s of r?.sweeps ?? []) if (s.cached) { const f = path.join(HERE, `results/sweep-cache/${s.key}.json`); if (existsSync(f)) { const c = JSON.parse(readFileSync(f, "utf8")); usd += c.jev_usd; ms += c.wall_ms; } }
+  return { usd, ms };
+}
+const rows = [...d4.map((x: any) => ({ ...x, ...real(x), src: "D4" })),
   ...d3.filter((x: any) => !d4.some((y: any) => y.q === x.q && y.arm === x.arm)).map((x: any) => ({ ...x, group: F.d3[x.q].group, usd: x.usd + (x.jev_usd ?? 0), ms: d3runs.get(`${x.q}|${x.arm}`)?.ms ?? null, sweeps: 0, src: "D3" }))];
 
 // Precisión «agrupada» (opcional): secciones citadas fuera del oro y de las dudosas, juzgadas después a ciegas.

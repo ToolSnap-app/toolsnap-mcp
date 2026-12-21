@@ -92,7 +92,8 @@ export interface Env {
   // wrangler secret put ANALYTICS_HASH_SALT
   ANALYTICS_HASH_SALT?: string;
 
-  // Comma-separated EVM addresses whitelisted for free tool access via wallet signature
+  // Comma-separated EVM addresses whitelisted for free tool access via a fresh,
+  // single-use wallet signature (PATH 0.5). Unset in wrangler.jsonc on purpose.
   WHITELISTED_ADDRESSES?: string;
 
   // KV namespace for nonce replay-protection + first-call-free tracking

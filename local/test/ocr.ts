@@ -6,7 +6,7 @@ import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { check, done, initialized, startClient, tmpDir } from "./_support.js";
-import { parsePages, MAX_PAGES_PER_CALL } from "../ocr/tool.js";
+import { parsePages, MAX_PAGES_PER_CALL, ocrLimits, PAGE_SECONDS, CALL_SECONDS, pdfOcrTool, MAX_OUTPUT_PDF_BYTES, MAX_PDF_BYTES } from "../ocr/tool.js";
 import { quarterTurn, rotate, skewAngle, stretch, type Gray } from "../ocr/image.js";
 import { displayToUser, toPageImage } from "../ocr/pdf.js";
 import { engineDir, installEngine, PACKAGES, untar, ENGINE_LAYOUT } from "../ocr/engine.js";
@@ -16,6 +16,16 @@ check(parsePages(undefined, 30).join() === Array.from({ length: MAX_PAGES_PER_CA
 check(parsePages("", 3).join() === "1,2,3", "default on a short document: all of it");
 check(parsePages("3,1-2, 7-8", 10).join() === "1,2,3,7,8", "lists and ranges, sorted and unique");
 check(parsePages("5-99", 7).join() === "5,6,7", "a range past the end stops at the last page");
+
+// --- time limits (review A1)
+check(ocrLimits({}).pageSeconds === PAGE_SECONDS && ocrLimits({}).callSeconds === CALL_SECONDS, `default limits: ${PAGE_SECONDS} s a page, ${CALL_SECONDS} s a call`);
+check(ocrLimits({ TOOLSNAP_OCR_PAGE_SECONDS: "1", TOOLSNAP_OCR_CALL_SECONDS: "99999" }).pageSeconds === 5 && ocrLimits({ TOOLSNAP_OCR_CALL_SECONDS: "99999" }).callSeconds === 600, "limits from the environment stay within 5-600 s");
+check(ocrLimits({ TOOLSNAP_OCR_PAGE_SECONDS: "abc" }).pageSeconds === PAGE_SECONDS, "a limit that is not a number is ignored");
+check(PAGE_SECONDS < CALL_SECONDS, "a page's limit fits inside a call's");
+check(MAX_OUTPUT_PDF_BYTES < MAX_PDF_BYTES, "output_path takes smaller PDFs than reading alone (review M2)");
+const props = (pdfOcrTool.inputSchema as { properties: Record<string, unknown> }).properties;
+check("force_ocr" in props, "force_ocr is offered (review M3)");
+for (const s of ["timeout", "not_processed", "too_large"]) check(pdfOcrTool.description.includes(s), `the description names the ${s} status`);
 for (const bad of ["0", "3-1", "a", "1-", "-2"]) {
   let threw = false;
   try {

@@ -3,6 +3,7 @@
 // files run on this machine; everything else is forwarded to ToolSnap's
 // server with your credentials. --offline: local tools only, no network.
 
+import { isMainThread } from "node:worker_threads";
 import { ocrCli } from "./ocr/engine.js";
 import { createInterface } from "node:readline";
 import { realpath } from "node:fs/promises";
@@ -182,4 +183,5 @@ async function main(): Promise<void> {
   rl.on("close", () => void server.idle().then(() => process.exit(0)));
 }
 
-void main();
+// The same file is the entry of pdf_ocr's worker thread (ocr/worker.ts): there, no server.
+if (isMainThread) void main();

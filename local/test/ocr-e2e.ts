@@ -9,14 +9,15 @@
 // the same image with /Rotate 90 (a page scanned sideways); page 3 is blank.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { cp, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { deflateSync } from "node:zlib";
 import { degrees, PDFDocument, StandardFonts } from "pdf-lib";
 import { PDFiumLibrary } from "@hyzyla/pdfium";
 import { BUNDLE, check, done, initialized, startClient, tmpDir } from "./_support.js";
-import { engineDir, engineStatus } from "../ocr/engine.js";
+import { engineDir, engineStatus, loadEngine } from "../ocr/engine.js";
+import { startTesseract } from "../ocr/ocr.js";
 import { rotate } from "../ocr/image.js";
+import { noisePng, png } from "./_ocr-fixtures.js";
 
 if (process.env.TOOLSNAP_OCR_E2E !== "1") {
   console.log("skipped: set TOOLSNAP_OCR_E2E=1 to run pdf_ocr with its real engine");
@@ -32,6 +33,26 @@ if (!(await engineStatus(engineDir(env))).installed) {
 }
 const st = await engineStatus(engineDir(env));
 check(st.installed && st.langs.join() === "eng,spa", "the engine is installed and verified");
+
+// --- What runs is the bytes that were checked (review M1): a core JS swapped on disk after loadEngine is never executed.
+{
+  const copy = path.join(await tmpDir(), "engine-copy");
+  await cp(engineDir(env), copy, { recursive: true });
+  const loaded = await loadEngine(["eng"], copy);
+  await writeFile(path.join(copy, "tesseract-core-simd-lstm.js"), 'throw new Error("tampered core ran");');
+  let ran = "";
+  try {
+    const t = await startTesseract(loaded, ["eng"]);
+    t.api.End();
+    ran = "the checked core";
+  } catch (e) {
+    ran = String(e);
+  }
+  check(ran === "the checked core", `a core swapped after the check is not run (${ran})`);
+  let refused = false;
+  await loadEngine(["eng"], copy).catch(() => (refused = true));
+  check(refused, "and the next call refuses the swapped file");
+}
 
 // --- the scanned fixture
 const LINES = [
@@ -54,34 +75,6 @@ doc.destroy();
 lib.destroy();
 const tiltedImg = rotate({ width: r.width, height: r.height, px: new Uint8Array(r.data) }, 2);
 
-const crcTable = Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-const crc32 = (b: Uint8Array) => {
-  let c = 0xffffffff;
-  for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-};
-function png(w: number, h: number, px: Uint8Array): Uint8Array {
-  const chunk = (type: string, data: Uint8Array) => {
-    const out = Buffer.alloc(12 + data.length);
-    out.writeUInt32BE(data.length, 0);
-    out.write(type, 4, "ascii");
-    Buffer.from(data).copy(out, 8);
-    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
-    return out;
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0);
-  ihdr.writeUInt32BE(h, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 0; // greyscale
-  const raw = Buffer.alloc((w + 1) * h);
-  for (let y = 0; y < h; y++) Buffer.from(px.subarray(y * w, (y + 1) * w)).copy(raw, y * (w + 1) + 1);
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", new Uint8Array())]);
-}
 const scan = await PDFDocument.create();
 const img = await scan.embedPng(png(tiltedImg.width, tiltedImg.height, tiltedImg.px));
 for (let i = 0; i < 2; i++) {
@@ -127,8 +120,47 @@ check(layer3.trim() === "", "the blank page gets no text");
 
 // Called again on the copy: every page now has text or is blank, nothing is read twice.
 const again = JSON.parse((await c.tool("pdf_ocr", { path: "toolsnap-out/scans/scan-ocr.pdf" })).text);
-check(again.pages.map((p: { status: string }) => p.status).join() === "has_text,has_text,blank", "a second pass skips the pages that already have text");
+check(again.pages.map((p: { status: string }) => p.status).join() === "has_text,has_text,blank", `a second pass skips the pages that already have text (coverage ${again.pages.map((p: { existing_text_coverage?: number }) => p.existing_text_coverage).join(", ")})`);
 const clash = await c.tool("pdf_ocr", { path: "scan.pdf", output_path: "scans/scan-ocr.pdf" });
 check(clash.isError && /already exists/.test(clash.text), "it never overwrites without overwrite: true");
+
+// --- A scan that carries a line of real text (a fax header) is still read (review M3).
+const fax = await PDFDocument.create();
+const faxFont = await fax.embedFont(StandardFonts.Helvetica);
+const faxImg = await fax.embedPng(png(tiltedImg.width, tiltedImg.height, tiltedImg.px));
+const fp = fax.addPage([612, 792]);
+fp.drawImage(faxImg, { x: 0, y: 0, width: 612, height: 792 });
+fp.drawText("FAX FROM +34 900 000 000  21/12/2026 09:14  PAGE 1/1", { x: 40, y: 770, size: 9, font: faxFont });
+await writeFile(path.join(root, "fax.pdf"), await fax.save());
+const faxOut = JSON.parse((await c.tool("pdf_ocr", { path: "fax.pdf" })).text);
+check(faxOut.pages[0].status === "ocr" && String(faxOut.pages[0].text).includes("Alpha Industries"), `a scan with a fax header is read, not skipped (${faxOut.pages[0].status}, coverage ${faxOut.pages[0].existing_text_coverage})`);
+check(faxOut.pages[0].existing_text_chars >= 25, `the header's own text is reported (${faxOut.pages[0].existing_text_chars} chars)`);
+// force_ocr reads a page that has its own full text layer.
+const forced = JSON.parse((await c.tool("pdf_ocr", { path: "toolsnap-out/scans/scan-ocr.pdf", pages: "1", force_ocr: true })).text);
+check(forced.pages[0].status === "ocr" && String(forced.pages[0].text).includes("Alpha Industries"), `force_ocr reads a page that already has text (${forced.pages[0].status})`);
 await c.close();
+
+// --- Time limits (review A1): a page of noise is stopped, the call hands the rest back, and other tools are not held.
+const W = 1700, H = 2200;
+const noise = await PDFDocument.create();
+for (let i = 0; i < 4; i++) noise.addPage([612, 792]).drawImage(await noise.embedPng(noisePng(W, H)), { x: 0, y: 0, width: 612, height: 792 });
+await writeFile(path.join(root, "noise.pdf"), await noise.save());
+const c2 = startClient(["--offline", "--root", root], { env: { ...env, TOOLSNAP_OCR_PAGE_SECONDS: "5", TOOLSNAP_OCR_CALL_SECONDS: "12" } });
+await initialized(c2);
+const tn = Date.now();
+const noisy = c2.tool("pdf_ocr", { path: "noise.pdf" });
+const other = c2.tool("pdf_text_extract", { path: "scan.pdf" }).then((r) => ({ r, at: Date.now() - tn }));
+const nres = await noisy;
+const nsec = (Date.now() - tn) / 1000;
+check(!nres.isError, `the noise call answers (${nres.isError ? nres.text : "ok"})`);
+const nout = JSON.parse(nres.text);
+const nst = nout.pages.map((p: { status: string }) => p.status).join();
+console.log(`noise: ${nst} in ${nsec.toFixed(1)} s; next_pages ${nout.next_pages}`);
+check(nout.pages[0].status === "timeout" && !nout.pages[0].text, "a noise page is stopped at the page limit, with no text");
+check(nout.pages.some((p: { status: string }) => p.status === "not_processed") && /^\d/.test(String(nout.next_pages)), "the pages the call had no time for are not_processed and in next_pages");
+check(nout.pages.every((p: { status: string; text?: string }) => !p.text), "no text is invented for any of them");
+check(nsec < 20, `the call ends near its 12 s budget (${nsec.toFixed(1)} s), not after minutes`);
+const o = await other;
+check(!o.r.isError && o.at < 25_000, `another local tool sent meanwhile answers right after (${(o.at / 1000).toFixed(1)} s)`);
+await c2.close();
 done();

@@ -189,7 +189,7 @@ needs and `npx -y toolsnap@latest`.
 
 ### OCR of scanned PDFs (`pdf_ocr`)
 
-Tesseract 5 and PDFium, both in WebAssembly, run in the companion's own process: no native code, the same on macOS, Linux and Windows, and the document never leaves the machine. English and Spanish.
+Tesseract 5 and PDFium, both in WebAssembly, run in a worker thread of the companion, one per call: no native code, the same on macOS, Linux and Windows, and the document never leaves the machine. English and Spanish.
 
 **The engine is an optional download that you run yourself, once:**
 
@@ -198,18 +198,20 @@ Tesseract 5 and PDFium, both in WebAssembly, run in the companion's own process:
     npx -y toolsnap ocr status             # what is installed, every file checked
     npx -y toolsnap ocr remove
 
-It is never downloaded when the package is installed, and never by a tool call: without it, `pdf_ocr` answers with the command above. `ocr install` takes four npm tarballs at pinned versions from `registry.npmjs.org` (`tesseract.js-core@7.0.0`, `@hyzyla/pdfium@3.0.1`, `@tesseract.js-data/eng@1.0.0`, `@tesseract.js-data/spa@1.0.0`; about 47 MB downloaded), checks each one against its sha512 integrity and every file it keeps against a sha256 fixed in the code, and keeps about 13 MB: the Tesseract core (`tesseract-core-simd-lstm.js` and `.wasm`), `pdfium.wasm`, the `tessdata_best_int` language models and their licences. The hashes are checked again on every call. After that, `pdf_ocr` uses no network.
+It is never downloaded when the package is installed, and never by a tool call: without it, `pdf_ocr` answers with the command above. `ocr install` takes four npm tarballs at pinned versions from `registry.npmjs.org` (`tesseract.js-core@7.0.0`, `@hyzyla/pdfium@3.0.1`, `@tesseract.js-data/eng@1.0.0`, `@tesseract.js-data/spa@1.0.0`; about 47 MB downloaded), checks each one against its sha512 integrity and every file it keeps against a sha256 fixed in the code, and keeps about 13 MB: the Tesseract core (`tesseract-core-simd-lstm.js` and `.wasm`), `pdfium.wasm`, the `tessdata_best_int` language models and their licences. The hashes are checked again on every call, and what runs is the bytes that were checked (the files are not read a second time). After that, `pdf_ocr` uses no network.
 
 Where it is kept: `TOOLSNAP_OCR_DIR` if set, otherwise `~/Library/Caches/toolsnap/ocr/v1` (macOS), `%LOCALAPPDATA%\toolsnap\ocr\v1` (Windows), `$XDG_CACHE_HOME/toolsnap/ocr/v1` or `~/.cache/toolsnap/ocr/v1` (Linux). Deleting the folder removes it.
 
 What it does with a page:
 
-- Pages that already have text are skipped (`has_text`): use `pdf_text_extract` or `doc_read`. Nearly empty pages are `blank`.
+- Pages whose own text covers them are skipped (`has_text`): use `pdf_text_extract` or `doc_read`. A scan that carries only a line of text (a fax header, a scanner stamp, a Bates number) is still read: the decision compares the page's text with the ink on the page, and the answer gives `existing_text_chars` and `existing_text_coverage`. `force_ocr: true` reads every page, for a bad earlier OCR layer. Nearly empty pages are `blank`.
 - The page is rendered at 300 dpi, cleaned up (speckle, grey background, a tilt of up to 6°), read with automatic layout (columns), and read again turned by 90, 180 and 270° when it reads badly, for a page scanned sideways or upside down.
 - A page whose mean confidence is under 50 is returned as `illegible`, **with no text**, rather than as guessed text. Every other page comes back as `ocr` with its confidence (0 to 100).
-- At most 10 pages per call, about 3 to 4 seconds each on a recent laptop (a page that reads badly can take 15 to 25 seconds, because of the extra turns). Pass `pages` (`"11-20"`) and follow `next_pages`. The answer carries at most 60,000 characters of text; `include_text: false` returns only statuses.
-- With `output_path` (a `.pdf` name in the output folder), it writes a copy of the **whole** document with an invisible text layer on the pages read in this call: the original pages are kept as they are, and each word is placed over the printed word, so search and selection work. The original file is never modified. To cover more than 10 pages, call again with the written copy as `path` and the next pages.
-- Measured on 28 test pages (HALLAZGOS of the project, «Fase OCR»): 98 % of the words found on clean printed pages, 97 % on degraded ones, 94 % on real English typewritten and book pages; handwriting is not supported (it comes back as `illegible`). A memory peak of about 350 MB per call.
+- At most 10 pages per call, about 3 to 4 seconds each on a recent laptop (a page that reads badly can take 15 to 25 seconds, because of the extra turns). Pass `pages` (`"11-20"`) and follow `next_pages`.
+- Time limits: a page not read in 30 seconds is stopped (the worker is terminated, mid-page) and comes back as `timeout`, with no text; after 90 seconds a call stops starting pages, and the rest come back as `not_processed` and in `next_pages`. Other local tools wait while `pdf_ocr` runs, so this is also the longest they wait. `TOOLSNAP_OCR_PAGE_SECONDS` and `TOOLSNAP_OCR_CALL_SECONDS` change the limits (5 to 600 s).
+- Size limits, checked before anything parses the file: PDFs up to 100 MB, and up to 50 MB and 2,000 pages with `output_path`. A page with an embedded image over 150 megapixels is not decoded (`too_large`). A PDF that crashes the engine or runs it out of memory ends only the worker: the page comes back as `failed`. The answer carries at most 60,000 characters of text; `include_text: false` returns only statuses.
+- With `output_path` (a `.pdf` name in the output folder), it writes a copy of the **whole** document with an invisible text layer on the pages read in this call: the original pages are kept as they are, and each word is placed over the printed word, so search and selection work. The original file is never modified. To cover more than 10 pages, call again with the written copy as `path` and the next pages. If the copy cannot be made (an encrypted PDF, a damaged one where PDFium and pdf-lib disagree on the pages), the text read is still returned, with `searchable_pdf_error`.
+- Measured on 28 test pages (HALLAZGOS of the project, «Fase OCR»): 98 % of the words found on clean printed pages, 97 % on degraded ones, 94 % on real English typewritten and book pages; handwriting is not supported (it comes back as `illegible`). Memory peak, measured by `local/test/ocr-memory.ts` (it runs in the CI): about 420 MB for 10 pages with `output_path`, about 600 MB for a 44 MB PDF with `output_path`.
 
 ## Where it may read
 

@@ -29,11 +29,15 @@ jobs:
       - run: npm ci
       - name: Build the bundle and run the companion's tests
         run: npm run test:local
-      - name: pdf_ocr end to end with its real engine (downloads it; one Node version per system)
-        if: matrix.node == 22
+      - name: pdf_ocr end to end with its real engine, and its memory peak (downloads it; Node 22 on every system, plus Node 20 on Linux)
+        if: matrix.node == 22 || (matrix.node == 20 && runner.os == 'Linux')
         env:
           TOOLSNAP_OCR_E2E: "1"
-        run: node --import tsx local/test/ocr-e2e.ts
+          TOOLSNAP_OCR_DIR: ${{ runner.temp }}/ocr-engine
+        shell: bash
+        run: |
+          node --import tsx local/test/ocr-e2e.ts
+          node --import tsx local/test/ocr-memory.ts
       - name: Versions agree (package.json, version.ts, server.json)
         run: node local/version-check.mjs
       - name: The bundle answers initialize and tools/list

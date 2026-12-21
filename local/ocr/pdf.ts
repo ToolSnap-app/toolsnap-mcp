@@ -83,8 +83,12 @@ function encodable(font: PDFFont, text: string): string {
 }
 
 /** Adds the invisible text layers and returns the new PDF. The input bytes are not modified. */
-export async function addTextLayers(original: Uint8Array, layers: OcrPageLayer[]): Promise<Uint8Array> {
+export async function addTextLayers(original: Uint8Array, layers: OcrPageLayer[], expectedPages?: number): Promise<Uint8Array> {
   const doc = await PDFDocument.load(original, { updateMetadata: false });
+  // PDFium repairs broken files and pdf-lib does not: if they disagree on the pages, a layer could land on the wrong one.
+  if (expectedPages !== undefined && doc.getPageCount() !== expectedPages) {
+    throw new Error(`PDFium reads ${expectedPages} pages and pdf-lib ${doc.getPageCount()} in this damaged PDF, so the text could land on the wrong page`);
+  }
   const font = await doc.embedFont(StandardFonts.Helvetica);
   for (const layer of layers) {
     if (!layer.words.length) continue;

@@ -1,13 +1,16 @@
-// pdf_ocr: recognises the pages of a PDF, one at a time, in this process.
-// PDFium (WebAssembly) renders a page in grey, the clean-up of image.ts runs,
-// Tesseract (WebAssembly, LSTM, automatic layout) reads it, and the page's
-// image is dropped before the next one. Both WebAssembly instances live only
-// for the call: their memory cannot shrink, so a fresh instance per call is
-// what gives it back. Everything Tesseract prints goes to stderr, never to
-// stdout, which carries the MCP protocol.
+// pdf_ocr: recognises one page of a PDF at a time. This module runs inside
+// the OCR worker (worker.ts), never on the companion's main thread: the worker
+// can be terminated mid-page when a page takes too long (review A1), and its
+// memory (two WebAssembly instances, pdf-lib) goes away with it.
+// PDFium renders a page in grey, the clean-up of image.ts runs, Tesseract
+// (LSTM, automatic layout) reads it, and the page's image is dropped before
+// the next one. Everything Tesseract prints goes to stderr, never to stdout,
+// which carries the MCP protocol.
 
 import { createRequire } from "node:module";
-import { PDFiumLibrary } from "@hyzyla/pdfium";
+import vm from "node:vm";
+import path from "node:path";
+import type { PDFiumDocument } from "@hyzyla/pdfium";
 import type { LoadedEngine, Lang } from "./engine.js";
 import { inkRatio, prepare, quarterTurn, toGray, toPgm, type Gray } from "./image.js";
 import type { OcrPageLayer, OcrWord } from "./pdf.js";
@@ -17,12 +20,38 @@ export const RENDER_DPI = 300;
 export const MAX_SIDE_PX = 4_200;
 /** A page whose mean word confidence is below this is returned as illegible, with no text (FASE-OCR, tabla 2). */
 export const MIN_PAGE_CONFIDENCE = 50;
+/** Words under this confidence are counted per page (low_confidence_words). */
+export const LOW_WORD_CONFIDENCE = 30;
 /** Under this share of dark pixels the page is blank and not read. */
 export const BLANK_INK = 0.002;
-/** A page with at least this much text of its own already has a text layer and is not read. */
+/** Under this many characters of its own a page counts as having no text layer. */
 export const HAS_TEXT_CHARS = 25;
+/**
+ * A page with an image of at least this many pixels per square point (one
+ * pixel per point is a 72 dpi page-sized picture) is a candidate scan, even
+ * if it carries some text: a fax header, a scanner stamp, a Bates number.
+ */
+export const SCAN_IMAGE_PX_PER_PT2 = 1;
+/**
+ * Dark pixels per character of printed text at RENDER_DPI. Measured on
+ * Helvetica, Times and Courier from 9 to 24 points: 107 to 1,082, growing
+ * with the square of the size; 250 is about 12-point Helvetica. Used only to
+ * estimate how much of a page's ink its own text accounts for.
+ */
+export const INK_PX_PER_CHAR = 250;
+/**
+ * If a scan's own text explains less than this share of its ink, the page is
+ * read with OCR (review M3). A fax header over a full page of text comes out
+ * near 0.01-0.03, and 0.09 over the five short lines of the e2e fixture; a
+ * page that carries its own full OCR layer, about 0.6 (the same fixture once
+ * read). Erring low would skip a page nobody read; erring high only reads a
+ * page twice, so the line sits nearer the second.
+ */
+export const MIN_TEXT_COVERAGE = 0.25;
+/** An embedded image larger than this is not decoded (review M2): the page is returned as too_large. */
+export const MAX_IMAGE_PIXELS = 150_000_000;
 
-export type PageStatus = "ocr" | "illegible" | "blank" | "has_text";
+export type PageStatus = "ocr" | "illegible" | "blank" | "has_text" | "too_large" | "timeout" | "failed" | "not_processed";
 
 export interface PageResult {
   page: number;
@@ -31,6 +60,12 @@ export interface PageResult {
   confidence?: number;
   /** Degrees of tilt removed before reading. */
   skew?: number;
+  /** Characters of text the page already had, when it had some. */
+  existingChars?: number;
+  /** Share of the page's ink its own text accounts for (estimate), when the page carries a scan and some text. */
+  textCoverage?: number;
+  lowConfidenceWords?: number;
+  error?: string;
   text: string;
   layer?: OcrPageLayer;
   seconds: number;
@@ -52,8 +87,25 @@ interface TessModule {
   FS: { writeFile(p: string, d: Uint8Array): void; unlink(p: string): void };
 }
 
-async function startTesseract(engine: LoadedEngine, langs: Lang[]): Promise<{ api: TessApi; mod: TessModule }> {
-  const factory = createRequire(engine.coreJsPath)(engine.coreJsPath) as (o: Record<string, unknown>) => Promise<TessModule>;
+/**
+ * Compiles the core JS from the bytes loadEngine hashed (review M1): the file
+ * on disk is never read again, so replacing it after the check changes
+ * nothing that runs. Its require() resolves next to its own path, as before.
+ */
+function coreFactory(engine: LoadedEngine): (o: Record<string, unknown>) => Promise<TessModule> {
+  const code = new TextDecoder().decode(engine.coreJs);
+  const fn = vm.compileFunction(code, ["exports", "require", "module", "__filename", "__dirname"], { filename: engine.coreJsPath });
+  const module = { exports: {} as unknown };
+  fn.call(module.exports, module.exports, createRequire(engine.coreJsPath), module, engine.coreJsPath, path.dirname(engine.coreJsPath));
+  const f = module.exports as unknown;
+  if (typeof f !== "function") throw new Error("The OCR engine's core did not load (unexpected module shape).");
+  return f as (o: Record<string, unknown>) => Promise<TessModule>;
+}
+
+export type Tess = { api: TessApi; mod: TessModule };
+
+export async function startTesseract(engine: LoadedEngine, langs: Lang[]): Promise<Tess> {
+  const factory = coreFactory(engine);
   const toErr = (...a: unknown[]) => void process.stderr.write(`[toolsnap ocr] ${a.join(" ")}\n`);
   const mod = await factory({ wasmBinary: engine.coreWasm, print: () => {}, printErr: (s: string) => (/Estimating resolution|Line cannot|too small to scale|Detected [0-9]+ diacritics/.test(s) ? undefined : toErr(s)) });
   for (const l of langs) mod.FS.writeFile(`${l}.traineddata`, engine.traineddata.get(l)!);
@@ -89,7 +141,7 @@ interface Reading {
 }
 
 /** One Tesseract pass on an image: automatic layout, then one block if that found next to nothing. */
-function readImage(tess: { api: TessApi; mod: TessModule }, image: Gray, n: number): Reading {
+function readImage(tess: Tess, image: Gray, n: number): Reading {
   const { api, mod } = tess;
   mod.FS.writeFile("/input", toPgm(image));
   try {
@@ -116,106 +168,102 @@ function readImage(tess: { api: TessApi; mod: TessModule }, image: Gray, n: numb
   }
 }
 
-export interface OcrRunOptions {
-  pdf: Uint8Array;
-  pages: number[];
-  langs: Lang[];
-  engine: LoadedEngine;
-}
-
-/** The document's page count, with PDFium, without reading any page. */
-export async function pageCount(engine: LoadedEngine, pdf: Uint8Array): Promise<number> {
-  const lib = await PDFiumLibrary.init({ wasmBinary: engine.pdfiumWasm });
-  try {
-    const doc = await lib.loadDocument(pdf);
+/** Pixel sizes of the page's images, without decoding them. Exported for tests. */
+export async function imageSizes(page: ReturnType<PDFiumDocument["getPage"]>): Promise<{ width: number; height: number }[]> {
+  const out: { width: number; height: number }[] = [];
+  for (const o of page.objects()) {
+    if (o.type !== "image") continue;
     try {
-      return doc.getPageCount();
-    } finally {
-      doc.destroy();
-    }
-  } finally {
-    lib.destroy();
-  }
-}
-
-export async function recognisePages(opts: OcrRunOptions): Promise<PageResult[]> {
-  const lib = await PDFiumLibrary.init({ wasmBinary: opts.engine.pdfiumWasm });
-  let tess: { api: TessApi; mod: TessModule } | null = null;
-  const results: PageResult[] = [];
-  try {
-    const doc = await lib.loadDocument(opts.pdf).catch((e: unknown) => {
-      throw new Error(`PDFium could not open this PDF (${e instanceof Error ? e.message : String(e)}). Encrypted PDFs are not supported.`);
-    });
-    try {
-      for (const n of opts.pages) {
-        const t0 = performance.now();
-        const page = doc.getPage(n - 1);
-        let gray;
-        let scale;
-        try {
-          if (page.getText().replace(/\s+/g, "").length >= HAS_TEXT_CHARS) {
-            results.push({ page: n, status: "has_text", text: "", seconds: 0 });
-            continue;
-          }
-          const { originalWidth, originalHeight } = page.getOriginalSize();
-          scale = Math.min(RENDER_DPI / 72, MAX_SIDE_PX / Math.max(originalWidth, originalHeight, 1));
-          const r = await page.render({ scale, colorSpace: "Gray", render: async (o) => o.data });
-          gray = { width: r.width, height: r.height, px: new Uint8Array(r.data) };
-          if (gray.px.length === r.width * r.height * 4) gray = toGray(gray.px, r.width, r.height);
-        } finally {
-          page.close();
-        }
-        if (inkRatio(gray) < BLANK_INK) {
-          results.push({ page: n, status: "blank", text: "", seconds: (performance.now() - t0) / 1000 });
-          continue;
-        }
-        const { image, skew } = prepare(gray);
-        gray = null as never;
-        tess ??= await startTesseract(opts.engine, opts.langs);
-        // Read once; a page that reads badly may be sideways or upside down: try the other three quarter turns.
-        let best = readImage(tess, image, n);
-        let quarter = 0;
-        if (best.confidence < ORIENTATION_RETRY_BELOW) {
-          let turned: Gray = image;
-          for (let k = 1; k <= 3; k++) {
-            turned = quarterTurn(turned);
-            const r = readImage(tess, turned, n);
-            if (r.confidence > best.confidence + 10 && r.words.length >= Math.min(10, best.words.length)) {
-              best = r;
-              quarter = k;
-            }
-          }
-        }
-        const { text, words, confidence } = best;
-        const seconds = (performance.now() - t0) / 1000;
-        if (!words.length || confidence < MIN_PAGE_CONFIDENCE) {
-          results.push({ page: n, status: "illegible", confidence, skew, text: "", seconds });
-          continue;
-        }
-        const ocrWords: OcrWord[] = words.filter((w) => w.text.trim()).map((w) => ({ text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 }));
-        results.push({
-          page: n,
-          status: "ocr",
-          confidence,
-          skew,
-          text: text.replace(/\n{3,}/g, "\n\n").trim(),
-          layer: { page: n, words: ocrWords, scale: scale!, width: image.width, height: image.height, skew, quarter },
-          seconds,
-        });
-        // Let the event loop breathe between pages (pings, other messages).
-        await new Promise((r) => setImmediate(r));
-      }
-    } finally {
-      doc.destroy();
-    }
-  } finally {
-    try {
-      tess?.api.End();
+      // getImageDataRaw copies the still-compressed stream and reads the pixel size; nothing is decoded.
+      const raw = await o.getImageDataRaw();
+      out.push({ width: raw.width, height: raw.height });
     } catch {
-      /* already gone */
+      /* an image PDFium cannot describe is left to the renderer */
     }
-    tess = null;
-    lib.destroy();
   }
-  return results;
+  return out;
+}
+
+export interface PageOptions {
+  /** Read the page with OCR even if it has a text layer of its own. */
+  force: boolean;
+}
+
+/**
+ * Reads page n (1-based). Tesseract is started on the first page that needs it
+ * and kept in *tess for the next ones.
+ */
+export async function recognisePage(doc: PDFiumDocument, n: number, engine: LoadedEngine, langs: Lang[], tess: { current: Tess | null }, opts: PageOptions): Promise<PageResult> {
+  const t0 = performance.now();
+  const secs = () => (performance.now() - t0) / 1000;
+  const page = doc.getPage(n - 1);
+  let gray: Gray;
+  let scale: number;
+  let existingChars = 0;
+  let scanLike = false;
+  try {
+    const { originalWidth, originalHeight } = page.getOriginalSize();
+    const sizes = await imageSizes(page);
+    const biggest = sizes.reduce((m, s) => Math.max(m, s.width * s.height), 0);
+    if (biggest > MAX_IMAGE_PIXELS) {
+      return { page: n, status: "too_large", error: `an embedded image of ${(biggest / 1e6).toFixed(0)} megapixels is over the ${MAX_IMAGE_PIXELS / 1e6} megapixel limit`, text: "", seconds: secs() };
+    }
+    existingChars = page.getText().replace(/\s+/g, "").length;
+    scanLike = biggest >= SCAN_IMAGE_PX_PER_PT2 * originalWidth * originalHeight;
+    // A page with text of its own and no page-sized picture is a born-digital page: nothing to read.
+    if (!opts.force && existingChars >= HAS_TEXT_CHARS && !scanLike) return { page: n, status: "has_text", existingChars, text: "", seconds: 0 };
+    scale = Math.min(RENDER_DPI / 72, MAX_SIDE_PX / Math.max(originalWidth, originalHeight, 1));
+    const r = await page.render({ scale, colorSpace: "Gray", render: async (o) => o.data });
+    gray = { width: r.width, height: r.height, px: new Uint8Array(r.data) };
+    if (gray.px.length === r.width * r.height * 4) gray = toGray(gray.px, r.width, r.height);
+  } finally {
+    page.close();
+  }
+  const ink = inkRatio(gray);
+  if (ink < BLANK_INK) {
+    return existingChars >= HAS_TEXT_CHARS ? { page: n, status: "has_text", existingChars, text: "", seconds: secs() } : { page: n, status: "blank", text: "", seconds: secs() };
+  }
+  let textCoverage: number | undefined;
+  if (!opts.force && existingChars >= HAS_TEXT_CHARS) {
+    // A scan that carries some text: does that text account for the ink on the page?
+    const inkPx = ink * gray.width * gray.height * (RENDER_DPI / 72 / scale) ** 2;
+    textCoverage = Math.round(Math.min(1, (existingChars * INK_PX_PER_CHAR) / inkPx) * 100) / 100;
+    if (textCoverage >= MIN_TEXT_COVERAGE) return { page: n, status: "has_text", existingChars, textCoverage, text: "", seconds: secs() };
+  }
+  const { image, skew } = prepare(gray);
+  gray = null as never;
+  tess.current ??= await startTesseract(engine, langs);
+  // Read once; a page that reads badly may be sideways or upside down: try the other three quarter turns.
+  let best = readImage(tess.current, image, n);
+  let quarter = 0;
+  if (best.confidence < ORIENTATION_RETRY_BELOW) {
+    let turned: Gray = image;
+    for (let k = 1; k <= 3; k++) {
+      turned = quarterTurn(turned);
+      const r = readImage(tess.current, turned, n);
+      if (r.confidence > best.confidence + 10 && r.words.length >= Math.min(10, best.words.length)) {
+        best = r;
+        quarter = k;
+      }
+    }
+  }
+  const { text, words, confidence } = best;
+  const extra = { ...(existingChars ? { existingChars } : {}), ...(textCoverage !== undefined ? { textCoverage } : {}) };
+  if (!words.length || confidence < MIN_PAGE_CONFIDENCE) {
+    // The page's own text is still there: say so rather than call the page illegible.
+    if (existingChars >= HAS_TEXT_CHARS) return { page: n, status: "has_text", ...extra, confidence, skew, text: "", seconds: secs() };
+    return { page: n, status: "illegible", confidence, skew, text: "", seconds: secs() };
+  }
+  const ocrWords: OcrWord[] = words.map((w) => ({ text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 }));
+  return {
+    page: n,
+    status: "ocr",
+    confidence,
+    skew,
+    ...extra,
+    lowConfidenceWords: words.filter((w) => w.confidence < LOW_WORD_CONFIDENCE).length,
+    text: text.replace(/\n{3,}/g, "\n\n").trim(),
+    layer: { page: n, words: ocrWords, scale: scale!, width: image.width, height: image.height, skew, quarter },
+    seconds: secs(),
+  };
 }

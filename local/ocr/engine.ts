@@ -135,6 +135,31 @@ export function untar(tar: Uint8Array): Map<string, Uint8Array> {
   return out;
 }
 
+const MAX_TARBALL_BYTES = 40_000_000;
+
+/** Reads a response body, stopping as soon as it passes max bytes. */
+async function readCapped(res: Response, max: number, what: string): Promise<Uint8Array> {
+  if (!res.body) return new Uint8Array(await res.arrayBuffer());
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+    n += chunk.byteLength;
+    if (n > max) throw new Error(`${what}: the download passed ${max} bytes. Nothing was installed.`);
+    parts.push(chunk);
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const c of parts) (out.set(c, o), (o += c.byteLength));
+  return out;
+}
+
+/** Writes through a fresh temporary name and a rename, so a link planted at dest is replaced, never followed. */
+async function writeAtomic(dest: string, data: string | Uint8Array): Promise<void> {
+  const tmp = `${dest}.${randomBytes(4).toString("hex")}.tmp`;
+  await writeFile(tmp, data, { mode: 0o644, flag: "wx" });
+  await rename(tmp, dest);
+}
+
 export interface InstallOptions {
   langs: Lang[];
   dir?: string;
@@ -153,8 +178,10 @@ export async function installEngine(opts: InstallOptions): Promise<{ dir: string
     log(`Downloading ${p.name}@${p.version} (${(p.tarballBytes / 1e6).toFixed(1)} MB) from registry.npmjs.org`);
     const res = await doFetch(p.url, { redirect: "error" });
     if (!res.ok) throw new Error(`Download of ${p.name}@${p.version} failed: HTTP ${res.status}.`);
-    const tgz = new Uint8Array(await res.arrayBuffer());
-    if (tgz.byteLength > 40_000_000) throw new Error(`${p.name}@${p.version}: unexpected size ${tgz.byteLength}.`);
+    // Refuse an oversized answer before reading it (the integrity check would catch it, but only after the download).
+    const declared = Number(res.headers.get("content-length") ?? "0");
+    if (declared > MAX_TARBALL_BYTES) throw new Error(`${p.name}@${p.version}: unexpected size ${declared}. Nothing was installed.`);
+    const tgz = await readCapped(res, MAX_TARBALL_BYTES, `${p.name}@${p.version}`);
     const got = `sha512-${createHash("sha512").update(tgz).digest("base64")}`;
     if (got !== p.integrity) throw new Error(`${p.name}@${p.version}: integrity check failed (the download is not the pinned package). Nothing was installed.`);
     const files = untar(gunzipSync(tgz));
@@ -168,10 +195,7 @@ export async function installEngine(opts: InstallOptions): Promise<{ dir: string
   await mkdir(path.join(dir, "licenses"), { recursive: true });
   let bytes = 0;
   for (const { file, data } of staged) {
-    const dest = path.join(dir, file.to);
-    const tmp = `${dest}.${randomBytes(4).toString("hex")}.tmp`;
-    await writeFile(tmp, data, { mode: 0o644 });
-    await rename(tmp, dest);
+    await writeAtomic(path.join(dir, file.to), data);
     bytes += data.byteLength;
   }
   const notice = [
@@ -184,8 +208,8 @@ export async function installEngine(opts: InstallOptions): Promise<{ dir: string
     "",
     `Remove them with: npx -y toolsnap ocr remove   (or delete this folder: ${dir})`,
   ].join("\n");
-  await writeFile(path.join(dir, "NOTICE.txt"), notice + "\n");
-  await writeFile(path.join(dir, "installed.json"), JSON.stringify({ layout: ENGINE_LAYOUT, langs: installedLangsFrom(staged.map((s) => s.file.to)), at: new Date().toISOString() }, null, 1));
+  await writeAtomic(path.join(dir, "NOTICE.txt"), notice + "\n");
+  await writeAtomic(path.join(dir, "installed.json"), JSON.stringify({ layout: ENGINE_LAYOUT, langs: installedLangsFrom(staged.map((s) => s.file.to)), at: new Date().toISOString() }, null, 1));
   return { dir, bytes };
 }
 
@@ -221,7 +245,13 @@ export async function engineStatus(dir = engineDir()): Promise<EngineStatus> {
 
 export interface LoadedEngine {
   dir: string;
+  /** Where the core JS lives, only to name it in stack traces and resolve its require(). */
   coreJsPath: string;
+  /**
+   * The core JS exactly as hashed. It is compiled from these bytes, never read
+   * again from disk, so a file swapped after the check is never run (review M1).
+   */
+  coreJs: Uint8Array;
   coreWasm: Uint8Array;
   pdfiumWasm: Uint8Array;
   /** Uncompressed traineddata per language. */
@@ -238,11 +268,11 @@ export async function loadEngine(langs: Lang[], dir = engineDir()): Promise<Load
     return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   };
   const coreWasm = await read("core", "tesseract-core-simd-lstm.wasm");
-  await read("core", "tesseract-core-simd-lstm.js");
+  const coreJs = await read("core", "tesseract-core-simd-lstm.js");
   const pdfiumWasm = await read("pdfium", "pdfium.wasm");
   const traineddata = new Map<Lang, Uint8Array>();
   for (const l of langs) traineddata.set(l, gunzipSync(await read(l, `${l}.traineddata.gz`)));
-  return { dir, coreJsPath: path.join(dir, "tesseract-core-simd-lstm.js"), coreWasm, pdfiumWasm, traineddata };
+  return { dir, coreJsPath: path.join(dir, "tesseract-core-simd-lstm.js"), coreJs, coreWasm, pdfiumWasm, traineddata };
 }
 
 function missingLine(dir: string, lang?: Lang): string {

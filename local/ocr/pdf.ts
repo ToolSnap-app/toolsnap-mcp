@@ -1,0 +1,127 @@
+// pdf_ocr: the searchable PDF. The original pages stay exactly as they are;
+// on each recognised page every word is written in Helvetica with text render
+// mode 3 (invisible), sized and stretched to cover the printed word, so
+// search and selection land on it (49 of 50 words in the OCR phase test).
+//
+// Word boxes come in the pixels of the cleaned-up image (deskewed by
+// `skew` degrees, `scale` pixels per point). They are mapped back through the
+// inverse rotation, then from the page as displayed to PDF user space, which
+// handles /Rotate and a CropBox that does not start at 0,0.
+
+import { PDFDocument, PDFNumber, PDFOperator, StandardFonts, beginText, endText, popGraphicsState, pushGraphicsState, setFontAndSize, setTextRenderingMode, showText, TextRenderingMode, type PDFFont } from "pdf-lib";
+
+export interface OcrWord {
+  text: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface OcrPageLayer {
+  /** 1-based page number. */
+  page: number;
+  words: OcrWord[];
+  /** Pixels per point of the image the boxes refer to. */
+  scale: number;
+  /** Size of the deskewed image (before any quarter turn) in pixels: the page as rendered. */
+  width: number;
+  height: number;
+  /** Degrees the image was rotated by before recognition (image = rotate(page image, -skew)). */
+  skew: number;
+  /** Quarter turns clockwise applied after deskewing, for a page scanned sideways or upside down (0-3). */
+  quarter?: number;
+}
+
+/**
+ * From a point (or, with translate false, a direction) in the image Tesseract read
+ * back to the rendered page image: undo the quarter turns, then the deskew.
+ * Exported for tests.
+ */
+export function toPageImage(layer: Pick<OcrPageLayer, "width" | "height" | "skew" | "quarter">, x: number, y: number, translate = true): [number, number] {
+  // Each quarter turn made a (W×H) image into (H×W); undo them one by one.
+  let w = (layer.quarter ?? 0) % 2 ? layer.height : layer.width;
+  for (let k = 0; k < (layer.quarter ?? 0) % 4; k++) {
+    // cur is w wide; prev point = (y, w - x) for points, (y, -x) for directions.
+    [x, y] = translate ? [y, w - x] : [y, -x];
+    w = w === layer.width ? layer.height : layer.width;
+  }
+  const t = (-layer.skew * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
+  const cx = translate ? layer.width / 2 : 0, cy = translate ? layer.height / 2 : 0;
+  return [c * (x - cx) + s * (y - cy) + cx, -s * (x - cx) + c * (y - cy) + cy];
+}
+
+type M = [number, number, number, number, number, number];
+const mul = (a: M, b: M): M => [
+  a[0] * b[0] + a[2] * b[1],
+  a[1] * b[0] + a[3] * b[1],
+  a[0] * b[2] + a[2] * b[3],
+  a[1] * b[2] + a[3] * b[3],
+  a[0] * b[4] + a[2] * b[5] + a[4],
+  a[1] * b[4] + a[3] * b[5] + a[5],
+];
+
+/** From the page as displayed (points, origin bottom-left) to PDF user space. Exported for tests. */
+export function displayToUser(rotation: number, box: { x: number; y: number; width: number; height: number }): M {
+  const { x, y, width: w, height: h } = box;
+  switch (((rotation % 360) + 360) % 360) {
+    case 90:
+      return [0, 1, -1, 0, x + w, y];
+    case 180:
+      return [-1, 0, 0, -1, x + w, y + h];
+    case 270:
+      return [0, -1, 1, 0, x, y + h];
+    default:
+      return [1, 0, 0, 1, x, y];
+  }
+}
+
+/** Characters Helvetica (WinAnsi) can show; anything else becomes "?" so the word keeps its length. */
+function encodable(font: PDFFont, text: string): string {
+  const ok = new Set(font.getCharacterSet());
+  return [...text].map((ch) => (ok.has(ch.codePointAt(0)!) ? ch : "?")).join("");
+}
+
+/** Adds the invisible text layers and returns the new PDF. The input bytes are not modified. */
+export async function addTextLayers(original: Uint8Array, layers: OcrPageLayer[]): Promise<Uint8Array> {
+  const doc = await PDFDocument.load(original, { updateMetadata: false });
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (const layer of layers) {
+    if (!layer.words.length) continue;
+    const page = doc.getPage(layer.page - 1);
+    const rot = page.getRotation().angle;
+    const crop = page.getCropBox();
+    const toUser = displayToUser(rot, crop);
+    // Displayed page height in points, from the rendered image.
+    const dispH = layer.height / layer.scale;
+    const fontName = page.node.newFontDictionary("FOcr", font.ref);
+    const ops: PDFOperator[] = [pushGraphicsState(), beginText(), setTextRenderingMode(TextRenderingMode.Invisible)];
+    for (const w of layer.words) {
+      const text = encodable(font, w.text.trim());
+      const hPx = w.y1 - w.y0, wPx = w.x1 - w.x0;
+      if (!text || hPx <= 0 || wPx <= 0) continue;
+      // Baseline start and reading direction in the image Tesseract read, back to the page image.
+      const [sx, sy] = toPageImage(layer, w.x0, w.y1 - 0.2 * hPx);
+      const [vx, vy] = toPageImage(layer, 1, 0, false);
+      // To displayed points (origin bottom-left, y up).
+      const xd = sx / layer.scale, yd = dispH - sy / layer.scale;
+      const c = vx, s = -vy;
+      const size = Math.max(1, (hPx / layer.scale) * 0.95);
+      const natural = font.widthOfTextAtSize(text, size);
+      const hscale = natural > 0 ? (100 * (wPx / layer.scale)) / natural : 100;
+      const tm = mul(toUser, [c, s, -s, c, xd, yd]);
+      ops.push(
+        setFontAndSize(fontName, size),
+        PDFOperator.of("Tz" as never, [PDFNumber.of(round(hscale))]),
+        PDFOperator.of("Tm" as never, tm.map((v) => PDFNumber.of(round(v)))),
+        showText(font.encodeText(text)),
+      );
+    }
+    ops.push(endText(), popGraphicsState());
+    page.pushOperators(...ops);
+  }
+  doc.setProducer(`${doc.getProducer() ?? ""}${doc.getProducer() ? "; " : ""}text layer by ToolSnap pdf_ocr (Tesseract)`);
+  return doc.save({ useObjectStreams: false });
+}
+
+const round = (v: number) => Math.round(v * 100) / 100;

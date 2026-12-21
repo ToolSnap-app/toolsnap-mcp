@@ -146,6 +146,7 @@ refused at start; a folder the client shares there is refused too.
 |---|---|---|
 | A file tool with `path` or inline data (`csv`, `json`, `html`, `data`) | here | nothing |
 | `doc_outline`, `doc_search`, `doc_read` | here | nothing |
+| `pdf_ocr` | here | nothing (the engine is downloaded once, by you, with `toolsnap ocr install`) |
 | A file tool with `url` | server | the call (the server downloads the URL) |
 | `doc_find`, `doc_ask`, `doc_extract` with `path` | server | **the document's text**, as `pages`, never the file |
 | `remove_background`, `image_upscale`, `audio_transcribe`, `video_generate`, `csv_query_xl`, `json_query_xl` with `path` | refused | nothing (pass a URL) |
@@ -183,7 +184,32 @@ needs and `npx -y toolsnap@latest`.
 | `doc_outline` | Type, size, pages and headings (or columns and types for CSV, shape for JSON), about 200 tokens. |
 | `doc_search` | BM25 or regex over a file or a folder: file, page or line, score and a short snippet. Reads at most 100 MB per search. `mode: "term"` and `mode: "refers_to"` are exhaustive: the complete list of sections that contain a literal term, or that cite a given section (`§ N`, `section N`, `artículo N`, or your own `ref_pattern`), in document order, paged with `limit` (max 200) and `offset`, with `total_hits`, `next_offset` and `complete`. No model is involved. A regex that takes over 2 s on one passage is stopped with an error; a regex search as a whole stops at 10 s and returns the hits found so far. |
 | `doc_read` | A page range, a section by heading, or a character window. |
+| `pdf_ocr` | OCR for a **scanned** PDF (a photocopy, fax or phone scan with no text layer): the text of each page, and with `output_path` a searchable copy (`.pdf`) in the output folder. See below. |
 | `output_path` (on every tool) | Write the result to a file and return a receipt (absolute path, bytes, sha256, first lines). See below. |
+
+### OCR of scanned PDFs (`pdf_ocr`)
+
+Tesseract 5 and PDFium, both in WebAssembly, run in the companion's own process: no native code, the same on macOS, Linux and Windows, and the document never leaves the machine. English and Spanish.
+
+**The engine is an optional download that you run yourself, once:**
+
+    npx -y toolsnap ocr install            # English and Spanish
+    npx -y toolsnap ocr install --langs eng
+    npx -y toolsnap ocr status             # what is installed, every file checked
+    npx -y toolsnap ocr remove
+
+It is never downloaded when the package is installed, and never by a tool call: without it, `pdf_ocr` answers with the command above. `ocr install` takes four npm tarballs at pinned versions from `registry.npmjs.org` (`tesseract.js-core@7.0.0`, `@hyzyla/pdfium@3.0.1`, `@tesseract.js-data/eng@1.0.0`, `@tesseract.js-data/spa@1.0.0`; about 47 MB downloaded), checks each one against its sha512 integrity and every file it keeps against a sha256 fixed in the code, and keeps about 13 MB: the Tesseract core (`tesseract-core-simd-lstm.js` and `.wasm`), `pdfium.wasm`, the `tessdata_best_int` language models and their licences. The hashes are checked again on every call. After that, `pdf_ocr` uses no network.
+
+Where it is kept: `TOOLSNAP_OCR_DIR` if set, otherwise `~/Library/Caches/toolsnap/ocr/v1` (macOS), `%LOCALAPPDATA%\toolsnap\ocr\v1` (Windows), `$XDG_CACHE_HOME/toolsnap/ocr/v1` or `~/.cache/toolsnap/ocr/v1` (Linux). Deleting the folder removes it.
+
+What it does with a page:
+
+- Pages that already have text are skipped (`has_text`): use `pdf_text_extract` or `doc_read`. Nearly empty pages are `blank`.
+- The page is rendered at 300 dpi, cleaned up (speckle, grey background, a tilt of up to 6°), read with automatic layout (columns), and read again turned by 90, 180 and 270° when it reads badly, for a page scanned sideways or upside down.
+- A page whose mean confidence is under 50 is returned as `illegible`, **with no text**, rather than as guessed text. Every other page comes back as `ocr` with its confidence (0 to 100).
+- At most 10 pages per call, about 3 to 4 seconds each on a recent laptop (a page that reads badly can take 15 to 25 seconds, because of the extra turns). Pass `pages` (`"11-20"`) and follow `next_pages`. The answer carries at most 60,000 characters of text; `include_text: false` returns only statuses.
+- With `output_path` (a `.pdf` name in the output folder), it writes a copy of the **whole** document with an invisible text layer on the pages read in this call: the original pages are kept as they are, and each word is placed over the printed word, so search and selection work. The original file is never modified. To cover more than 10 pages, call again with the written copy as `path` and the next pages.
+- Measured on 28 test pages (HALLAZGOS of the project, «Fase OCR»): 98 % of the words found on clean printed pages, 97 % on degraded ones, 94 % on real English typewritten and book pages; handwriting is not supported (it comes back as `illegible`). A memory peak of about 350 MB per call.
 
 ## Where it may read
 
@@ -203,7 +229,7 @@ Only `output_path` writes, and only inside one output folder: `toolsnap-out/` in
 
 - `output_path` is a name **relative to that folder**, such as `results/rows.csv`. Absolute paths and `..` are refused: the agent cannot choose where the folder is.
 - Each part of the name uses only ASCII letters, digits, `.`, `_` and `-`, does not start or end with a dot and has at most 100 characters; Windows device names (`CON`, `NUL.txt`…) are refused.
-- Only `.md`, `.txt`, `.csv`, `.tsv`, `.json`, `.jsonl`, and never an agent instruction file (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENT.md`, `GEMINI.md`, `SKILL.md`, `README.md`, in any case), because agents also load those from subfolders.
+- Only `.md`, `.txt`, `.csv`, `.tsv`, `.json`, `.jsonl` (and `.pdf`, only for `pdf_ocr`'s searchable copy), and never an agent instruction file (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENT.md`, `GEMINI.md`, `SKILL.md`, `README.md`, in any case), because agents also load those from subfolders.
 - No overwrite without `overwrite: true`, and only of a file inside the output folder; a replaced file keeps its mode. Never through a symbolic link.
 
 **Known limit:** between the checks and the moment a file is opened, another

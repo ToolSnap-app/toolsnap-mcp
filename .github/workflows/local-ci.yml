@@ -29,6 +29,11 @@ jobs:
       - run: npm ci
       - name: Build the bundle and run the companion's tests
         run: npm run test:local
+      - name: pdf_ocr end to end with its real engine (downloads it; one Node version per system)
+        if: matrix.node == 22
+        env:
+          TOOLSNAP_OCR_E2E: "1"
+        run: node --import tsx local/test/ocr-e2e.ts
       - name: Versions agree (package.json, version.ts, server.json)
         run: node local/version-check.mjs
       - name: The bundle answers initialize and tools/list
@@ -41,6 +46,6 @@ jobs:
           | node local/dist/toolsnap.mjs --offline > local.out
           node -e '
             const l = require("fs").readFileSync("local.out","utf8").trim().split("\n").map(JSON.parse);
-            if (l.length !== 2 || l[1].result.tools.length !== 8) { console.error(l); process.exit(1); }
+            if (l.length !== 2 || l[1].result.tools.length !== 9) { console.error(l); process.exit(1); }
             console.log("ok:", l[1].result.tools.map(t => t.name).join(", "));
           '

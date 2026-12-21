@@ -16,7 +16,15 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.dirname(here);
 const dist = path.join(here, "dist");
-const ALLOWED = new Set(["MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "0BSD"]);
+const ALLOWED = new Set(["MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "0BSD", "Zlib"]);
+// An SPDX expression is allowed when every licence in it is, joined by AND
+// (pako, bundled by pdf-lib for pdf_ocr, is "(MIT AND Zlib)"). OR is not accepted.
+const allowed = (license) =>
+  typeof license === "string" &&
+  license
+    .replace(/^\((.*)\)$/, "$1")
+    .split(/\s+AND\s+/)
+    .every((id) => ALLOWED.has(id.trim()));
 
 const fail = (msg) => {
   process.stderr.write(`licenses: ${msg}\n`);
@@ -56,10 +64,13 @@ const parts = [
 ];
 for (const key of keys) {
   const { license, dir } = pkgs.get(key);
-  if (!ALLOWED.has(license)) fail(`${key}: licence "${license}" is not in the allowlist`);
+  if (!allowed(license)) fail(`${key}: licence "${license}" is not in the allowlist`);
   const lic = readdirSync(dir).find((f) => /^licen[cs]e(\.(md|txt))?$/i.test(f));
   if (!lic) fail(`${key}: no LICENSE file in ${path.relative(repo, dir)}`);
-  parts.push(`${"=".repeat(72)}\n${key} (${license})\n${"=".repeat(72)}\n\n${readFileSync(path.join(dir, lic), "utf8").trim()}`);
+  // A package's own third-party notices travel with it (@hyzyla/pdfium bundles PDFium's glue code).
+  const notices = readdirSync(dir).filter((f) => /^third[-_]party[-_]notices(\.(md|txt))?$/i.test(f));
+  const body = [lic, ...notices].map((f) => readFileSync(path.join(dir, f), "utf8").trim()).join("\n\n");
+  parts.push(`${"=".repeat(72)}\n${key} (${license})\n${"=".repeat(72)}\n\n${body}`);
 }
 writeFileSync(out, parts.join("\n\n") + "\n");
 process.stdout.write(`licenses: ok (${keys.length} bundled packages)\n`);

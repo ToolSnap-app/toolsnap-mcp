@@ -3,6 +3,7 @@
 // files run on this machine; everything else is forwarded to ToolSnap's
 // server with your credentials. --offline: local tools only, no network.
 
+import { ocrCli } from "./ocr/engine.js";
 import { createInterface } from "node:readline";
 import { realpath } from "node:fs/promises";
 import os from "node:os";
@@ -39,7 +40,15 @@ Usage: toolsnap [--offline] [--root <folder>]... [--out-dir <folder>] [--allow-h
                    (*.pem, *.key, id_rsa*). Off by default.
   --version, --help
 
+  toolsnap ocr install [--langs eng,spa]
+                   Download pdf_ocr's engine once (Tesseract and PDFium in
+                   WebAssembly plus language data, about 13 MB kept) from
+                   registry.npmjs.org, each file checked against a pinned
+                   hash. pdf_ocr then works offline. Never done implicitly.
+  toolsnap ocr status | toolsnap ocr remove
+
 Environment:
+  TOOLSNAP_OCR_DIR        Where pdf_ocr's engine lives (default: your cache folder).
   TOOLSNAP_API_KEY        Your sk_ API key (or put it in ~/.config/toolsnap/api-key,
                           mode 600). Paid tools are charged to your balance.
   TOOLSNAP_WALLET_KEY     Optional x402 wallet (or ~/.toolsnap/wallet.key), used
@@ -81,6 +90,11 @@ function die(message: string): never {
 }
 
 async function main(): Promise<void> {
+  // `toolsnap ocr install|status|remove`: the only way pdf_ocr's engine is downloaded, run by the user.
+  if (process.argv[2] === "ocr") {
+    const code = await ocrCli(process.argv.slice(3), (s) => void process.stdout.write(s), (s) => void process.stderr.write(s));
+    process.exit(code);
+  }
   const args = parse(process.argv.slice(2));
   if (args.version) return void process.stdout.write(VERSION + "\n");
   if (args.help) return void process.stdout.write(USAGE);

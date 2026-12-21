@@ -12,6 +12,7 @@ import { jsonQueryTool } from "../src/tools/json-query.js";
 import { htmlToMarkdownTool } from "../src/tools/html-to-markdown.js";
 import { htmlTableExtractTool } from "../src/tools/html-table-extract.js";
 import { docTools } from "../src/tools/doc-tools.js";
+import { pdfOcrTool, runPdfOcr } from "./ocr/tool.js";
 import { annotationsFor, titleFor } from "../src/tools/annotations.js";
 import { PATH_SCHEMA_PROPERTY, PATH_TOOLS, type InputEnv } from "../src/tools/input.js";
 import { RootsGuard, makeReader, type AnnouncedRoot } from "./reader.js";
@@ -46,7 +47,7 @@ export interface LocalTool {
 
 /** Tools that run locally, in listing order. Decided here, not by the model. */
 export function localTools(): McpTool[] {
-  return [...FILE_TOOLS, ...docTools];
+  return [...FILE_TOOLS, ...docTools, pdfOcrTool];
 }
 
 function definition(t: McpTool, offline: boolean) {
@@ -60,7 +61,8 @@ function definition(t: McpTool, offline: boolean) {
       delete props.headers;
     }
   }
-  Object.assign(props, OUTPUT_PROPS);
+  // pdf_ocr describes its own output_path (a .pdf).
+  if (t.name !== pdfOcrTool.name) Object.assign(props, OUTPUT_PROPS);
   const title = t.title ?? titleFor(t.name);
   const annotations = t.annotations ?? annotationsFor(t.name);
   return {
@@ -196,6 +198,14 @@ export function createServer(opts: ServerOptions) {
     try {
       // No roots (none given, none announced, or all refused): every tool fails clearly.
       await guard.roots();
+      if (name === pdfOcrTool.name) {
+        return text(
+          await runPdfOcr({ ...rest, ...(output_path !== undefined ? { output_path } : {}), ...(overwrite !== undefined ? { overwrite } : {}) }, {
+            reader,
+            writePdf: (target, data, ow) => writeOutput(guard, opts.outDir, target, data, ow, quota, [".pdf"]),
+          }),
+        );
+      }
       const result = tool.runWithEnv ? await tool.runWithEnv(rest, env) : await tool.run(rest);
       if (typeof output_path === "string" && output_path) {
         return text(await writeOutput(guard, opts.outDir, output_path, result, overwrite === true, quota));

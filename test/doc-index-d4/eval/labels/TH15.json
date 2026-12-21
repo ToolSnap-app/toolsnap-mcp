@@ -1,0 +1,43 @@
+{
+ "id": "TH15",
+ "in": [
+  "169",
+  "173",
+  "174A",
+  "175",
+  "179",
+  "179B",
+  "179C",
+  "179E",
+  "180",
+  "181",
+  "190",
+  "193",
+  "194",
+  "195",
+  "198",
+  "248",
+  "59",
+  "616",
+  "617",
+  "709"
+ ],
+ "doubtful": [
+  "174",
+  "197",
+  "179D",
+  "263",
+  "168",
+  "171",
+  "468"
+ ],
+ "added": [
+  "175",
+  "190",
+  "193",
+  "174",
+  "197",
+  "179D"
+ ],
+ "note": "Election or automatic rule to expense or short-term amortize capital-type outlays; general depreciation (167/168) and long-period amortization kept doubtful."
+}

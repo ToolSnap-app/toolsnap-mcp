@@ -53,9 +53,10 @@ export const PRICE = {
   "claude-sonnet-5-5": { in: 2.00 / 1e6, out: 10.00 / 1e6, cache_read: 0.10 / 1e6, cache_write: 2.50 / 1e6 },
 } as const;
 // Techo duro de D3 aprobado por Unai el 20-12-2026: 75 $ (Anthropic 70, Jev 5). Parada a los 60 $ salvo PAST60=1.
-export const CAP = { jev: 5.0, anthropic: 70.0, total: 75.0 };
-const PAUSE = process.env.PAST60 ? Infinity : 60;
-const LEDGER = R("results/ledger.jsonl");
+export const CAP = process.env.D_CAP_TOTAL ? { jev: +process.env.D_CAP_TOTAL, anthropic: +process.env.D_CAP_TOTAL, total: +process.env.D_CAP_TOTAL } : { jev: 5.0, anthropic: 70.0, total: 75.0 };
+const PAUSE = process.env.PAST60 || process.env.D_CAP_TOTAL ? Infinity : 60;
+// D4 reutiliza este módulo con su propio libro y techo (D_LEDGER, D_CAP_TOTAL); sin ellas, D3 tal cual.
+const LEDGER = process.env.D_LEDGER ?? R("results/ledger.jsonl");
 export function spent() {
   const s = { jev: 0, anthropic: 0, total: 0 };
   for (const r of readJSONL(LEDGER)) { (s as any)[r.api] += r.usd; s.total += r.usd; }

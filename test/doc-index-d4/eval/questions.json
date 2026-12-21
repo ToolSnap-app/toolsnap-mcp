@@ -1,0 +1,2201 @@
+{
+ "frozen": "2026-12-21T01:46:19.663Z",
+ "seed": 20261222,
+ "note": "GT nuevas; las de D3 se leen de ../doc-index-d3/eval/questions.json por id",
+ "theme": [
+  {
+   "id": "TH01",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections allow a taxpayer to defer or avoid recognizing gain on a disposition of property because the taxpayer receives or acquires substitute property (by exchange or by reinvesting the proceeds)? List the sections.",
+   "criterion": "Qualifies if the section itself provides nonrecognition or deferral of gain on a sale, exchange, conversion or divestiture where the taxpayer takes replacement or substitute property, including a reinvestment-of-proceeds election. Does NOT qualify: contributions of property to a corporation or partnership in exchange for an interest, corporate reorganizations, installment-sale deferral, or exclusions of gain that need no replacement property.",
+   "answer": "Sections meeting: Qualifies if the section itself provides nonrecognition or deferral of gain on a sale, exchange, conversion or divestiture where the taxpayer takes replacement or substitute property, including a reinvestment-of-proceeds election. Does NOT qualify: contributions of property to a corporation or partnership in exchange for an interest, corporate reorganizations, installment-sale deferral, or exclusions of gain that need no replacement property.",
+   "gold": [
+    "s1031",
+    "s1033",
+    "s1035",
+    "s1036",
+    "s1037",
+    "s1042",
+    "s1043",
+    "s1045",
+    "s1058",
+    "s1397B"
+   ],
+   "acceptable": [],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Only sections giving nonrecognition/deferral on a disposition with replacement property or reinvestment election; excluded contributions, reorganizations, installment deferral, plain exclusions; 1058 marginal (identical securities returned).",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH02",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections stop people from getting a tax loss or deduction (or special tax result) on a deal with a family member or a company they control? List the sections.",
+   "criterion": "Qualifies if the section denies, defers or recharacterizes a loss, deduction, basis, or gain because the parties to the transaction are related (family members, commonly controlled entities, partner and controlled partnership, related importers). Does NOT qualify: sections that merely define ownership attribution without applying a consequence, or general anti-abuse rules not keyed to relatedness.",
+   "answer": "Sections meeting: Qualifies if the section denies, defers or recharacterizes a loss, deduction, basis, or gain because the parties to the transaction are related (family members, commonly controlled entities, partner and controlled partnership, related importers). Does NOT qualify: sections that merely define ownership attribution without applying a consequence, or general anti-abuse rules not keyed to relatedness.",
+   "gold": [
+    "s1031",
+    "s1059A",
+    "s108",
+    "s1235",
+    "s1239",
+    "s179",
+    "s197",
+    "s267",
+    "s267A",
+    "s2701",
+    "s2704",
+    "s304",
+    "s453",
+    "s482",
+    "s707"
+   ],
+   "acceptable": [
+    "s1561",
+    "s704",
+    "s755",
+    "s954"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In when the section itself denies/defers/recharacterizes loss, deduction, basis or gain because parties are related or commonly controlled (including subsection-level rules such as 1031(f), 453(e),(g), 197(f)(9), 179(d)(2)); definitional (1563, 4946, 318) and excise-penalty or general anti-abuse sections out or doubtful.",
+   "added_by_labeler": [
+    "s267A",
+    "s304"
+   ]
+  },
+  {
+   "id": "TH03",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections give a special benefit, allowance or relief to people who are disabled or blind, or accommodate them? List the sections.",
+   "criterion": "Qualifies if the section grants a deduction, credit, exclusion, account, extended deadline or other relief aimed at disabled or blind persons as a class (or at spending to accommodate them). Does NOT qualify: provisions that merely list disability as one trigger for an early or unpenalized plan distribution, or that mention disability only in passing.",
+   "answer": "Sections meeting: Qualifies if the section grants a deduction, credit, exclusion, account, extended deadline or other relief aimed at disabled or blind persons as a class (or at spending to accommodate them). Does NOT qualify: provisions that merely list disability as one trigger for an early or unpenalized plan distribution, or that mention disability only in passing.",
+   "gold": [
+    "s139C",
+    "s190",
+    "s22",
+    "s44",
+    "s529A",
+    "s63",
+    "s6334",
+    "s642",
+    "s6511",
+    "s67"
+   ],
+   "acceptable": [
+    "s129",
+    "s21",
+    "s4980B",
+    "s6012",
+    "s7702B"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In when a section (or subsection) gives a deduction, credit, exclusion, account, levy exemption or extended deadline specifically to disabled/blind persons or for accommodating them; plan-distribution triggers and passing mentions out; dependent-care, medical, COBRA and long-term-care provisions doubtful.",
+   "added_by_labeler": [
+    "s21",
+    "s129",
+    "s213",
+    "s7702B",
+    "s9501"
+   ]
+  },
+  {
+   "id": "TH04",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections impose substantiation, acknowledgment, disclosure, reporting or valuation requirements, or penalties for violating them, specifically in connection with charitable contributions? List the sections.",
+   "criterion": "Qualifies if the section requires donors, donees or appraisers to document, disclose, report or value charitable gifts, or penalizes failures or fraud in doing so. Does NOT qualify: sections that only define what is deductible or that tax the exempt organization's own conduct (self-dealing, excess benefit).",
+   "answer": "Sections meeting: Qualifies if the section requires donors, donees or appraisers to document, disclose, report or value charitable gifts, or penalizes failures or fraud in doing so. Does NOT qualify: sections that only define what is deductible or that tax the exempt organization's own conduct (self-dealing, excess benefit).",
+   "gold": [
+    "s170",
+    "s6033",
+    "s6050L",
+    "s6113",
+    "s6115",
+    "s6662",
+    "s6664",
+    "s6710",
+    "s6714",
+    "s6720"
+   ],
+   "acceptable": [
+    "s6695A"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In when the section requires donors/donees/appraisers to substantiate, acknowledge, disclose, report or value charitable gifts or penalizes failures; general valuation/appraisal penalties and exempt-org annual returns doubtful; excise taxes on exempt-org conduct (4941, 4951, 4958, 4966, 4967) out.",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH05",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections deal with how life insurance policies are taxed, defined, bought or sold, or reported, whether owned by individuals or by employers? List the sections.",
+   "criterion": "Qualifies if a section's main operative rule concerns life insurance contracts: tax on proceeds, definition of what counts as life insurance, exchanges, premium deductibility, estate inclusion, employer-owned or purchased coverage, or reporting of policy transactions. Does NOT qualify: sections on retirement annuities generally or insurance-company taxation that only mention life insurance in passing.",
+   "answer": "Sections meeting: Qualifies if a section's main operative rule concerns life insurance contracts: tax on proceeds, definition of what counts as life insurance, exchanges, premium deductibility, estate inclusion, employer-owned or purchased coverage, or reporting of policy transactions. Does NOT qualify: sections on retirement annuities generally or insurance-company taxation that only mention life insurance in passing.",
+   "gold": [
+    "s101",
+    "s1035",
+    "s2042",
+    "s2206",
+    "s264",
+    "s6039I",
+    "s6050V",
+    "s6050Y",
+    "s6052",
+    "s72",
+    "s7702",
+    "s7702A",
+    "s79"
+   ],
+   "acceptable": [
+    "s4371",
+    "s6050U",
+    "s7702B",
+    "s817"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Main operative rule must be about life insurance contracts (proceeds, definition, exchange, premiums, estate, employer-owned, reporting); insurance-company tax, annuities, LTC and health insurance only doubtful/out.",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH06",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections treat a taxpayer as having sold, exchanged or realized gain on property, or require annual mark-to-market, even though there has been no actual sale to a third party? List the sections.",
+   "criterion": "Qualifies if the section deems a sale, constructive disposition or mark-to-market gain or loss to occur (at year end, on distribution, on expatriation, on a hedging position, on a transfer abroad). Does NOT qualify: ordinary recognition rules for actual sales, or sections that only accelerate income recognition without deeming a disposition.",
+   "answer": "Sections meeting: Qualifies if the section deems a sale, constructive disposition or mark-to-market gain or loss to occur (at year end, on distribution, on expatriation, on a hedging position, on a transfer abroad). Does NOT qualify: ordinary recognition rules for actual sales, or sections that only accelerate income recognition without deeming a disposition.",
+   "gold": [
+    "s1256",
+    "s1259",
+    "s1296",
+    "s311",
+    "s336",
+    "s338",
+    "s367",
+    "s453B",
+    "s475",
+    "s684",
+    "s84",
+    "s877A"
+   ],
+   "acceptable": [
+    "s1260",
+    "s355",
+    "s361",
+    "s751"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Requires a deemed sale/disposition or mark-to-market gain/loss (as-if-sold rules, year-end MTM, expatriation, outbound transfers); actual-sale recognition and mere acceleration out.",
+   "added_by_labeler": [
+    "s367",
+    "s338"
+   ]
+  },
+  {
+   "id": "TH07",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections set up special-purpose savings accounts (for health, education, disability or children) and the rules or penalties that go with them? List the sections.",
+   "criterion": "Qualifies if the section creates, governs, taxes excess contributions to, or requires reports or comparability rules for an account earmarked for a specific non-retirement purpose (health savings, medical savings, tuition, education, disability, children's savings accounts). Does NOT qualify: ordinary IRAs, 401(k) and other retirement plans except where the section equally covers these special accounts.",
+   "answer": "Sections meeting: Qualifies if the section creates, governs, taxes excess contributions to, or requires reports or comparability rules for an account earmarked for a specific non-retirement purpose (health savings, medical savings, tuition, education, disability, children's savings accounts). Does NOT qualify: ordinary IRAs, 401(k) and other retirement plans except where the section equally covers these special accounts.",
+   "gold": [
+    "s106",
+    "s128",
+    "s138",
+    "s139J",
+    "s220",
+    "s223",
+    "s4973",
+    "s4975",
+    "s4980E",
+    "s4980G",
+    "s529",
+    "s529A",
+    "s530",
+    "s530A",
+    "s6434",
+    "s6659",
+    "s6693"
+   ],
+   "acceptable": [
+    "s135"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Accounts earmarked for non-retirement purpose (HSA, Archer/Medicare Advantage MSA, 529, ABLE, Coverdell, Trump accounts) plus their penalty/comparability/reporting sections; ordinary IRAs and retirement plans out.",
+   "added_by_labeler": [
+    "s139J"
+   ]
+  },
+  {
+   "id": "TH08",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections limit an employer's deduction for executive or insider pay, tax such pay on the recipient, or tax deferred compensation that does not meet timing rules? List the sections.",
+   "criterion": "Qualifies if the section denies a deduction for, imposes an excise tax on, or accelerates income inclusion of, compensation because it is excessive, contingent on a change of control, paid to insiders or covered executives, or deferred outside permitted rules. Does NOT qualify: qualified retirement plan funding limits for rank-and-file plans or general reasonable-compensation deduction rules.",
+   "answer": "Sections meeting: Qualifies if the section denies a deduction for, imposes an excise tax on, or accelerates income inclusion of, compensation because it is excessive, contingent on a change of control, paid to insiders or covered executives, or deferred outside permitted rules. Does NOT qualify: qualified retirement plan funding limits for rank-and-file plans or general reasonable-compensation deduction rules.",
+   "gold": [
+    "s162",
+    "s280G",
+    "s409A",
+    "s457",
+    "s457A",
+    "s4958",
+    "s4960",
+    "s4985",
+    "s4999"
+   ],
+   "acceptable": [
+    "s404"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Denial of deduction, excise tax or acceleration of income for excessive, change-of-control, insider/covered-executive or non-compliant deferred pay; general retirement funding and reasonableness rules out.",
+   "added_by_labeler": [
+    "s4958"
+   ]
+  },
+  {
+   "id": "TH09",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections let employees leave out of their income, or out of their wages for payroll tax, benefits their employer gives them instead of cash pay? List the sections.",
+   "criterion": "Qualifies if the section excludes from an employee's gross income (or from wages) benefits furnished by or through an employer: health coverage, meals, lodging, education help, dependent care, adoption help, cafeteria plans, fringe benefits. Does NOT qualify: general gifts, scholarships not tied to employment, or deductions for the employer.",
+   "answer": "Sections meeting: Qualifies if the section excludes from an employee's gross income (or from wages) benefits furnished by or through an employer: health coverage, meals, lodging, education help, dependent care, adoption help, cafeteria plans, fringe benefits. Does NOT qualify: general gifts, scholarships not tied to employment, or deductions for the employer.",
+   "gold": [
+    "s105",
+    "s106",
+    "s107",
+    "s117",
+    "s119",
+    "s125",
+    "s127",
+    "s128",
+    "s129",
+    "s132",
+    "s137",
+    "s3121",
+    "s3231",
+    "s3306",
+    "s3401",
+    "s79"
+   ],
+   "acceptable": [
+    "s134",
+    "s223",
+    "s3402",
+    "s911"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = excludes employer-furnished benefits from gross income or wages (income tax or payroll tax); wage-definition sections counted in because they carry the exclusions; credits, penalties, deductions out.",
+   "added_by_labeler": [
+    "s128",
+    "s79",
+    "s107",
+    "s134",
+    "s223",
+    "s117"
+   ]
+  },
+  {
+   "id": "TH11",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections provide special income, excise or credit rules for oil, gas, coal or other mineral extraction? List the sections.",
+   "criterion": "Qualifies if the section's rule applies specifically to oil and gas, coal, mining or other mineral deposits or production (depletion, exploration and development costs, production payments, recapture, enhanced recovery credits, excise taxes on coal or petroleum). Does NOT qualify: timber-only provisions, general energy credits for renewable power, or fuel excise taxes on refined motor fuels.",
+   "answer": "Sections meeting: Qualifies if the section's rule applies specifically to oil and gas, coal, mining or other mineral deposits or production (depletion, exploration and development costs, production payments, recapture, enhanced recovery credits, excise taxes on coal or petroleum). Does NOT qualify: timber-only provisions, general energy credits for renewable power, or fuel excise taxes on refined motor fuels.",
+   "gold": [
+    "s1254",
+    "s179E",
+    "s193",
+    "s272",
+    "s291",
+    "s4121",
+    "s43",
+    "s45I",
+    "s45K",
+    "s45N",
+    "s4611",
+    "s4612",
+    "s468",
+    "s48A",
+    "s57",
+    "s611",
+    "s612",
+    "s613",
+    "s613A",
+    "s614",
+    "s616",
+    "s617",
+    "s631",
+    "s636",
+    "s638",
+    "s907"
+   ],
+   "acceptable": [
+    "s1016",
+    "s179C",
+    "s192",
+    "s250",
+    "s263",
+    "s45",
+    "s465",
+    "s48B",
+    "s4953",
+    "s543",
+    "s7704",
+    "s9501",
+    "s9509",
+    "s9701",
+    "s9702",
+    "s9712"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = rule applies specifically to oil/gas, coal, mining or mineral deposits (depletion, IDC-type costs, production payments, coal/petroleum excise, EOR and marginal well credits); general sections with mineral items and trust funds only doubtful.",
+   "added_by_labeler": [
+    "s638",
+    "s4953",
+    "s9501"
+   ]
+  },
+  {
+   "id": "TH14",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections let a taxpayer take a credit as a direct cash payment from the Treasury or sell or transfer it to an unrelated party instead of using it against its own tax? List the sections.",
+   "criterion": "Qualifies if the section itself provides, or cross-refers to in operative terms, elective (direct) payment or transfer of a tax credit for cash. Does NOT qualify: refundable credits that merely exceed tax liability, or sections that mention credit transfers only in a definition list.",
+   "answer": "Sections meeting: Qualifies if the section itself provides, or cross-refers to in operative terms, elective (direct) payment or transfer of a tax credit for cash. Does NOT qualify: refundable credits that merely exceed tax liability, or sections that mention credit transfers only in a definition list.",
+   "gold": [
+    "s25E",
+    "s30D",
+    "s45",
+    "s45Y",
+    "s48D",
+    "s48E",
+    "s6417",
+    "s6418"
+   ],
+   "acceptable": [
+    "s45J",
+    "s48"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In if section provides direct pay/transfer (6417, 6418, 48D, 30D point-of-sale transfer) or operatively cross-refers to a 6417 election or 30D(g) transfer; credits only listed in 6417(b)/6418(f) are out.",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH15",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections let a taxpayer elect to deduct or write off currently, or over a short fixed period, a cost that would otherwise have to be capitalized? List the sections.",
+   "criterion": "Qualifies if the section authorizes an election (or automatic rule) to expense or amortize a capital-type outlay (equipment, organization costs, start-up costs, remediation, productions, mine safety, farm inputs) outside ordinary depreciation schedules. Does NOT qualify: general depreciation methods, or deductions for costs that were never capital.",
+   "answer": "Sections meeting: Qualifies if the section authorizes an election (or automatic rule) to expense or amortize a capital-type outlay (equipment, organization costs, start-up costs, remediation, productions, mine safety, farm inputs) outside ordinary depreciation schedules. Does NOT qualify: general depreciation methods, or deductions for costs that were never capital.",
+   "gold": [
+    "s169",
+    "s173",
+    "s174A",
+    "s175",
+    "s179",
+    "s179B",
+    "s179C",
+    "s179D",
+    "s179E",
+    "s180",
+    "s181",
+    "s190",
+    "s193",
+    "s194",
+    "s195",
+    "s198",
+    "s248",
+    "s263",
+    "s59",
+    "s616",
+    "s617",
+    "s709"
+   ],
+   "acceptable": [
+    "s168",
+    "s171",
+    "s174",
+    "s197",
+    "s263A",
+    "s468"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Election or automatic rule to expense or short-term amortize capital-type outlays; general depreciation (167/168) and long-period amortization kept doubtful.",
+   "added_by_labeler": [
+    "s175",
+    "s190",
+    "s193",
+    "s174",
+    "s197",
+    "s179D"
+   ]
+  },
+  {
+   "id": "TH16",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections limit or disallow a taxpayer's use of losses because of how the activity is structured or how the taxpayer is positioned in it (risk, participation, profit motive, wash sales, related-use property)? List the sections.",
+   "criterion": "Qualifies if the section restricts the deduction, timing or character of a loss based on the taxpayer's amount at risk, passive participation, lack of profit motive, repurchase of the same securities, offsetting positions, tax-exempt use of property, business use of a home, or an annual cap on capital losses. Does NOT qualify: limits triggered by an ownership change in a corporation, and rules about related-party transactions.",
+   "answer": "Sections meeting: Qualifies if the section restricts the deduction, timing or character of a loss based on the taxpayer's amount at risk, passive participation, lack of profit motive, repurchase of the same securities, offsetting positions, tax-exempt use of property, business use of a home, or an annual cap on capital losses. Does NOT qualify: limits triggered by an ownership change in a corporation, and rules about related-party transactions.",
+   "gold": [
+    "s1091",
+    "s1092",
+    "s1211",
+    "s1233",
+    "s165",
+    "s183",
+    "s280A",
+    "s465",
+    "s469",
+    "s470",
+    "s58"
+   ],
+   "acceptable": [
+    "s1212",
+    "s1366",
+    "s461",
+    "s704"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Loss limits by at-risk, passive, hobby, wash sale/straddle/short sale, tax-exempt use, home office, capital loss cap; ownership-change (382-384) and related-party (267) excluded.",
+   "added_by_labeler": [
+    "s704"
+   ]
+  },
+  {
+   "id": "TH17",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections make you pay back an earlier tax deduction, credit or subsidy (as extra income or extra tax) when you sell the property or stop using it the way you said you would? List the sections.",
+   "criterion": "Qualifies if the section recaptures a prior tax benefit: depreciation or expense recapture treated as ordinary income, investment-credit recapture, subsidy recapture, or recapture of excess deductions. Does NOT qualify: general capital-gain rate rules or rules that only deny future benefits without clawing back past ones.",
+   "answer": "Sections meeting: Qualifies if the section recaptures a prior tax benefit: depreciation or expense recapture treated as ordinary income, investment-credit recapture, subsidy recapture, or recapture of excess deductions. Does NOT qualify: general capital-gain rate rules or rules that only deny future benefits without clawing back past ones.",
+   "gold": [
+    "s1017",
+    "s1231",
+    "s1245",
+    "s1250",
+    "s1252",
+    "s1254",
+    "s1255",
+    "s1351",
+    "s143",
+    "s170",
+    "s179",
+    "s2032A",
+    "s280F",
+    "s291",
+    "s36",
+    "s42",
+    "s453",
+    "s45D",
+    "s45F",
+    "s45Q",
+    "s465",
+    "s467",
+    "s48A",
+    "s48E",
+    "s49",
+    "s50",
+    "s593",
+    "s617"
+   ],
+   "acceptable": [
+    "s121",
+    "s1239",
+    "s197",
+    "s25",
+    "s4978",
+    "s751"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "in = section itself claws back a past deduction/credit/subsidy (ordinary-income recapture, ITC recapture, subsidy recapture, recapture of losses/estate special-use benefit); doubtful = recapture only by cross-reference or tangential",
+   "added_by_labeler": [
+    "s48E",
+    "s45Q",
+    "s170",
+    "s2032A",
+    "s291",
+    "s1017",
+    "s465",
+    "s4978",
+    "s197",
+    "s751"
+   ]
+  },
+  {
+   "id": "TH18",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections impute interest, accrue discount, or recharacterize part of a deferred payment as interest even though no interest was stated? List the sections.",
+   "criterion": "Qualifies if the section computes imputed or accrued interest, original issue discount, stripped-bond treatment, or below-market-loan interest on deferred payments or debt instruments. Does NOT qualify: sections that only allow or disallow deduction of interest actually paid.",
+   "answer": "Sections meeting: Qualifies if the section computes imputed or accrued interest, original issue discount, stripped-bond treatment, or below-market-loan interest on deferred payments or debt instruments. Does NOT qualify: sections that only allow or disallow deduction of interest actually paid.",
+   "gold": [
+    "s1271",
+    "s1272",
+    "s1273",
+    "s1274",
+    "s1274A",
+    "s1276",
+    "s1278",
+    "s1281",
+    "s1283",
+    "s1286",
+    "s1288",
+    "s163",
+    "s454",
+    "s467",
+    "s483",
+    "s7872"
+   ],
+   "acceptable": [
+    "s1258",
+    "s1275",
+    "s1277",
+    "s1282",
+    "s860B"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "in = section computes imputed/accrued interest, OID, market/acquisition discount accrual, stripped bonds or below-market loan interest; sections that only defer/deny interest deductions or charge tax-deferral interest are doubtful/out",
+   "added_by_labeler": [
+    "s1274A"
+   ]
+  },
+  {
+   "id": "TH19",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections restrict a corporation or its acquirer from using tax losses, credits or built-in losses that were generated before an ownership change, acquisition, or property transfer? List the sections.",
+   "criterion": "Qualifies if the section limits use of NOLs, credits, or built-in losses because of a change in ownership, an acquisition made for tax avoidance, or a transfer or allocation of loss property (corporate or partnership). Does NOT qualify: ordinary loss limitation rules unrelated to ownership change or transfers (passive loss, at-risk).",
+   "answer": "Sections meeting: Qualifies if the section limits use of NOLs, credits, or built-in losses because of a change in ownership, an acquisition made for tax avoidance, or a transfer or allocation of loss property (corporate or partnership). Does NOT qualify: ordinary loss limitation rules unrelated to ownership change or transfers (passive loss, at-risk).",
+   "gold": [
+    "s269",
+    "s336",
+    "s362",
+    "s382",
+    "s383",
+    "s384",
+    "s704",
+    "s743"
+   ],
+   "acceptable": [
+    "s1503",
+    "s381"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "in = limits NOL/credit/built-in-loss use after ownership change, tax-avoidance acquisition, or loss-property transfer/contribution (382,383,384,269,362(e),336(d),704(c)(1)(C),743(b)); plain loss limits (465,469,172) out",
+   "added_by_labeler": [
+    "s336"
+   ]
+  },
+  {
+   "id": "TH20",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections contain rules for attributing stock or other ownership interests from one person to another (family, entities, beneficiaries) for purposes of applying a tax test? List the sections.",
+   "criterion": "Qualifies if the section itself sets out constructive-ownership or attribution rules (spouse and family, entity to owner, owner to entity, options) used to decide ownership tests. Does NOT qualify: sections that merely say they apply another section's attribution rules without adding any of their own.",
+   "answer": "Sections meeting: Qualifies if the section itself sets out constructive-ownership or attribution rules (spouse and family, entity to owner, owner to entity, options) used to decide ownership tests. Does NOT qualify: sections that merely say they apply another section's attribution rules without adding any of their own.",
+   "gold": [
+    "s1296",
+    "s1298",
+    "s1563",
+    "s267",
+    "s2701",
+    "s318",
+    "s382",
+    "s409",
+    "s424",
+    "s4943",
+    "s4946",
+    "s4975",
+    "s544",
+    "s958"
+   ],
+   "acceptable": [
+    "s1361",
+    "s2704",
+    "s302",
+    "s304",
+    "s355",
+    "s4958",
+    "s6038",
+    "s6166",
+    "s672",
+    "s856",
+    "s897"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "in = section itself lays out attribution/constructive-ownership rules (family, entity-to-owner, owner-to-entity, options); doubtful = mostly cross-refs to 318/267 with tweaks, family definitions, or family aggregation",
+   "added_by_labeler": [
+    "s704"
+   ]
+  },
+  {
+   "id": "TH22",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections deal with US citizens or companies leaving the country, or switching their home country, to cut their taxes? List the sections.",
+   "criterion": "Qualifies if the section taxes, reports, or penalizes giving up US citizenship or long-term residence, or reincorporating abroad (inversions), or taxes gifts from those who left. Does NOT qualify: general rules about nonresident aliens or foreign corporations.",
+   "answer": "Sections meeting: Qualifies if the section taxes, reports, or penalizes giving up US citizenship or long-term residence, or reincorporating abroad (inversions), or taxes gifts from those who left. Does NOT qualify: general rules about nonresident aliens or foreign corporations.",
+   "gold": [
+    "s2107",
+    "s2501",
+    "s2801",
+    "s4985",
+    "s6039G",
+    "s7874",
+    "s877",
+    "s877A"
+   ],
+   "acceptable": [
+    "s59A",
+    "s7701"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Expatriation (citizenship/long-term residence), inversions, and gifts from expatriates; general nonresident rules out; 2501(a)(3) and 7701(n) are marginal.",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH23",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections deal with how a bankruptcy or receivership affects tax, tax filing, deadlines, or tax claims? List the sections.",
+   "criterion": "Qualifies if the section contains a special rule triggered by bankruptcy (title 11), receivership or insolvency: debt discharge, treatment of the estate, filing, claims, suspension of limitation periods, penalties, Tax Court intervention. Does NOT qualify: sections that mention insolvency only as a general factor, or insolvent pension plans.",
+   "answer": "Sections meeting: Qualifies if the section contains a special rule triggered by bankruptcy (title 11), receivership or insolvency: debt discharge, treatment of the estate, filing, claims, suspension of limitation periods, penalties, Tax Court intervention. Does NOT qualify: sections that mention insolvency only as a general factor, or insolvent pension plans.",
+   "gold": [
+    "s1017",
+    "s108",
+    "s1398",
+    "s1399",
+    "s368",
+    "s382",
+    "s6012",
+    "s6036",
+    "s6103",
+    "s6161",
+    "s6213",
+    "s6214",
+    "s6503",
+    "s6658",
+    "s6871",
+    "s6872",
+    "s6873",
+    "s7433",
+    "s7464",
+    "s7507"
+   ],
+   "acceptable": [
+    "s6216",
+    "s6327",
+    "s7437"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = operative title 11/receivership/insolvent-bank rule; doubtful = cross-reference-only sections or definitional mention; insolvent pension plans (418E, 432) out.",
+   "added_by_labeler": [
+    "s6036"
+   ]
+  },
+  {
+   "id": "TH24",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections have special tax rules for people who rent or lease property to others, or who lease it from others? List the sections.",
+   "criterion": "Qualifies if the section creates a special rule for lessors or lessees or for leased property: improvements by tenants, lease acquisition costs, rent accrual, lease cancellation, lease-related depreciation limits, tax-exempt use leases, sale of leased vehicles. Does NOT qualify: sections where leasing is only an example of a business activity.",
+   "answer": "Sections meeting: Qualifies if the section creates a special rule for lessors or lessees or for leased property: improvements by tenants, lease acquisition costs, rent accrual, lease cancellation, lease-related depreciation limits, tax-exempt use leases, sale of leased vehicles. Does NOT qualify: sections where leasing is only an example of a business activity.",
+   "gold": [
+    "s1019",
+    "s1055",
+    "s109",
+    "s110",
+    "s1241",
+    "s168",
+    "s178",
+    "s280A",
+    "s280F",
+    "s4052",
+    "s4217",
+    "s467",
+    "s470",
+    "s7701"
+   ],
+   "acceptable": [
+    "s1402",
+    "s179",
+    "s197",
+    "s216",
+    "s465",
+    "s469",
+    "s50",
+    "s512",
+    "s7211",
+    "s856"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = special rule for lessor, lessee or leased property; doubtful = leasing appears as one element inside a broader rule (excise lease-as-sale, REIT rents, rental activity, lessor limits).",
+   "added_by_labeler": [
+    "s280A"
+   ]
+  },
+  {
+   "id": "TH25",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections give special tax treatment to Native American tribes, tribal members, or Alaska Native entities? List the sections.",
+   "criterion": "Qualifies if the section's rule is specifically for Indian tribes or tribal governments, individual Indians, Indian-produced goods or employment, or Alaska Native corporations and settlement trusts. Does NOT qualify: sections that include tribal governments only as one entry in a definition of State or government.",
+   "answer": "Sections meeting: Qualifies if the section's rule is specifically for Indian tribes or tribal governments, individual Indians, Indian-produced goods or employment, or Alaska Native corporations and settlement trusts. Does NOT qualify: sections that include tribal governments only as one entry in a definition of State or government.",
+   "gold": [
+    "s139D",
+    "s139E",
+    "s139G",
+    "s168",
+    "s247",
+    "s3121",
+    "s3309",
+    "s3402",
+    "s4225",
+    "s45",
+    "s45A",
+    "s6039H",
+    "s646",
+    "s7871",
+    "s7873"
+   ],
+   "acceptable": [
+    "s3306",
+    "s4227",
+    "s4484"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = rule specifically for tribes, Indians or Alaska Native entities (168 via 168(j) Indian reservation property); doubtful = cross-references or tribal provisions inside general sections; mere definitions of State/government lists out.",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH26",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections attribute transferred property or its income to the transferor, or pull it into the transferor's taxable estate or gift, because the transferor kept an interest, power or right to revoke? List the sections.",
+   "criterion": "Qualifies if the section treats the grantor or transferor as owner for income tax or as having an includible estate or valued gift because of a retained interest, retained power over enjoyment, reversion or revocation right. Does NOT qualify: sections taxing beneficiaries or powers held by someone other than the transferor unless tied to treating that person as owner.",
+   "answer": "Sections meeting: Qualifies if the section treats the grantor or transferor as owner for income tax or as having an includible estate or valued gift because of a retained interest, retained power over enjoyment, reversion or revocation right. Does NOT qualify: sections taxing beneficiaries or powers held by someone other than the transferor unless tied to treating that person as owner.",
+   "gold": [
+    "s2035",
+    "s2036",
+    "s2037",
+    "s2038",
+    "s2042",
+    "s2207B",
+    "s2701",
+    "s2702",
+    "s671",
+    "s672",
+    "s673",
+    "s674",
+    "s675",
+    "s676",
+    "s677"
+   ],
+   "acceptable": [
+    "s2043",
+    "s2642",
+    "s2704",
+    "s678",
+    "s679"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = grantor-trust owner rules (671-677, 679) and estate/gift inclusion or valuation tied to transferor's retained interest or power (2035-2038, 2701-2702, 2207B); powers held by others (678, 2041, 2514) and beneficiary taxation out.",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH27",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections deal with transfers of property between husband and wife, or former spouses, and how those transfers are taxed or deducted? List the sections.",
+   "criterion": "Qualifies if the section provides nonrecognition, deduction, valuation, inclusion, splitting or recovery rules for transfers between spouses or incident to divorce. Does NOT qualify: general joint return rules or sections where spouse is merely a family-member category.",
+   "answer": "Sections meeting: Qualifies if the section provides nonrecognition, deduction, valuation, inclusion, splitting or recovery rules for transfers between spouses or incident to divorce. Does NOT qualify: general joint return rules or sections where spouse is merely a family-member category.",
+   "gold": [
+    "s1041",
+    "s121",
+    "s2040",
+    "s2044",
+    "s2056",
+    "s2056A",
+    "s2207A",
+    "s2513",
+    "s2516",
+    "s2519",
+    "s2523",
+    "s2652",
+    "s402",
+    "s408",
+    "s453B"
+   ],
+   "acceptable": [
+    "s2524",
+    "s2701",
+    "s414"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = spouse transfer nonrecognition, marital deduction, gift splitting, divorce property settlements, joint-interest inclusion, QTIP inclusion/recovery; doubtful = spouse/divorce transfer rule buried in a general section (QDRO, IRA, installment, residence); joint return and community income rules out.",
+   "added_by_labeler": [
+    "s414",
+    "s402"
+   ]
+  },
+  {
+   "id": "TH28",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections prescribe special valuation methods or valuation presumptions for gift, estate or generation-skipping transfer tax? List the sections.",
+   "criterion": "Qualifies if the section prescribes how to value property for transfer taxes in a special way (alternate valuation date, special-use valuation, retained-interest or restriction valuation, actuarial tables, statements of valuation, declaratory judgments on value). Does NOT qualify: income-tax basis valuation or ordinary fair-market-value definitions.",
+   "answer": "Sections meeting: Qualifies if the section prescribes how to value property for transfer taxes in a special way (alternate valuation date, special-use valuation, retained-interest or restriction valuation, actuarial tables, statements of valuation, declaratory judgments on value). Does NOT qualify: income-tax basis valuation or ordinary fair-market-value definitions.",
+   "gold": [
+    "s2031",
+    "s2032",
+    "s2032A",
+    "s2624",
+    "s2642",
+    "s2701",
+    "s2702",
+    "s2703",
+    "s2704",
+    "s7477",
+    "s7517",
+    "s7520"
+   ],
+   "acceptable": [
+    "s2512",
+    "s6324B"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = sections prescribing special transfer-tax valuation (alternate date, special use, chapter 14 rules, actuarial tables, valuation statements, declaratory judgments on gift value, GST valuation); plain gift-date FMV (2512) and income-tax basis out or doubtful.",
+   "added_by_labeler": [
+    "s2031"
+   ]
+  },
+  {
+   "id": "TH29",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections give relief to estates holding a family farm or closely held business, in valuation, payment timing, redemption, or liens? List the sections.",
+   "criterion": "Qualifies if the section relieves estates of family farms or closely held businesses: special-use valuation, installment payment of estate tax, redemption to pay death taxes, related liens or review. Does NOT qualify: general estate payment extensions not tied to a business or farm.",
+   "answer": "Sections meeting: Qualifies if the section relieves estates of family farms or closely held businesses: special-use valuation, installment payment of estate tax, redemption to pay death taxes, related liens or review. Does NOT qualify: general estate payment extensions not tied to a business or farm.",
+   "gold": [
+    "s2032A",
+    "s303",
+    "s6166",
+    "s6324A",
+    "s6324B",
+    "s6601",
+    "s7422",
+    "s7479",
+    "s7481"
+   ],
+   "acceptable": [
+    "s2035",
+    "s6161",
+    "s6325",
+    "s6503"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Core: 303, 2032A, 6166, 6324A/B, 7479; also 6166-specific rules in 6601(j), 7422(j), 7481(d); general extension/lien sections only doubtful.",
+   "added_by_labeler": [
+    "s6503"
+   ]
+  },
+  {
+   "id": "TH30",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections determine whether a worker is an employee or an independent contractor, or who is treated as the employer, for employment taxes? List the sections.",
+   "criterion": "Qualifies if the section decides employee status, employer identity, or liability when workers are misclassified or supplied through intermediaries (professional employer organizations, sellers, sitters, film projects). Does NOT qualify: rates of tax or general wage definitions with no status rule.",
+   "answer": "Sections meeting: Qualifies if the section decides employee status, employer identity, or liability when workers are misclassified or supplied through intermediaries (professional employer organizations, sellers, sitters, film projects). Does NOT qualify: rates of tax or general wage definitions with no status rule.",
+   "gold": [
+    "s3121",
+    "s3231",
+    "s3306",
+    "s3401",
+    "s3504",
+    "s3506",
+    "s3508",
+    "s3509",
+    "s3511",
+    "s3512",
+    "s7436"
+   ],
+   "acceptable": [
+    "s3505",
+    "s7701",
+    "s7705"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In if the section defines employee/employer status or assigns employer identity/liability via intermediaries; pure rate or wage sections out.",
+   "added_by_labeler": [
+    "s3306",
+    "s3504",
+    "s3505",
+    "s3403",
+    "s7701"
+   ]
+  },
+  {
+   "id": "TH31",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections specify how federal, state or local governmental employers and their workers are handled for employment tax purposes? List the sections.",
+   "criterion": "Qualifies if the section has rules specific to governmental employers, instrumentalities or their employees for employment taxes (returns, payment, coverage, exemptions, federal service). Does NOT qualify: income tax treatment of government entities generally.",
+   "answer": "Sections meeting: Qualifies if the section has rules specific to governmental employers, instrumentalities or their employees for employment taxes (returns, payment, coverage, exemptions, federal service). Does NOT qualify: income tax treatment of government entities generally.",
+   "gold": [
+    "s1402",
+    "s3112",
+    "s3121",
+    "s3122",
+    "s3125",
+    "s3126",
+    "s3132",
+    "s3134",
+    "s3305",
+    "s3306",
+    "s3308",
+    "s3309",
+    "s3404",
+    "s6205",
+    "s6413"
+   ],
+   "acceptable": [
+    "s3304",
+    "s6056"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In if the section has employment-tax rules specific to federal/state/local governments (returns, coverage, instrumentalities, federal service); credit exclusions and general FUTA state-law sections doubtful.",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH32",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections give special treatment to churches, ministers or religious groups? List the sections.",
+   "criterion": "Qualifies if the section contains an exclusion, exemption, filing relief, plan rule or audit limit specific to churches, ministers, religious orders or religious faiths. Does NOT qualify: sections that only list religious purposes as one among many exempt purposes or charity categories.",
+   "answer": "Sections meeting: Qualifies if the section contains an exclusion, exemption, filing relief, plan rule or audit limit specific to churches, ministers, religious orders or religious faiths. Does NOT qualify: sections that only list religious purposes as one among many exempt purposes or charity categories.",
+   "gold": [
+    "s107",
+    "s1402",
+    "s3121",
+    "s3127",
+    "s3309",
+    "s3401",
+    "s401",
+    "s403",
+    "s410",
+    "s411",
+    "s412",
+    "s414",
+    "s415",
+    "s457",
+    "s4975",
+    "s4980B",
+    "s4980D",
+    "s5000A",
+    "s501",
+    "s508",
+    "s512",
+    "s6033",
+    "s7611"
+   ],
+   "acceptable": [
+    "s170",
+    "s402",
+    "s7605",
+    "s7701"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In if the section has a church/minister/religious-order/faith-specific exemption, plan rule, filing relief or audit limit; lists of charity purposes (170, 2055, 501(c)(3)) not counted.",
+   "added_by_labeler": [
+    "s411",
+    "s412",
+    "s4980B",
+    "s457",
+    "s7701",
+    "s402",
+    "s3306"
+   ]
+  },
+  {
+   "id": "TH33",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections provide temporary stimulus, pandemic, or emergency relief payments or credits to individuals or employers? List the sections.",
+   "criterion": "Qualifies if the section grants a rebate, payroll credit, retention credit, premium assistance, or advance payment of a credit that applies for specified 2020-2021 periods in response to the pandemic or stimulus. Does NOT qualify: permanent credits and disaster-area relief.",
+   "answer": "Sections meeting: Qualifies if the section grants a rebate, payroll credit, retention credit, premium assistance, or advance payment of a credit that applies for specified 2020-2021 periods in response to the pandemic or stimulus. Does NOT qualify: permanent credits and disaster-area relief.",
+   "gold": [
+    "s139I",
+    "s24",
+    "s3131",
+    "s3132",
+    "s3133",
+    "s3134",
+    "s6428",
+    "s6428A",
+    "s6428B",
+    "s6432",
+    "s7527A"
+   ],
+   "acceptable": [
+    "s6720C"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Only temporary 2020-2021 COVID/stimulus rebates, payroll credits, premium assistance and advance CTC; permanent credits and disaster relief out; 6720C is a penalty tied to ARPA premium assistance and 24 has temporary 2021 enhancements, so both doubtful.",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH34",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections regulate employee stock ownership plans and employee-owned businesses, including their tax benefits, limits and penalties? List the sections.",
+   "criterion": "Qualifies if the section gives ESOPs or employee-owned cooperatives a special rule: tax-credit ESOP qualification, sale-to-ESOP deferral, contribution deductions, limits, prohibited allocations, or excise taxes on ESOP dispositions. Does NOT qualify: general qualified-plan rules with no ESOP-specific provision.",
+   "answer": "Sections meeting: Qualifies if the section gives ESOPs or employee-owned cooperatives a special rule: tax-credit ESOP qualification, sale-to-ESOP deferral, contribution deductions, limits, prohibited allocations, or excise taxes on ESOP dispositions. Does NOT qualify: general qualified-plan rules with no ESOP-specific provision.",
+   "gold": [
+    "s1042",
+    "s401",
+    "s404",
+    "s409",
+    "s410",
+    "s415",
+    "s4975",
+    "s4978",
+    "s4979A",
+    "s4980",
+    "s664"
+   ],
+   "acceptable": [
+    "s6047"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In when the section contains substantive ESOP-specific rules (401(a)(28), 404(a)(9)/(k), 415(c)(6), 4975(d)(3)/(e)(7), 664(g)); general plan sections with only marginal ESOP mentions doubtful.",
+   "added_by_labeler": [
+    "s1361"
+   ]
+  },
+  {
+   "id": "TH35",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections police motor-fuel tax evasion through registration, dyed fuel rules, reporting, and penalties? List the sections.",
+   "criterion": "Qualifies if the section requires registration, bonds, records or reports, or imposes penalties or liability for fuel tax evasion, dyed-fuel misuse, tampering, adulteration, or false exemption claims. Does NOT qualify: sections that only impose the tax rate or give refunds.",
+   "answer": "Sections meeting: Qualifies if the section requires registration, bonds, records or reports, or imposes penalties or liability for fuel tax evasion, dyed-fuel misuse, tampering, adulteration, or false exemption claims. Does NOT qualify: sections that only impose the tax rate or give refunds.",
+   "gold": [
+    "s4083",
+    "s4101",
+    "s4102",
+    "s4103",
+    "s4104",
+    "s6675",
+    "s6715",
+    "s6715A",
+    "s6717",
+    "s6718",
+    "s6719",
+    "s6720A",
+    "s6725",
+    "s7232"
+   ],
+   "acceptable": [
+    "s4081",
+    "s4082"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In when it requires registration, bonds, records, reports or imposes penalties/liability for fuel evasion, dye misuse, adulteration or false claims; pure rate/refund sections out.",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH36",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections impose or administer an annual special or occupational tax on persons engaged in particular businesses, together with its registration and penalty provisions? List the sections.",
+   "criterion": "Qualifies if the section imposes, collects, defines liability for, exempts from, registers for, or penalizes nonpayment of a special tax on engaging in a business (wagering, alcohol, tobacco, firearms). Does NOT qualify: taxes on products or transactions without an occupational element.",
+   "answer": "Sections meeting: Qualifies if the section imposes, collects, defines liability for, exempts from, registers for, or penalizes nonpayment of a special tax on engaging in a business (wagering, alcohol, tobacco, firearms). Does NOT qualify: taxes on products or transactions without an occupational element.",
+   "gold": [
+    "s4411",
+    "s4412",
+    "s4413",
+    "s4901",
+    "s4902",
+    "s4903",
+    "s4904",
+    "s4905",
+    "s4906",
+    "s4907",
+    "s5124",
+    "s5731",
+    "s5732",
+    "s5733",
+    "s5734",
+    "s5801",
+    "s5802",
+    "s5851",
+    "s6806",
+    "s7011",
+    "s7262",
+    "s7272",
+    "s7273"
+   ],
+   "acceptable": [
+    "s4414",
+    "s4421",
+    "s4423",
+    "s7012"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In for occupational (special) tax on business of wagering, alcohol, tobacco, firearms: imposition, payment, liability, registration, exemption, penalties; wager excise (4401) and general cross-refs doubtful.",
+   "added_by_labeler": [
+    "s4906",
+    "s4907"
+   ]
+  },
+  {
+   "id": "TH38",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections allow a refund, credit, or drawback of an excise tax already paid, or of tax on goods held in inventory? List the sections.",
+   "criterion": "Qualifies if the section grants a refund, credit, allowance, drawback or abatement of excise tax paid on fuel, alcohol, tobacco, wagers, or goods, or on floor stocks. Does NOT qualify: income-tax overpayment procedures not tied to excise taxes.",
+   "answer": "Sections meeting: Qualifies if the section grants a refund, credit, allowance, drawback or abatement of excise tax paid on fuel, alcohol, tobacco, wagers, or goods, or on floor stocks. Does NOT qualify: income-tax overpayment procedures not tied to excise taxes.",
+   "gold": [
+    "s34",
+    "s4081",
+    "s5008",
+    "s5010",
+    "s5044",
+    "s5055",
+    "s5056",
+    "s5062",
+    "s5064",
+    "s5114",
+    "s5370",
+    "s5705",
+    "s5706",
+    "s5708",
+    "s6412",
+    "s6415",
+    "s6416",
+    "s6419",
+    "s6420",
+    "s6421",
+    "s6423",
+    "s6426",
+    "s6427",
+    "s6435"
+   ],
+   "acceptable": [
+    "s4104",
+    "s4662",
+    "s5011",
+    "s5113",
+    "s5215",
+    "s5854",
+    "s6430"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = grants refund/credit/drawback/abatement/allowance of excise tax paid on fuel, alcohol, tobacco, wagers or goods, incl. floor stocks; general overpayment, income-tax credit and exemption sections left out or doubtful.",
+   "added_by_labeler": [
+    "s5010",
+    "s5064",
+    "s5114",
+    "s5370",
+    "s5708",
+    "s5011",
+    "s5215",
+    "s5113"
+   ]
+  },
+  {
+   "id": "TH39",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections give private parties a right to sue for damages, costs or fees arising from IRS or third-party tax misconduct? List the sections.",
+   "criterion": "Qualifies if the section creates a civil damages or fee-recovery action for improper disclosure, failure to release a lien, unauthorized collection, fraudulent information returns, enticement of disclosure, wrongful levy, or prevailing-party costs. Does NOT qualify: refund suits for overpaid tax or suits by the United States.",
+   "answer": "Sections meeting: Qualifies if the section creates a civil damages or fee-recovery action for improper disclosure, failure to release a lien, unauthorized collection, fraudulent information returns, enticement of disclosure, wrongful levy, or prevailing-party costs. Does NOT qualify: refund suits for overpaid tax or suits by the United States.",
+   "gold": [
+    "s7426",
+    "s7430",
+    "s7431",
+    "s7432",
+    "s7433",
+    "s7433A",
+    "s7434",
+    "s7435"
+   ],
+   "acceptable": [],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Only sections creating a private civil damages or fee/cost recovery action (7431-7435, wrongful levy 7426, prevailing-party costs 7430); refund suits, US suits, penalties, procedure sections out.",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH40",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections protect the secrecy of tax returns and punish or compensate improper disclosure? List the sections.",
+   "criterion": "Qualifies if the section sets confidentiality rules for returns or return information, or imposes criminal or civil consequences for unauthorized disclosure, inspection, or use. Does NOT qualify: sections that only authorize public inspection of exempt organization filings.",
+   "answer": "Sections meeting: Qualifies if the section sets confidentiality rules for returns or return information, or imposes criminal or civil consequences for unauthorized disclosure, inspection, or use. Does NOT qualify: sections that only authorize public inspection of exempt organization filings.",
+   "gold": [
+    "s4424",
+    "s6103",
+    "s6105",
+    "s6713",
+    "s7213",
+    "s7213A",
+    "s7216",
+    "s7431"
+   ],
+   "acceptable": [
+    "s6104",
+    "s6110",
+    "s7435",
+    "s7513",
+    "s7525"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = rules of secrecy for returns/return information or criminal/civil/penalty consequences of unauthorized disclosure, inspection or use (incl. preparers 7216/6713, treaty info 6105, wagering 4424); public-inspection sections and privilege/safeguard-only sections doubtful.",
+   "added_by_labeler": [
+    "s7525"
+   ]
+  },
+  {
+   "id": "TH41",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections provide for immediate or accelerated assessment or collection because the Government's collection is in jeopardy, or review such actions? List the sections.",
+   "criterion": "Qualifies if the section authorizes termination or jeopardy assessments or levies, stays them, creates presumptions when large cash is found, or provides review. Does NOT qualify: ordinary deficiency procedures.",
+   "answer": "Sections meeting: Qualifies if the section authorizes termination or jeopardy assessments or levies, stays them, creates presumptions when large cash is found, or provides review. Does NOT qualify: ordinary deficiency procedures.",
+   "gold": [
+    "s6164",
+    "s6331",
+    "s6851",
+    "s6852",
+    "s6861",
+    "s6862",
+    "s6863",
+    "s6867",
+    "s7429"
+   ],
+   "acceptable": [
+    "s6330",
+    "s6864",
+    "s6871"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Jeopardy/termination assessment, jeopardy levy, stay, large-cash presumption, review; cross-refs that merely mention jeopardy are doubtful.",
+   "added_by_labeler": [
+    "s6164"
+   ]
+  },
+  {
+   "id": "TH43",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections let taxpayers pay their tax late, in installments or after an extension, without immediate default? List the sections.",
+   "criterion": "Qualifies if the section permits delay or installment of payment of tax: installment agreements, extensions for hardship, estate remainders, carrybacks, closely held business, expropriation recoveries, foreign earnings. Does NOT qualify: extensions of time to file returns, or penalty relief.",
+   "answer": "Sections meeting: Qualifies if the section permits delay or installment of payment of tax: installment agreements, extensions for hardship, estate remainders, carrybacks, closely held business, expropriation recoveries, foreign earnings. Does NOT qualify: extensions of time to file returns, or penalty relief.",
+   "gold": [
+    "s1294",
+    "s6159",
+    "s6161",
+    "s6163",
+    "s6164",
+    "s6166",
+    "s6167",
+    "s7508",
+    "s7508A",
+    "s877A",
+    "s965"
+   ],
+   "acceptable": [
+    "s6157",
+    "s6165",
+    "s6324A",
+    "s7479"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Sections permitting delayed or installment payment of tax; filing extensions and penalties excluded.",
+   "added_by_labeler": [
+    "s877A",
+    "s6324A"
+   ]
+  },
+  {
+   "id": "TH44",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections suspend, extend, or toll a statute of limitations or a statutory time period in particular circumstances? List the sections.",
+   "criterion": "Qualifies if the section extends, suspends or tolls a limitation period for assessment, collection, refund, suit, or prosecution because of events such as summons, bankruptcy, joint-return relief claims, financial disability, hostage status, or agreed extensions. Does NOT qualify: base period rules that contain no suspension or extension.",
+   "answer": "Sections meeting: Qualifies if the section extends, suspends or tolls a limitation period for assessment, collection, refund, suit, or prosecution because of events such as summons, bankruptcy, joint-return relief claims, financial disability, hostage status, or agreed extensions. Does NOT qualify: base period rules that contain no suspension or extension.",
+   "gold": [
+    "s4961",
+    "s547",
+    "s6015",
+    "s6038A",
+    "s6213",
+    "s6235",
+    "s6330",
+    "s6331",
+    "s6501",
+    "s6502",
+    "s6503",
+    "s6511",
+    "s6531",
+    "s6532",
+    "s6672",
+    "s6694",
+    "s6703",
+    "s6872",
+    "s6901",
+    "s7451",
+    "s7507",
+    "s7508",
+    "s7508A",
+    "s7511",
+    "s7609",
+    "s7611",
+    "s7811",
+    "s860",
+    "s982"
+   ],
+   "acceptable": [
+    "s1311",
+    "s1312",
+    "s6161",
+    "s6166",
+    "s6320",
+    "s6504",
+    "s6521",
+    "s6533",
+    "s6873",
+    "s7422"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Sections with express suspension/extension/tolling of a limitation period; cross-reference lists and mitigation rules doubtful.",
+   "added_by_labeler": [
+    "s7507",
+    "s6320",
+    "s1311"
+   ]
+  },
+  {
+   "id": "TH46",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections address tax shelters, reportable transactions, or those who promote or aid them, including disclosures, lists, penalties and injunctions? List the sections.",
+   "criterion": "Qualifies if the section requires disclosure of reportable transactions, list keeping, imposes penalties on participants or promoters or aiders, enhances accuracy penalties, enjoins such conduct, or excludes shelters from privilege. Does NOT qualify: general accuracy-related penalties unrelated to shelters.",
+   "answer": "Sections meeting: Qualifies if the section requires disclosure of reportable transactions, list keeping, imposes penalties on participants or promoters or aiders, enhances accuracy penalties, enjoins such conduct, or excludes shelters from privilege. Does NOT qualify: general accuracy-related penalties unrelated to shelters.",
+   "gold": [
+    "s4965",
+    "s6011",
+    "s6111",
+    "s6112",
+    "s6662A",
+    "s6664",
+    "s6700",
+    "s6707",
+    "s6707A",
+    "s6708",
+    "s7408",
+    "s7525"
+   ],
+   "acceptable": [
+    "s6404",
+    "s6501",
+    "s6662",
+    "s6694",
+    "s6701",
+    "s6703",
+    "s7701"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = core shelter/reportable-transaction/promoter/aider provisions; doubtful = sections with only a subsection touching shelters (6664(d), 6011(g), 6501(c)(10), 6404(g), 6694(a)(2)(C), 6662(b)(6), 7701(o)).",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH48",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections deal with interest charged or paid on tax amounts, including charges for deferral? List the sections.",
+   "criterion": "Qualifies if the section imposes or computes interest owed to or by the Government on tax underpayments, overpayments, deferrals, deposits, or accumulation distributions. Does NOT qualify: interest as an income or deduction item between private parties.",
+   "answer": "Sections meeting: Qualifies if the section imposes or computes interest owed to or by the Government on tax underpayments, overpayments, deferrals, deposits, or accumulation distributions. Does NOT qualify: interest as an income or deduction item between private parties.",
+   "gold": [
+    "s1260",
+    "s1291",
+    "s453A",
+    "s6166",
+    "s6167",
+    "s6226",
+    "s6233",
+    "s6343",
+    "s6404",
+    "s6427",
+    "s6601",
+    "s6602",
+    "s6603",
+    "s6611",
+    "s6612",
+    "s6621",
+    "s6622",
+    "s6654",
+    "s6655",
+    "s668",
+    "s7426",
+    "s852",
+    "s877A"
+   ],
+   "acceptable": [
+    "s6324A",
+    "s6402",
+    "s6413",
+    "s667",
+    "s7481"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = sections that impose or compute interest between taxpayer and Government on underpayments, overpayments, deferrals, deposits or accumulation distributions; doubtful = sections that only mention interest in a subsection or cross-reference (or addition-to-tax computed at underpayment rate).",
+   "added_by_labeler": [
+    "s6167",
+    "s6654",
+    "s6343"
+   ]
+  },
+  {
+   "id": "TH51",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections shift or fix the burden of proof, or create presumptions that decide factual questions in tax disputes? List the sections.",
+   "criterion": "Qualifies if the section places a burden of proof on a party or creates a presumption (for example about profit motive, signatures, purpose, cash owners). Does NOT qualify: sections that merely require recordkeeping.",
+   "answer": "Sections meeting: Qualifies if the section places a burden of proof on a party or creates a presumption (for example about profit motive, signatures, purpose, cash owners). Does NOT qualify: sections that merely require recordkeeping.",
+   "gold": [
+    "s183",
+    "s533",
+    "s534",
+    "s5601",
+    "s5614",
+    "s6015",
+    "s6064",
+    "s6201",
+    "s6663",
+    "s6867",
+    "s6902",
+    "s7422",
+    "s7429",
+    "s7430",
+    "s7454",
+    "s7491",
+    "s7502"
+   ],
+   "acceptable": [
+    "s274",
+    "s436",
+    "s7465"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = text expressly allocates burden of proof/production or creates a presumption or prima facie evidence rule (including criminal presumption 5601(b) and subsection-level rules in 6015, 7422(e), 7429(g), 6201(d), 7430(c)(4)); signing/recordkeeping/procedural sections out; cross-ref 7465 doubtful.",
+   "added_by_labeler": [
+    "s6663",
+    "s7502"
+   ]
+  },
+  {
+   "id": "TH52",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections cover how charities and other tax-exempt organizations get recognized, notify the IRS, file returns and open their records? List the sections.",
+   "criterion": "Qualifies if the section sets procedures for recognition or notice, annual returns, public inspection, or penalties for failures. Does NOT qualify: the tax or excise charged for prohibited conduct.",
+   "answer": "Sections meeting: Qualifies if the section sets procedures for recognition or notice, annual returns, public inspection, or penalties for failures. Does NOT qualify: the tax or excise charged for prohibited conduct.",
+   "gold": [
+    "s501",
+    "s505",
+    "s506",
+    "s507",
+    "s508",
+    "s527",
+    "s6033",
+    "s6034",
+    "s6050L",
+    "s6050V",
+    "s6104",
+    "s6652",
+    "s6685",
+    "s7428"
+   ],
+   "acceptable": [
+    "s6113",
+    "s6115",
+    "s6710",
+    "s6711",
+    "s6714"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "In = sections setting recognition/notice, annual returns, public inspection or failure penalties for exempt organizations; excise taxes on conduct (chapter 42, 511-513) out; donor-disclosure rules and general-purpose sections doubtful.",
+   "added_by_labeler": [
+    "s6034",
+    "s7428",
+    "s6113",
+    "s6710",
+    "s6711",
+    "s6115",
+    "s6714"
+   ]
+  },
+  {
+   "id": "TH53",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "user",
+   "q": "Which sections deal specifically with tips received by workers, or taxes and credits on tips? List the sections.",
+   "criterion": "Qualifies if the section has a rule specific to tips: deduction, credit, withholding, reporting, or employer deposit of tip taxes. Does NOT qualify: general wage rules that mention tips only in a list.",
+   "answer": "Sections meeting: Qualifies if the section has a rule specific to tips: deduction, credit, withholding, reporting, or employer deposit of tip taxes. Does NOT qualify: general wage rules that mention tips only in a list.",
+   "gold": [
+    "s224",
+    "s3102",
+    "s3121",
+    "s3202",
+    "s3231",
+    "s3401",
+    "s3402",
+    "s45B",
+    "s6041",
+    "s6041A",
+    "s6050W",
+    "s6051",
+    "s6053"
+   ],
+   "acceptable": [],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Section must contain a tip-specific rule (deduction, credit, reporting, withholding, tax on tips); general wage/compensation lists excluded; counts subsections like 3121(q), 3402(k), 3401(f), 3231(e)(3), and the 2025 qualified-tips reporting additions.",
+   "added_by_labeler": [
+    "s6041",
+    "s6041A",
+    "s6050W"
+   ]
+  },
+  {
+   "id": "TH54",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections give an employer a credit or incentive linked to hiring or employing members of designated groups or workers in designated places? List the sections.",
+   "criterion": "Qualifies if the section grants a credit or related definition tied to wages of workers who belong to targeted groups or work in designated zones or tribal areas. Does NOT qualify: general payroll tax cuts.",
+   "answer": "Sections meeting: Qualifies if the section grants a credit or related definition tied to wages of workers who belong to targeted groups or work in designated zones or tribal areas. Does NOT qualify: general payroll tax cuts.",
+   "gold": [
+    "s1396",
+    "s1397",
+    "s3111",
+    "s45A",
+    "s51",
+    "s52"
+   ],
+   "acceptable": [
+    "s1392",
+    "s1393",
+    "s1397C",
+    "s45AA",
+    "s45P"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Credits on wages of targeted-group or zone/tribal workers (WOTC, Indian employment, empowerment zone, and 3111(e) veterans); 1393 only definitions of the zones, military-pay credits and general payroll credits excluded.",
+   "added_by_labeler": []
+  },
+  {
+   "id": "TH55",
+   "category": "global",
+   "kind": "theme",
+   "group": "GT",
+   "style": "legal",
+   "q": "Which sections require or coordinate withholding of tax at source on payments to foreign persons or entities? List the sections.",
+   "criterion": "Qualifies if the section requires withholding or credits withheld tax on payments to nonresident aliens, foreign corporations, or foreign financial institutions and entities. Does NOT qualify: domestic wage withholding.",
+   "answer": "Sections meeting: Qualifies if the section requires withholding or credits withheld tax on payments to nonresident aliens, foreign corporations, or foreign financial institutions and entities. Does NOT qualify: domestic wage withholding.",
+   "gold": [
+    "s1441",
+    "s1442",
+    "s1443",
+    "s1444",
+    "s1445",
+    "s1446",
+    "s1461",
+    "s1462",
+    "s1463",
+    "s1464",
+    "s1471",
+    "s1472",
+    "s1474",
+    "s33"
+   ],
+   "acceptable": [
+    "s1473",
+    "s6414",
+    "s871",
+    "s874",
+    "s881"
+   ],
+   "property": {
+    "kind": "theme"
+   },
+   "label_note": "Chapter 3 and 4 withholding on foreign persons plus section 33 credit; domestic wage and backup withholding excluded; charging sections 871/881 only marginal.",
+   "added_by_labeler": []
+  }
+ ],
+ "d3": {
+  "G02": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G03": {
+   "group": "GH",
+   "set": "test"
+  },
+  "G04": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G06": {
+   "group": "GH",
+   "set": "test"
+  },
+  "G07": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G08": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G09": {
+   "group": "GH",
+   "set": "cal"
+  },
+  "G10": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G11": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G12": {
+   "group": "GH",
+   "set": "test"
+  },
+  "G14": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G15": {
+   "group": "GH",
+   "set": "test"
+  },
+  "G16": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G18": {
+   "group": "GH",
+   "set": "test"
+  },
+  "G19": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G20": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G21": {
+   "group": "GH",
+   "set": "cal"
+  },
+  "G22": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G23": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G24": {
+   "group": "GH",
+   "set": "test"
+  },
+  "G26": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G27": {
+   "group": "GH",
+   "set": "test"
+  },
+  "G28": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G30": {
+   "group": "GH",
+   "set": "test"
+  },
+  "G31": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G32": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G34": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G35": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G36": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G38": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G39": {
+   "group": "GL",
+   "set": "test"
+  },
+  "G40": {
+   "group": "GL",
+   "set": "test"
+  },
+  "U02": {
+   "group": "S",
+   "set": "test"
+  },
+  "U03": {
+   "group": "S",
+   "set": "test"
+  },
+  "U04": {
+   "group": "S",
+   "set": "test"
+  },
+  "U06": {
+   "group": "S",
+   "set": "test"
+  },
+  "U07": {
+   "group": "S",
+   "set": "test"
+  },
+  "U08": {
+   "group": "S",
+   "set": "test"
+  },
+  "U10": {
+   "group": "S",
+   "set": "test"
+  },
+  "U11": {
+   "group": "S",
+   "set": "test"
+  },
+  "U12": {
+   "group": "S",
+   "set": "test"
+  },
+  "U14": {
+   "group": "S",
+   "set": "test"
+  },
+  "U15": {
+   "group": "S",
+   "set": "test"
+  },
+  "U16": {
+   "group": "S",
+   "set": "test"
+  },
+  "U18": {
+   "group": "S",
+   "set": "test"
+  },
+  "U19": {
+   "group": "S",
+   "set": "test"
+  },
+  "U20": {
+   "group": "S",
+   "set": "test"
+  },
+  "U22": {
+   "group": "S",
+   "set": "test"
+  },
+  "U23": {
+   "group": "S",
+   "set": "test"
+  },
+  "U24": {
+   "group": "S",
+   "set": "test"
+  },
+  "P47": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "P14": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "P24": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "P18": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "P36": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "P42": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "P30": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "P12": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "P08": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "P23": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "P27": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "P07": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C42": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C07": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C23": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C48": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C28": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C24": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C12": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C27": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C44": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C06": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C39": {
+   "group": "CTRL",
+   "set": "test"
+  },
+  "C30": {
+   "group": "CTRL",
+   "set": "test"
+  }
+ },
+ "split": {
+  "TH18": "cal",
+  "TH40": "cal",
+  "TH46": "cal",
+  "TH11": "cal",
+  "TH28": "cal",
+  "TH38": "cal",
+  "TH29": "cal",
+  "TH35": "cal",
+  "TH03": "cal",
+  "TH16": "cal",
+  "TH05": "test",
+  "TH53": "test",
+  "TH44": "test",
+  "TH33": "test",
+  "TH17": "test",
+  "TH55": "test",
+  "TH19": "test",
+  "TH43": "test",
+  "TH41": "test",
+  "TH15": "test",
+  "TH06": "test",
+  "TH14": "test",
+  "TH08": "test",
+  "TH31": "test",
+  "TH04": "test",
+  "TH39": "test",
+  "TH32": "test",
+  "TH20": "test",
+  "TH54": "test",
+  "TH07": "test",
+  "TH09": "test",
+  "TH26": "test",
+  "TH25": "test",
+  "TH22": "test",
+  "TH24": "test",
+  "TH02": "test",
+  "TH01": "test",
+  "TH27": "test",
+  "TH23": "test",
+  "TH51": "test",
+  "TH34": "test",
+  "TH52": "test",
+  "TH48": "test",
+  "TH36": "test",
+  "TH30": "test"
+ },
+ "dropped": [
+  {
+   "id": "TH10",
+   "why": "fuera de la revisión (encabezado delator, demasiado amplia u oro fuera de 3-30)"
+  },
+  {
+   "id": "TH12",
+   "why": "fuera de la revisión (encabezado delator, demasiado amplia u oro fuera de 3-30)"
+  },
+  {
+   "id": "TH13",
+   "why": "fuera de la revisión (encabezado delator, demasiado amplia u oro fuera de 3-30)"
+  },
+  {
+   "id": "TH21",
+   "why": "fuera de la revisión (encabezado delator, demasiado amplia u oro fuera de 3-30)"
+  },
+  {
+   "id": "TH37",
+   "why": "fuera de la revisión (encabezado delator, demasiado amplia u oro fuera de 3-30)"
+  },
+  {
+   "id": "TH42",
+   "why": "fuera de la revisión (encabezado delator, demasiado amplia u oro fuera de 3-30)"
+  },
+  {
+   "id": "TH45",
+   "why": "fuera de la revisión (encabezado delator, demasiado amplia u oro fuera de 3-30)"
+  },
+  {
+   "id": "TH47",
+   "why": "fuera de la revisión (encabezado delator, demasiado amplia u oro fuera de 3-30)"
+  },
+  {
+   "id": "TH49",
+   "why": "fuera de la revisión (encabezado delator, demasiado amplia u oro fuera de 3-30)"
+  },
+  {
+   "id": "TH50",
+   "why": "fuera de la revisión (encabezado delator, demasiado amplia u oro fuera de 3-30)"
+  }
+ ]
+}

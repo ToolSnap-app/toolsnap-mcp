@@ -1,0 +1,29 @@
+{
+ "id": "TH13",
+ "in": [
+  "121",
+  "143",
+  "163",
+  "216",
+  "25",
+  "280A",
+  "36",
+  "6050H",
+  "6050J",
+  "6709"
+ ],
+ "doubtful": [
+  "108",
+  "1038",
+  "56",
+  "6045",
+  "528",
+  "107"
+ ],
+ "added": [
+  "6050J",
+  "108",
+  "107"
+ ],
+ "note": "Individual's home only: purchase credits, mortgage interest/bonds/MCCs, sale exclusion, home-office/vacation-home, co-op housing, home-loan and foreclosure reporting; broad sections kept doubtful when home rule is a sub-part."
+}

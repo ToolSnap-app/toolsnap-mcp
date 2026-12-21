@@ -1,0 +1,19 @@
+{
+ "id": "TH14",
+ "in": [
+  "25E",
+  "30D",
+  "45",
+  "45Y",
+  "48",
+  "48D",
+  "48E",
+  "6417",
+  "6418"
+ ],
+ "doubtful": [
+  "45J"
+ ],
+ "added": [],
+ "note": "In if section provides direct pay/transfer (6417, 6418, 48D, 30D point-of-sale transfer) or operatively cross-refers to a 6417 election or 30D(g) transfer; credits only listed in 6417(b)/6418(f) are out."
+}

@@ -1,0 +1,27 @@
+{
+ "id": "TH16",
+ "in": [
+  "1091",
+  "1092",
+  "1211",
+  "1233",
+  "183",
+  "280A",
+  "465",
+  "469",
+  "470",
+  "58"
+ ],
+ "doubtful": [
+  "165",
+  "1212",
+  "461",
+  "704",
+  "1366",
+  "464"
+ ],
+ "added": [
+  "704"
+ ],
+ "note": "Loss limits by at-risk, passive, hobby, wash sale/straddle/short sale, tax-exempt use, home office, capital loss cap; ownership-change (382-384) and related-party (267) excluded."
+}

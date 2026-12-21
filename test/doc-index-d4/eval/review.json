@@ -1,0 +1,462 @@
+{
+ "TH01": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "1058"
+  ],
+  "doubt_to_out": []
+ },
+ "TH02": {
+  "in_to_doubt": [],
+  "out_to_doubt": [
+   "755"
+  ],
+  "doubt_to_in": [
+   "108"
+  ],
+  "doubt_to_out": [
+   "4951",
+   "4941"
+  ]
+ },
+ "TH03": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": [
+   "9501",
+   "530",
+   "213"
+  ]
+ },
+ "TH04": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "6033",
+   "6662",
+   "6664"
+  ],
+  "doubt_to_out": []
+ },
+ "TH05": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "72"
+  ],
+  "doubt_to_out": []
+ },
+ "TH06": {
+  "in_to_doubt": [],
+  "out_to_doubt": [
+   "751"
+  ],
+  "doubt_to_in": [
+   "453B"
+  ],
+  "doubt_to_out": []
+ },
+ "TH07": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "106",
+   "4975"
+  ],
+  "doubt_to_out": []
+ },
+ "TH08": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "162"
+  ],
+  "doubt_to_out": []
+ },
+ "TH09": {
+  "in_to_doubt": [],
+  "out_to_doubt": [
+   "3402"
+  ],
+  "doubt_to_in": [
+   "107",
+   "3231",
+   "117",
+   "79",
+   "105"
+  ],
+  "doubt_to_out": []
+ },
+ "TH11": {
+  "in_to_doubt": [],
+  "out_to_doubt": [
+   "45"
+  ],
+  "doubt_to_in": [
+   "291",
+   "57"
+  ],
+  "doubt_to_out": []
+ },
+ "TH14": {
+  "in_to_doubt": [
+   "48"
+  ],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": []
+ },
+ "TH15": {
+  "in_to_doubt": [],
+  "out_to_doubt": [
+   "263A"
+  ],
+  "doubt_to_in": [
+   "179D",
+   "263"
+  ],
+  "doubt_to_out": []
+ },
+ "TH16": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "165"
+  ],
+  "doubt_to_out": [
+   "464"
+  ]
+ },
+ "TH17": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "1351",
+   "593"
+  ],
+  "doubt_to_out": []
+ },
+ "TH18": {
+  "in_to_doubt": [
+   "1275"
+  ],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "1271",
+   "1278"
+  ],
+  "doubt_to_out": []
+ },
+ "TH19": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": [
+   "1374"
+  ]
+ },
+ "TH20": {
+  "in_to_doubt": [
+   "2704"
+  ],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "409",
+   "4946",
+   "4975"
+  ],
+  "doubt_to_out": [
+   "704"
+  ]
+ },
+ "TH22": {
+  "in_to_doubt": [],
+  "out_to_doubt": [
+   "59A"
+  ],
+  "doubt_to_in": [
+   "2501"
+  ],
+  "doubt_to_out": []
+ },
+ "TH23": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "368"
+  ],
+  "doubt_to_out": [
+   "6504"
+  ]
+ },
+ "TH24": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "4052"
+  ],
+  "doubt_to_out": [
+   "4216"
+  ]
+ },
+ "TH25": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "45",
+   "3121",
+   "3309",
+   "3402"
+  ],
+  "doubt_to_out": []
+ },
+ "TH26": {
+  "in_to_doubt": [
+   "679"
+  ],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "2042",
+   "672"
+  ],
+  "doubt_to_out": [
+   "2519",
+   "2703"
+  ]
+ },
+ "TH27": {
+  "in_to_doubt": [],
+  "out_to_doubt": [
+   "2701"
+  ],
+  "doubt_to_in": [
+   "408",
+   "453B",
+   "2652",
+   "402",
+   "121"
+  ],
+  "doubt_to_out": []
+ },
+ "TH28": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "2642",
+   "2031"
+  ],
+  "doubt_to_out": []
+ },
+ "TH29": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": [
+   "2031"
+  ]
+ },
+ "TH30": {
+  "in_to_doubt": [
+   "7705"
+  ],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": [
+   "3403",
+   "1402"
+  ]
+ },
+ "TH31": {
+  "in_to_doubt": [],
+  "out_to_doubt": [
+   "6056"
+  ],
+  "doubt_to_in": [
+   "3132",
+   "3305",
+   "1402",
+   "3134"
+  ],
+  "doubt_to_out": [
+   "7871"
+  ]
+ },
+ "TH32": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "401"
+  ],
+  "doubt_to_out": [
+   "3306"
+  ]
+ },
+ "TH33": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "24"
+  ],
+  "doubt_to_out": []
+ },
+ "TH34": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "410",
+   "4980"
+  ],
+  "doubt_to_out": [
+   "1361"
+  ]
+ },
+ "TH35": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": [
+   "4105",
+   "4041",
+   "7342"
+  ]
+ },
+ "TH36": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "5124"
+  ],
+  "doubt_to_out": [
+   "5684",
+   "4401"
+  ]
+ },
+ "TH38": {
+  "in_to_doubt": [],
+  "out_to_doubt": [
+   "4662"
+  ],
+  "doubt_to_in": [
+   "4081"
+  ],
+  "doubt_to_out": [
+   "4221",
+   "40",
+   "6422",
+   "40A"
+  ]
+ },
+ "TH39": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": []
+ },
+ "TH40": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": []
+ },
+ "TH41": {
+  "in_to_doubt": [
+   "6864"
+  ],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": [
+   "6213",
+   "7485"
+  ]
+ },
+ "TH43": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "7508"
+  ],
+  "doubt_to_out": [
+   "1351",
+   "6601"
+  ]
+ },
+ "TH44": {
+  "in_to_doubt": [],
+  "out_to_doubt": [
+   "7422"
+  ],
+  "doubt_to_in": [
+   "7611"
+  ],
+  "doubt_to_out": [
+   "6696",
+   "1313"
+  ]
+ },
+ "TH46": {
+  "in_to_doubt": [
+   "6701",
+   "6703"
+  ],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "6664",
+   "6011"
+  ],
+  "doubt_to_out": []
+ },
+ "TH48": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "877A",
+   "6427",
+   "6655",
+   "6343",
+   "6654",
+   "7426"
+  ],
+  "doubt_to_out": []
+ },
+ "TH51": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": [
+   "5613"
+  ]
+ },
+ "TH52": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [
+   "501"
+  ],
+  "doubt_to_out": [
+   "7611",
+   "6110"
+  ]
+ },
+ "TH53": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": []
+ },
+ "TH54": {
+  "in_to_doubt": [],
+  "out_to_doubt": [
+   "45AA"
+  ],
+  "doubt_to_in": [],
+  "doubt_to_out": []
+ },
+ "TH55": {
+  "in_to_doubt": [],
+  "out_to_doubt": [],
+  "doubt_to_in": [],
+  "doubt_to_out": []
+ }
+}

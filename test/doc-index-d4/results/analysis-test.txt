@@ -1,8 +1,6 @@
-npm notice run npx
-npm notice run 'tsx' analyze.ts
 GT   AJ n= 35 D4    compl  14.3% parc  74.3% cov 0.6166 prec 0.8324 falsa 2.9% $/q 0.0108 p50 187s barridos/q 0 fichas 36634
 GT   D  n= 35 D4    compl  25.7% parc    60% cov 0.669 prec 0.8359 falsa 8.6% $/q 0.0058 p50 174s barridos/q 0 fichas 80789
-GT   E  n=  3 D4    compl  33.3% parc  66.7% cov 0.7 prec 0.77 falsa 0% $/q 0.1495 p50 172s barridos/q 1 fichas 22087
+GT   E  n= 35 D4    compl  17.1% parc  74.3% cov 0.6868 prec 0.8182 falsa 0% $/q 0.1432 p50 172s barridos/q 0.9429 fichas 19460
 GT   EN n= 35 D4    compl    20% parc  62.9% cov 0.6608 prec 0.8426 falsa 5.7% $/q 0.1341 p50 178s barridos/q 0.8857 fichas 22788
 GH   AJ n=  8 D3    compl  37.5% parc  62.5% cov 0.9886 prec 0.7857 falsa 0% $/q 0.0077 p50 23s barridos/q 0 fichas 32651
 GH   D  n=  8 D3    compl  37.5% parc  62.5% cov 1 prec 0.7567 falsa 12.5% $/q 0.0032 p50 19s barridos/q 0 fichas 39152
@@ -18,7 +16,7 @@ S    D  n= 18 D3    compl  94.4% parc     0% inv 5.6% falsa 22.2% $/q 0.0023 p50
 S    EN n= 18 D4    compl   100% parc     0% inv 0% falsa 22.2% $/q 0.0034 p50 8s barridos/q 0 fichas 6827
 ALL  AJ n=107 D4+D3 compl  47.7% parc  43.9% falsa 5.6% $/q 0.0078 p50 23s barridos/q 0 fichas 30708
 ALL  D  n=107 D4+D3 compl  64.5% parc  27.1% falsa 8.4% $/q 0.0042 p50 18s barridos/q 0 fichas 57077
-ALL  E  n=  3 D4    compl  33.3% parc  66.7% falsa 0% $/q 0.1495 p50 172s barridos/q 1 fichas 22087
+ALL  E  n= 35 D4    compl  17.1% parc  74.3% falsa 0% $/q 0.1432 p50 172s barridos/q 0.9429 fichas 19460
 ALL  EN n=107 D4    compl  63.6% parc    29% falsa 5.6% $/q 0.0497 p50 12s barridos/q 0.3084 fichas 20000
 
-Barrido solo (GT, primer barrido, umbral 0.6): n=37 P media 0.6701 R media 0.7728 devueltas mediana 17; Jev 0.1465 $/barrido, pared mediana 160 s
+Barrido solo (GT, primer barrido, umbral 0.6): n=64 P media 0.6935 R media 0.7639 devueltas mediana 13; Jev 0.1462 $/barrido, pared mediana 156 s

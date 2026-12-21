@@ -1,0 +1,278 @@
+{
+ "TH01": {
+  "s1038": "doubtful",
+  "s121": "out",
+  "s1359": "in",
+  "s351": "out",
+  "s451": "in",
+  "s7518": "in"
+ },
+ "TH02": {
+  "s2": "out",
+  "s269": "out",
+  "s336": "in"
+ },
+ "TH04": {
+  "s2055": "in",
+  "s2522": "in",
+  "s6034": "doubtful",
+  "s6104": "doubtful",
+  "s6685": "out",
+  "s6720B": "in",
+  "s6721": "doubtful"
+ },
+ "TH05": {
+  "s1016": "doubtful",
+  "s170": "doubtful",
+  "s3202": "doubtful",
+  "s419": "out",
+  "s4372": "out",
+  "s6724": "out",
+  "s807": "out",
+  "s816": "out",
+  "s817A": "out",
+  "s818": "out",
+  "s832": "out",
+  "s848": "out"
+ },
+ "TH06": {
+  "s1059": "in",
+  "s1092": "doubtful",
+  "s1202": "in",
+  "s1233": "doubtful",
+  "s1234A": "doubtful",
+  "s1248": "in",
+  "s1250": "doubtful",
+  "s1276": "in",
+  "s1291": "in",
+  "s1298": "in",
+  "s4982": "doubtful",
+  "s631": "in",
+  "s683": "doubtful",
+  "s731": "doubtful",
+  "s737": "doubtful",
+  "s897": "in",
+  "s988": "doubtful"
+ },
+ "TH07": {
+  "s408": "doubtful"
+ },
+ "TH08": {
+  "s1": "out",
+  "s11": "out",
+  "s280H": "doubtful",
+  "s444": "out"
+ },
+ "TH09": {
+  "s102": "out",
+  "s108": "out",
+  "s217": "out",
+  "s74": "in"
+ },
+ "TH14": {
+  "s30C": "out",
+  "s38": "out",
+  "s39": "out",
+  "s40A": "out",
+  "s6434": "doubtful"
+ },
+ "TH15": {
+  "s167": "in"
+ },
+ "TH17": {
+  "s1042": "in",
+  "s1257": "doubtful",
+  "s126": "out",
+  "s1363": "in",
+  "s1397A": "in",
+  "s175": "out",
+  "s198": "in",
+  "s223": "in",
+  "s263A": "in",
+  "s40": "in",
+  "s40A": "in",
+  "s468": "in",
+  "s48": "in",
+  "s6426": "in",
+  "s7518": "in",
+  "s91": "in"
+ },
+ "TH19": {
+  "s1374": "out",
+  "s269A": "doubtful",
+  "s269B": "out",
+  "s332": "out",
+  "s351": "out"
+ },
+ "TH20": {
+  "s1239": "out"
+ },
+ "TH22": {
+  "s367": "out",
+  "s965": "in"
+ },
+ "TH23": {
+  "s1062": "doubtful",
+  "s6015": "in",
+  "s6155": "doubtful",
+  "s6241": "in",
+  "s6504": "doubtful",
+  "s6651": "out",
+  "s965": "doubtful"
+ },
+ "TH24": {
+  "s1298": "in",
+  "s1397C": "doubtful",
+  "s162": "doubtful",
+  "s167": "in",
+  "s4216": "doubtful",
+  "s502": "out",
+  "s514": "doubtful",
+  "s543": "doubtful",
+  "s611": "in",
+  "s636": "in",
+  "s954": "doubtful"
+ },
+ "TH25": {
+  "s1391": "in",
+  "s1393": "in",
+  "s1402": "doubtful",
+  "s170": "in",
+  "s179D": "doubtful",
+  "s246": "out",
+  "s30D": "out",
+  "s401": "in",
+  "s48E": "in",
+  "s5000A": "in",
+  "s56A": "in",
+  "s6417": "doubtful",
+  "s7701": "doubtful"
+ },
+ "TH26": {
+  "s1014": "doubtful",
+  "s2511": "out",
+  "s645": "in"
+ },
+ "TH27": {
+  "s1015": "in",
+  "s152": "doubtful",
+  "s2043": "in",
+  "s220": "in",
+  "s223": "in",
+  "s382": "doubtful",
+  "s50": "in",
+  "s6013": "out",
+  "s6015": "doubtful",
+  "s6019": "doubtful"
+ },
+ "TH30": {
+  "s1563": "out",
+  "s3402": "out",
+  "s52": "out",
+  "s530": "out"
+ },
+ "TH31": {
+  "s3111": "out",
+  "s3302": "out",
+  "s3401": "in"
+ },
+ "TH32": {
+  "s2055": "out",
+  "s3306": "out",
+  "s404": "in",
+  "s414A": "in",
+  "s514": "in",
+  "s6115": "in",
+  "s7702": "in",
+  "s79": "in"
+ },
+ "TH33": {
+  "s139": "out",
+  "s139M": "out",
+  "s3111": "out",
+  "s32": "doubtful",
+  "s36": "out",
+  "s36B": "doubtful",
+  "s45S": "out",
+  "s7527": "out",
+  "s85": "doubtful",
+  "s9501": "out"
+ },
+ "TH34": {
+  "s1361": "out"
+ },
+ "TH36": {
+  "s4101": "out",
+  "s4424": "doubtful",
+  "s5846": "doubtful",
+  "s5861": "in",
+  "s5871": "doubtful"
+ },
+ "TH39": {
+  "s6103": "out",
+  "s6110": "in",
+  "s6713": "out",
+  "s7214": "out",
+  "s7217": "out"
+ },
+ "TH41": {
+  "s1294": "in",
+  "s501": "out",
+  "s6303": "doubtful",
+  "s6305": "out",
+  "s7485": "doubtful",
+  "s7508": "in"
+ },
+ "TH43": {
+  "s1062": "in",
+  "s1363": "in",
+  "s6331": "doubtful",
+  "s6601": "out",
+  "s6651": "out",
+  "s6654": "out"
+ },
+ "TH44": {
+  "s453": "in"
+ },
+ "TH48": {
+  "s163": "doubtful",
+  "s409A": "in",
+  "s42": "in",
+  "s444": "out",
+  "s453": "in",
+  "s457A": "in",
+  "s460": "in",
+  "s7519": "in",
+  "s995": "in"
+ },
+ "TH51": {
+  "s1092": "in",
+  "s162": "out",
+  "s280G": "in",
+  "s508": "in",
+  "s6694": "out",
+  "s6700": "out",
+  "s6703": "in",
+  "s679": "in",
+  "s7427": "in"
+ },
+ "TH52": {
+  "s6001": "out",
+  "s6011": "doubtful",
+  "s6072": "in"
+ },
+ "TH53": {
+  "s3111": "out",
+  "s32": "out",
+  "s3306": "in",
+  "s451": "in",
+  "s6652": "in"
+ },
+ "TH55": {
+  "s3402": "doubtful",
+  "s4948": "out",
+  "s5000C": "in",
+  "s565": "in",
+  "s885": "doubtful"
+ }
+}

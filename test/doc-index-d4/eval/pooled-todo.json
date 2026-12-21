@@ -1,0 +1,414 @@
+{
+ "TH01": {
+  "q": "Which sections allow a taxpayer to defer or avoid recognizing gain on a disposition of property because the taxpayer receives or acquires substitute property (by exchange or by reinvesting the proceeds)? List the sections.",
+  "criterion": "Qualifies if the section itself provides nonrecognition or deferral of gain on a sale, exchange, conversion or divestiture where the taxpayer takes replacement or substitute property, including a reinvestment-of-proceeds election. Does NOT qualify: contributions of property to a corporation or partnership in exchange for an interest, corporate reorganizations, installment-sale deferral, or exclusions of gain that need no replacement property.",
+  "check": [
+   "1038",
+   "121",
+   "1359",
+   "351",
+   "451",
+   "7518"
+  ]
+ },
+ "TH02": {
+  "q": "Which sections stop people from getting a tax loss or deduction (or special tax result) on a deal with a family member or a company they control? List the sections.",
+  "criterion": "Qualifies if the section denies, defers or recharacterizes a loss, deduction, basis, or gain because the parties to the transaction are related (family members, commonly controlled entities, partner and controlled partnership, related importers). Does NOT qualify: sections that merely define ownership attribution without applying a consequence, or general anti-abuse rules not keyed to relatedness.",
+  "check": [
+   "2",
+   "269",
+   "336"
+  ]
+ },
+ "TH04": {
+  "q": "Which sections impose substantiation, acknowledgment, disclosure, reporting or valuation requirements, or penalties for violating them, specifically in connection with charitable contributions? List the sections.",
+  "criterion": "Qualifies if the section requires donors, donees or appraisers to document, disclose, report or value charitable gifts, or penalizes failures or fraud in doing so. Does NOT qualify: sections that only define what is deductible or that tax the exempt organization's own conduct (self-dealing, excess benefit).",
+  "check": [
+   "2055",
+   "2522",
+   "6034",
+   "6104",
+   "6685",
+   "6720B",
+   "6721"
+  ]
+ },
+ "TH05": {
+  "q": "Which sections deal with how life insurance policies are taxed, defined, bought or sold, or reported, whether owned by individuals or by employers? List the sections.",
+  "criterion": "Qualifies if a section's main operative rule concerns life insurance contracts: tax on proceeds, definition of what counts as life insurance, exchanges, premium deductibility, estate inclusion, employer-owned or purchased coverage, or reporting of policy transactions. Does NOT qualify: sections on retirement annuities generally or insurance-company taxation that only mention life insurance in passing.",
+  "check": [
+   "1016",
+   "170",
+   "3202",
+   "419",
+   "4372",
+   "6724",
+   "807",
+   "816",
+   "817A",
+   "818",
+   "832",
+   "848"
+  ]
+ },
+ "TH06": {
+  "q": "Which sections treat a taxpayer as having sold, exchanged or realized gain on property, or require annual mark-to-market, even though there has been no actual sale to a third party? List the sections.",
+  "criterion": "Qualifies if the section deems a sale, constructive disposition or mark-to-market gain or loss to occur (at year end, on distribution, on expatriation, on a hedging position, on a transfer abroad). Does NOT qualify: ordinary recognition rules for actual sales, or sections that only accelerate income recognition without deeming a disposition.",
+  "check": [
+   "1059",
+   "1092",
+   "1202",
+   "1233",
+   "1234A",
+   "1248",
+   "1250",
+   "1276",
+   "1291",
+   "1298",
+   "4982",
+   "631",
+   "683",
+   "731",
+   "737",
+   "897",
+   "988"
+  ]
+ },
+ "TH07": {
+  "q": "Which sections set up special-purpose savings accounts (for health, education, disability or children) and the rules or penalties that go with them? List the sections.",
+  "criterion": "Qualifies if the section creates, governs, taxes excess contributions to, or requires reports or comparability rules for an account earmarked for a specific non-retirement purpose (health savings, medical savings, tuition, education, disability, children's savings accounts). Does NOT qualify: ordinary IRAs, 401(k) and other retirement plans except where the section equally covers these special accounts.",
+  "check": [
+   "408"
+  ]
+ },
+ "TH08": {
+  "q": "Which sections limit an employer's deduction for executive or insider pay, tax such pay on the recipient, or tax deferred compensation that does not meet timing rules? List the sections.",
+  "criterion": "Qualifies if the section denies a deduction for, imposes an excise tax on, or accelerates income inclusion of, compensation because it is excessive, contingent on a change of control, paid to insiders or covered executives, or deferred outside permitted rules. Does NOT qualify: qualified retirement plan funding limits for rank-and-file plans or general reasonable-compensation deduction rules.",
+  "check": [
+   "1",
+   "11",
+   "280H",
+   "444"
+  ]
+ },
+ "TH09": {
+  "q": "Which sections let employees leave out of their income, or out of their wages for payroll tax, benefits their employer gives them instead of cash pay? List the sections.",
+  "criterion": "Qualifies if the section excludes from an employee's gross income (or from wages) benefits furnished by or through an employer: health coverage, meals, lodging, education help, dependent care, adoption help, cafeteria plans, fringe benefits. Does NOT qualify: general gifts, scholarships not tied to employment, or deductions for the employer.",
+  "check": [
+   "102",
+   "108",
+   "217",
+   "74"
+  ]
+ },
+ "TH14": {
+  "q": "Which sections let a taxpayer take a credit as a direct cash payment from the Treasury or sell or transfer it to an unrelated party instead of using it against its own tax? List the sections.",
+  "criterion": "Qualifies if the section itself provides, or cross-refers to in operative terms, elective (direct) payment or transfer of a tax credit for cash. Does NOT qualify: refundable credits that merely exceed tax liability, or sections that mention credit transfers only in a definition list.",
+  "check": [
+   "30C",
+   "38",
+   "39",
+   "40A",
+   "6434"
+  ]
+ },
+ "TH15": {
+  "q": "Which sections let a taxpayer elect to deduct or write off currently, or over a short fixed period, a cost that would otherwise have to be capitalized? List the sections.",
+  "criterion": "Qualifies if the section authorizes an election (or automatic rule) to expense or amortize a capital-type outlay (equipment, organization costs, start-up costs, remediation, productions, mine safety, farm inputs) outside ordinary depreciation schedules. Does NOT qualify: general depreciation methods, or deductions for costs that were never capital.",
+  "check": [
+   "167"
+  ]
+ },
+ "TH17": {
+  "q": "Which sections make you pay back an earlier tax deduction, credit or subsidy (as extra income or extra tax) when you sell the property or stop using it the way you said you would? List the sections.",
+  "criterion": "Qualifies if the section recaptures a prior tax benefit: depreciation or expense recapture treated as ordinary income, investment-credit recapture, subsidy recapture, or recapture of excess deductions. Does NOT qualify: general capital-gain rate rules or rules that only deny future benefits without clawing back past ones.",
+  "check": [
+   "1042",
+   "1257",
+   "126",
+   "1363",
+   "1397A",
+   "175",
+   "198",
+   "223",
+   "263A",
+   "40",
+   "40A",
+   "468",
+   "48",
+   "6426",
+   "7518",
+   "91"
+  ]
+ },
+ "TH19": {
+  "q": "Which sections restrict a corporation or its acquirer from using tax losses, credits or built-in losses that were generated before an ownership change, acquisition, or property transfer? List the sections.",
+  "criterion": "Qualifies if the section limits use of NOLs, credits, or built-in losses because of a change in ownership, an acquisition made for tax avoidance, or a transfer or allocation of loss property (corporate or partnership). Does NOT qualify: ordinary loss limitation rules unrelated to ownership change or transfers (passive loss, at-risk).",
+  "check": [
+   "1374",
+   "269A",
+   "269B",
+   "332",
+   "351"
+  ]
+ },
+ "TH20": {
+  "q": "Which sections contain rules for attributing stock or other ownership interests from one person to another (family, entities, beneficiaries) for purposes of applying a tax test? List the sections.",
+  "criterion": "Qualifies if the section itself sets out constructive-ownership or attribution rules (spouse and family, entity to owner, owner to entity, options) used to decide ownership tests. Does NOT qualify: sections that merely say they apply another section's attribution rules without adding any of their own.",
+  "check": [
+   "1239"
+  ]
+ },
+ "TH22": {
+  "q": "Which sections deal with US citizens or companies leaving the country, or switching their home country, to cut their taxes? List the sections.",
+  "criterion": "Qualifies if the section taxes, reports, or penalizes giving up US citizenship or long-term residence, or reincorporating abroad (inversions), or taxes gifts from those who left. Does NOT qualify: general rules about nonresident aliens or foreign corporations.",
+  "check": [
+   "367",
+   "965"
+  ]
+ },
+ "TH23": {
+  "q": "Which sections deal with how a bankruptcy or receivership affects tax, tax filing, deadlines, or tax claims? List the sections.",
+  "criterion": "Qualifies if the section contains a special rule triggered by bankruptcy (title 11), receivership or insolvency: debt discharge, treatment of the estate, filing, claims, suspension of limitation periods, penalties, Tax Court intervention. Does NOT qualify: sections that mention insolvency only as a general factor, or insolvent pension plans.",
+  "check": [
+   "1062",
+   "6015",
+   "6155",
+   "6241",
+   "6504",
+   "6651",
+   "965"
+  ]
+ },
+ "TH24": {
+  "q": "Which sections have special tax rules for people who rent or lease property to others, or who lease it from others? List the sections.",
+  "criterion": "Qualifies if the section creates a special rule for lessors or lessees or for leased property: improvements by tenants, lease acquisition costs, rent accrual, lease cancellation, lease-related depreciation limits, tax-exempt use leases, sale of leased vehicles. Does NOT qualify: sections where leasing is only an example of a business activity.",
+  "check": [
+   "1298",
+   "1397C",
+   "162",
+   "167",
+   "4216",
+   "502",
+   "514",
+   "543",
+   "611",
+   "636",
+   "954"
+  ]
+ },
+ "TH25": {
+  "q": "Which sections give special tax treatment to Native American tribes, tribal members, or Alaska Native entities? List the sections.",
+  "criterion": "Qualifies if the section's rule is specifically for Indian tribes or tribal governments, individual Indians, Indian-produced goods or employment, or Alaska Native corporations and settlement trusts. Does NOT qualify: sections that include tribal governments only as one entry in a definition of State or government.",
+  "check": [
+   "1391",
+   "1393",
+   "1402",
+   "170",
+   "179D",
+   "246",
+   "30D",
+   "401",
+   "48E",
+   "5000A",
+   "56A",
+   "6417",
+   "7701"
+  ]
+ },
+ "TH26": {
+  "q": "Which sections attribute transferred property or its income to the transferor, or pull it into the transferor's taxable estate or gift, because the transferor kept an interest, power or right to revoke? List the sections.",
+  "criterion": "Qualifies if the section treats the grantor or transferor as owner for income tax or as having an includible estate or valued gift because of a retained interest, retained power over enjoyment, reversion or revocation right. Does NOT qualify: sections taxing beneficiaries or powers held by someone other than the transferor unless tied to treating that person as owner.",
+  "check": [
+   "1014",
+   "2511",
+   "645"
+  ]
+ },
+ "TH27": {
+  "q": "Which sections deal with transfers of property between husband and wife, or former spouses, and how those transfers are taxed or deducted? List the sections.",
+  "criterion": "Qualifies if the section provides nonrecognition, deduction, valuation, inclusion, splitting or recovery rules for transfers between spouses or incident to divorce. Does NOT qualify: general joint return rules or sections where spouse is merely a family-member category.",
+  "check": [
+   "1015",
+   "152",
+   "2043",
+   "220",
+   "223",
+   "382",
+   "50",
+   "6013",
+   "6015",
+   "6019"
+  ]
+ },
+ "TH30": {
+  "q": "Which sections determine whether a worker is an employee or an independent contractor, or who is treated as the employer, for employment taxes? List the sections.",
+  "criterion": "Qualifies if the section decides employee status, employer identity, or liability when workers are misclassified or supplied through intermediaries (professional employer organizations, sellers, sitters, film projects). Does NOT qualify: rates of tax or general wage definitions with no status rule.",
+  "check": [
+   "1563",
+   "3402",
+   "52",
+   "530"
+  ]
+ },
+ "TH31": {
+  "q": "Which sections specify how federal, state or local governmental employers and their workers are handled for employment tax purposes? List the sections.",
+  "criterion": "Qualifies if the section has rules specific to governmental employers, instrumentalities or their employees for employment taxes (returns, payment, coverage, exemptions, federal service). Does NOT qualify: income tax treatment of government entities generally.",
+  "check": [
+   "3111",
+   "3302",
+   "3401"
+  ]
+ },
+ "TH32": {
+  "q": "Which sections give special treatment to churches, ministers or religious groups? List the sections.",
+  "criterion": "Qualifies if the section contains an exclusion, exemption, filing relief, plan rule or audit limit specific to churches, ministers, religious orders or religious faiths. Does NOT qualify: sections that only list religious purposes as one among many exempt purposes or charity categories.",
+  "check": [
+   "2055",
+   "3306",
+   "404",
+   "414A",
+   "514",
+   "6115",
+   "7702",
+   "79"
+  ]
+ },
+ "TH33": {
+  "q": "Which sections provide temporary stimulus, pandemic, or emergency relief payments or credits to individuals or employers? List the sections.",
+  "criterion": "Qualifies if the section grants a rebate, payroll credit, retention credit, premium assistance, or advance payment of a credit that applies for specified 2020-2021 periods in response to the pandemic or stimulus. Does NOT qualify: permanent credits and disaster-area relief.",
+  "check": [
+   "139",
+   "139M",
+   "3111",
+   "32",
+   "36",
+   "36B",
+   "45S",
+   "7527",
+   "85",
+   "9501"
+  ]
+ },
+ "TH34": {
+  "q": "Which sections regulate employee stock ownership plans and employee-owned businesses, including their tax benefits, limits and penalties? List the sections.",
+  "criterion": "Qualifies if the section gives ESOPs or employee-owned cooperatives a special rule: tax-credit ESOP qualification, sale-to-ESOP deferral, contribution deductions, limits, prohibited allocations, or excise taxes on ESOP dispositions. Does NOT qualify: general qualified-plan rules with no ESOP-specific provision.",
+  "check": [
+   "1361"
+  ]
+ },
+ "TH36": {
+  "q": "Which sections impose or administer an annual special or occupational tax on persons engaged in particular businesses, together with its registration and penalty provisions? List the sections.",
+  "criterion": "Qualifies if the section imposes, collects, defines liability for, exempts from, registers for, or penalizes nonpayment of a special tax on engaging in a business (wagering, alcohol, tobacco, firearms). Does NOT qualify: taxes on products or transactions without an occupational element.",
+  "check": [
+   "4101",
+   "4424",
+   "5846",
+   "5861",
+   "5871"
+  ]
+ },
+ "TH39": {
+  "q": "Which sections give private parties a right to sue for damages, costs or fees arising from IRS or third-party tax misconduct? List the sections.",
+  "criterion": "Qualifies if the section creates a civil damages or fee-recovery action for improper disclosure, failure to release a lien, unauthorized collection, fraudulent information returns, enticement of disclosure, wrongful levy, or prevailing-party costs. Does NOT qualify: refund suits for overpaid tax or suits by the United States.",
+  "check": [
+   "6103",
+   "6110",
+   "6713",
+   "7214",
+   "7217"
+  ]
+ },
+ "TH41": {
+  "q": "Which sections provide for immediate or accelerated assessment or collection because the Government's collection is in jeopardy, or review such actions? List the sections.",
+  "criterion": "Qualifies if the section authorizes termination or jeopardy assessments or levies, stays them, creates presumptions when large cash is found, or provides review. Does NOT qualify: ordinary deficiency procedures.",
+  "check": [
+   "1294",
+   "501",
+   "6303",
+   "6305",
+   "7485",
+   "7508"
+  ]
+ },
+ "TH43": {
+  "q": "Which sections let taxpayers pay their tax late, in installments or after an extension, without immediate default? List the sections.",
+  "criterion": "Qualifies if the section permits delay or installment of payment of tax: installment agreements, extensions for hardship, estate remainders, carrybacks, closely held business, expropriation recoveries, foreign earnings. Does NOT qualify: extensions of time to file returns, or penalty relief.",
+  "check": [
+   "1062",
+   "1363",
+   "6331",
+   "6601",
+   "6651",
+   "6654"
+  ]
+ },
+ "TH44": {
+  "q": "Which sections suspend, extend, or toll a statute of limitations or a statutory time period in particular circumstances? List the sections.",
+  "criterion": "Qualifies if the section extends, suspends or tolls a limitation period for assessment, collection, refund, suit, or prosecution because of events such as summons, bankruptcy, joint-return relief claims, financial disability, hostage status, or agreed extensions. Does NOT qualify: base period rules that contain no suspension or extension.",
+  "check": [
+   "453"
+  ]
+ },
+ "TH48": {
+  "q": "Which sections deal with interest charged or paid on tax amounts, including charges for deferral? List the sections.",
+  "criterion": "Qualifies if the section imposes or computes interest owed to or by the Government on tax underpayments, overpayments, deferrals, deposits, or accumulation distributions. Does NOT qualify: interest as an income or deduction item between private parties.",
+  "check": [
+   "163",
+   "409A",
+   "42",
+   "444",
+   "453",
+   "457A",
+   "460",
+   "7519",
+   "995"
+  ]
+ },
+ "TH51": {
+  "q": "Which sections shift or fix the burden of proof, or create presumptions that decide factual questions in tax disputes? List the sections.",
+  "criterion": "Qualifies if the section places a burden of proof on a party or creates a presumption (for example about profit motive, signatures, purpose, cash owners). Does NOT qualify: sections that merely require recordkeeping.",
+  "check": [
+   "1092",
+   "162",
+   "280G",
+   "508",
+   "6694",
+   "6700",
+   "6703",
+   "679",
+   "7427"
+  ]
+ },
+ "TH52": {
+  "q": "Which sections cover how charities and other tax-exempt organizations get recognized, notify the IRS, file returns and open their records? List the sections.",
+  "criterion": "Qualifies if the section sets procedures for recognition or notice, annual returns, public inspection, or penalties for failures. Does NOT qualify: the tax or excise charged for prohibited conduct.",
+  "check": [
+   "6001",
+   "6011",
+   "6072"
+  ]
+ },
+ "TH53": {
+  "q": "Which sections deal specifically with tips received by workers, or taxes and credits on tips? List the sections.",
+  "criterion": "Qualifies if the section has a rule specific to tips: deduction, credit, withholding, reporting, or employer deposit of tip taxes. Does NOT qualify: general wage rules that mention tips only in a list.",
+  "check": [
+   "3111",
+   "32",
+   "3306",
+   "451",
+   "6652"
+  ]
+ },
+ "TH55": {
+  "q": "Which sections require or coordinate withholding of tax at source on payments to foreign persons or entities? List the sections.",
+  "criterion": "Qualifies if the section requires withholding or credits withheld tax on payments to nonresident aliens, foreign corporations, or foreign financial institutions and entities. Does NOT qualify: domestic wage withholding.",
+  "check": [
+   "3402",
+   "4948",
+   "5000C",
+   "565",
+   "885"
+  ]
+ }
+}

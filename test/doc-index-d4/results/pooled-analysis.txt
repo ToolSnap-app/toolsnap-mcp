@@ -1,0 +1,5 @@
+AJ 35 compl(oro congelado, prec agrupada) 17.1 compl(oro ampliado) 5.7 cov2 0.582 prec 0.93
+D 35 compl(oro congelado, prec agrupada) 31.4 compl(oro ampliado) 17.1 cov2 0.619 prec 0.897
+E 35 compl(oro congelado, prec agrupada) 34.3 compl(oro ampliado) 31.4 cov2 0.677 prec 0.946
+EN 35 compl(oro congelado, prec agrupada) 37.1 compl(oro ampliado) 28.6 cov2 0.636 prec 0.95
+Counter({'E': 50, 'EN': 33, 'AJ': 28, 'D': 19}) 83

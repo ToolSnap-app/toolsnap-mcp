@@ -264,6 +264,8 @@ export const docOutlineTool: McpTool = {
 
 const DEFAULT_K = 8;
 const MAX_K = 30;
+const EXH_DEFAULT_LIMIT = 50;
+const EXH_MAX_LIMIT = 200;
 const MAX_FILES = 300;
 const PASSAGE_LINES = 20;
 const SNIPPET = 240;
@@ -317,15 +319,18 @@ export const docSearchTool: McpTool = {
   name: "doc_search",
   title: "Search local documents",
   description:
-    "Free, read-only, local. Find passages in a document or a folder on disk without loading them into context: BM25 ranking (default) or a regex. Returns file, page (PDF) or line, score and a short snippet per hit. Read a hit in full with doc_read. Local companion only.",
+    "Free, read-only, local. Find passages in a document or a folder on disk without loading them into context. Ranked modes (top k only): bm25 (default) or regex; hits carry file, page (PDF) or line, score and a short snippet. Exhaustive modes (the COMPLETE list, not the best k; use them for questions like \"which sections mention X\" or \"which sections refer to § 1001\"): term = every section (or passage, if the document has no section headings) that contains the literal word or phrase, ignoring case and accents; refers_to = every section that cites the section in `query` (\"§ 1001\", \"section 501\", \"artículo 5\"), found in code from patterns for section/§/article/artículo (override with `ref_pattern`). Exhaustive modes return total_hits and next_offset: page with `offset` until it is null. Read a hit in full with doc_read. Local companion only.",
   annotations: { title: "Search local documents", readOnlyHint: true, openWorldHint: false },
   inputSchema: {
     type: "object",
     properties: {
       path: { type: "string", description: "File or folder (searched recursively)." },
-      query: { type: "string", description: "Words to rank by (bm25) or a JavaScript regex (regex)." },
-      mode: { type: "string", enum: ["bm25", "regex"], description: "Default bm25." },
-      k: { type: "number", description: `Hits to return. Default ${DEFAULT_K}, max ${MAX_K}.` },
+      query: { type: "string", description: "Words to rank by (bm25), a JavaScript regex (regex), a literal word or phrase (term) or a section number such as \"§ 1001\" or \"artículo 5\" (refers_to)." },
+      mode: { type: "string", enum: ["bm25", "regex", "term", "refers_to"], description: "Default bm25. term and refers_to return the complete list, paginated." },
+      k: { type: "number", description: `bm25 and regex: hits to return. Default ${DEFAULT_K}, max ${MAX_K}.` },
+      limit: { type: "number", description: `term and refers_to: hits per page. Default ${EXH_DEFAULT_LIMIT}, max ${EXH_MAX_LIMIT}.` },
+      offset: { type: "number", description: "term and refers_to: hits to skip (use next_offset from the previous page). Default 0." },
+      ref_pattern: { type: "string", description: "refers_to only: JavaScript regex whose first capture group is the cited section number. Replaces the built-in section/§/article/artículo patterns. Max 200 characters; nested quantifiers are refused." },
     },
     required: ["path", "query"],
   },
@@ -339,6 +344,8 @@ export const docSearchTool: McpTool = {
     if (!path) throw new Error("`path` is required.");
     if (!query.trim()) throw new Error("`query` is required.");
     if (!reader.list) throw new Error("This host cannot list folders.");
+    if (args.mode === "term" || args.mode === "refers_to") return exhaustiveSearch(reader, args, env, path, query, args.mode);
+    if (args.mode !== undefined && args.mode !== "bm25" && args.mode !== "regex") throw new Error(`Unknown mode "${String(args.mode)}". Use bm25, regex, term or refers_to.`);
     const mode = args.mode === "regex" ? "regex" : "bm25";
     const k = Math.min(Math.max(1, Math.floor(Number(args.k ?? DEFAULT_K)) || DEFAULT_K), MAX_K);
     const limits = limitsOf(env);
@@ -472,6 +479,240 @@ export const docSearchTool: McpTool = {
     });
   },
 };
+
+// ---------------------------------------------------------------------------
+// doc_search, exhaustive modes: term and refers_to. Complete, deterministic,
+// no ranking: every unit that matches, in document order, paginated. A unit is
+// a section when the file has section headings ("§ 1001. Title", "Section 5.",
+// "Artículo 5."), otherwise a passage (PDF page or 20 lines).
+// ---------------------------------------------------------------------------
+
+/** Matches counted per unit stop here (the count is then a floor). */
+const EXH_MAX_MATCHES_PER_UNIT = 10_000;
+
+interface Unit {
+  file: string;
+  /** Normalised section number ("1001", "501a", "5-2"), when the unit is a section. */
+  id?: string;
+  /** First line of the section (its heading), clipped. */
+  heading?: string;
+  page?: number;
+  line?: number;
+  text: string;
+}
+
+const ID = String.raw`\d+[A-Za-z]?(?:-\d+)?`;
+// "§ 1001." / "§1001 Title": any text may follow. "Section 5." / "Artículo 5 -": the
+// number must end the line or be followed by punctuation, and the line stays short,
+// so a body sentence that merely starts with "Section 5 of this Act" is not a heading.
+const HEAD_SYMBOL = new RegExp(String.raw`^\s*§+\s*(${ID})(?![\w])`, "i");
+const HEAD_WORD = new RegExp(String.raw`^\s*(?:sec(?:tion|\.)?|art(?:[íi]culo|icle|\.)?)\s+(${ID})\s*(?:[.:–—-]|$)`, "i");
+
+const normId = (s: string) => s.toLowerCase().replace(/[º°\s]/g, "");
+
+function headingId(line: string): string | null {
+  const sym = HEAD_SYMBOL.exec(line);
+  if (sym) return normId(sym[1]);
+  if (line.length > 120) return null;
+  const word = HEAD_WORD.exec(line);
+  return word ? normId(word[1]) : null;
+}
+
+function unitsOf(doc: LoadedDoc): Unit[] {
+  const lines: { text: string; page?: number; line: number }[] = [];
+  doc.pages.forEach((p, pi) => p.split("\n").forEach((text, li) => lines.push({ text, page: doc.paged ? pi + 1 : undefined, line: li + 1 })));
+  const starts: { at: number; id: string }[] = [];
+  lines.forEach((l, i) => {
+    const id = headingId(l.text);
+    if (id) starts.push({ at: i, id });
+  });
+  if (starts.length === 0) return passagesOf(doc).map((u) => ({ ...u }));
+  const units: Unit[] = [];
+  const mk = (from: number, to: number, id?: string) => {
+    const body = lines.slice(from, to).map((l) => l.text).join("\n");
+    if (!body.trim()) return;
+    units.push({
+      file: doc.path,
+      ...(id ? { id, heading: clip(lines[from].text.trim().replace(/\s+/g, " "), 100) } : {}),
+      ...(lines[from].page !== undefined ? { page: lines[from].page } : {}),
+      line: lines[from].line,
+      text: body,
+    });
+  };
+  mk(0, starts[0].at);
+  starts.forEach((st, i) => mk(st.at, i + 1 < starts.length ? starts[i + 1].at : lines.length, st.id));
+  return units;
+}
+
+/** Cited section numbers: "§ 5", "§§ 5 and 6", "section 501(c)", "sections 5, 6 and 7", "art. 5", "artículos 5 y 6". */
+const REF_SYMBOL = new RegExp(String.raw`§+\s*(${ID})`, "gi");
+const REF_WORD = new RegExp(String.raw`\b(?:sections?|sec\.|art(?:[íi]culos?|icles?|\.))\s*(${ID})`, "gi");
+const REF_MORE = new RegExp(String.raw`^(?:\([A-Za-z0-9]{1,4}\))*\s*(?:,\s*(?:(?:and|or|y|o|e)\s+)?|(?:and|or|y|o|e)\s+)(${ID})(?![\w])`, "i");
+
+function builtinRefs(text: string): { id: string; at: number }[] {
+  const out: { id: string; at: number }[] = [];
+  for (const re of [REF_SYMBOL, REF_WORD]) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      out.push({ id: normId(m[1]), at: m.index });
+      let end = m.index + m[0].length;
+      for (let guard = 0; guard < 50; guard++) {
+        const more = REF_MORE.exec(text.slice(end, end + 60));
+        if (!more) break;
+        out.push({ id: normId(more[1]), at: m.index });
+        end += more[0].length;
+      }
+      if (out.length > EXH_MAX_MATCHES_PER_UNIT) return out;
+    }
+  }
+  return out;
+}
+
+/** A custom pattern runs on this thread: refuse the shapes that backtrack catastrophically. */
+function checkRefPattern(src: string): RegExp {
+  if (src.length > 200) throw new Error("`ref_pattern` is too long (max 200 characters).");
+  if (/\\[1-9]|\(\?<?[=!]/.test(src)) throw new Error("`ref_pattern` cannot use back-references or lookaround.");
+  if (/\((?:[^()\\]|\\.)*(?:[+*]|\{\d*,\d*\}|\|)(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d+,?\d*\})/.test(src)) {
+    throw new Error("`ref_pattern` has a quantified group that contains a quantifier or an alternation, such as (a+)+ or (a|b)*. Rewrite it without nesting.");
+  }
+  let re: RegExp;
+  try {
+    re = new RegExp(src, "gi");
+  } catch (err) {
+    throw new Error(`Invalid \`ref_pattern\`: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (new RegExp(`${src}|`).exec("")!.length < 2) throw new Error("`ref_pattern` needs a capture group: the first group is the cited section number.");
+  return re;
+}
+
+function targetId(query: string): string {
+  const m = new RegExp(String.raw`(${ID})`, "i").exec(query.replace(/[º°]/g, ""));
+  if (!m) throw new Error(`\`query\` must name a section number, e.g. "§ 1001", "section 501" or "artículo 5". Got "${query}".`);
+  return normId(m[1]);
+}
+
+async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknown>, env: unknown, path: string, query: string, mode: "term" | "refers_to"): Promise<string> {
+  if (!reader.list) throw new Error("This host cannot list folders.");
+  const limits = limitsOf(env);
+  const limit = Math.min(Math.max(1, Math.floor(Number(args.limit ?? EXH_DEFAULT_LIMIT)) || EXH_DEFAULT_LIMIT), EXH_MAX_LIMIT);
+  const offset = Math.max(0, Math.floor(Number(args.offset ?? 0)) || 0);
+
+  let termRe: RegExp | null = null;
+  let target = "";
+  let custom: RegExp | null = null;
+  if (mode === "term") {
+    const words = fold(query).split(/\s+/).filter(Boolean);
+    if (words.join("").length < 2) throw new Error("`query` is too short for term mode (min 2 characters).");
+    termRe = new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "g");
+  } else {
+    target = targetId(query);
+    if (typeof args.ref_pattern === "string" && args.ref_pattern !== "") custom = checkRefPattern(args.ref_pattern);
+  }
+
+  const listing = await reader.list(path, { maxFiles: MAX_FILES, accept: (p) => kindOf(p) !== null });
+  const skipped: string[] = [...listing.skipped];
+  const notes: string[] = [];
+  let complete = true;
+  if (listing.truncated) {
+    complete = false;
+    notes.push(`Folder has more than ${MAX_FILES} searchable files, or is too deep or large; only part of it was searched, so the list is NOT complete.`);
+  }
+
+  const hits: { u: Unit; count: number; at: number }[] = [];
+  let files = 0;
+  let units = 0;
+  let sections = 0;
+  let budget = SEARCH_BYTES_BUDGET;
+  let targetFound = false;
+  for (const f of listing.files) {
+    const kind = kindOf(f.path);
+    if (!kind) continue;
+    if (f.bytes > capFor(kind, limits)) {
+      skipped.push(`${f.path} (too large)`);
+      complete = false;
+      continue;
+    }
+    if (f.bytes > budget) {
+      skipped.push(`${f.path} (search budget of ${SEARCH_BYTES_BUDGET / 1_000_000} MB reached)`);
+      complete = false;
+      continue;
+    }
+    let doc: LoadedDoc;
+    try {
+      doc = await loadDoc(reader, f.path, limits);
+    } catch (err) {
+      if (!listing.isDir) throw err;
+      skipped.push(`${f.path} (${err instanceof Error ? err.message : String(err)})`);
+      complete = false;
+      continue;
+    }
+    budget -= f.bytes;
+    files++;
+    for (const u of unitsOf(doc)) {
+      units++;
+      if (u.id) {
+        sections++;
+        if (u.id === target) targetFound = true;
+      }
+      if (termRe) {
+        termRe.lastIndex = 0;
+        const folded = fold(u.text);
+        let count = 0;
+        let first = -1;
+        let m: RegExpExecArray | null;
+        while (count < EXH_MAX_MATCHES_PER_UNIT && (m = termRe.exec(folded)) !== null) {
+          if (first < 0) first = m.index;
+          count++;
+        }
+        if (count) hits.push({ u, count, at: first });
+      } else {
+        // The heading line is not a citation of the section itself.
+        const nl = u.id ? u.text.indexOf("\n") : -1;
+        const skip = u.id ? (nl < 0 ? u.text.length : nl + 1) : 0;
+        const body = u.text.slice(skip);
+        let found: { id: string; at: number }[];
+        if (custom) {
+          found = [];
+          custom.lastIndex = 0;
+          let m: RegExpExecArray | null;
+          while (found.length < EXH_MAX_MATCHES_PER_UNIT && (m = custom.exec(body)) !== null) {
+            if (m[0].length === 0) custom.lastIndex++;
+            if (m[1]) found.push({ id: normId(m[1]), at: m.index });
+          }
+        } else found = builtinRefs(body);
+        const mine = found.filter((r) => r.id === target);
+        if (mine.length && u.id !== target) hits.push({ u, count: mine.length, at: skip + Math.min(...mine.map((r) => r.at)) });
+      }
+    }
+  }
+  if (skipped.some((s) => s.includes("search budget"))) notes.push(`Search budget of ${SEARCH_BYTES_BUDGET / 1_000_000} MB reached: the list is NOT complete, narrow the folder.`);
+  if (mode === "refers_to" && !targetFound) notes.push(`No section numbered ${target} was found as a heading in the searched files, so these are citations of a number, not of a section that was located.`);
+  if (mode === "refers_to" && sections === 0) notes.push("The files have no section headings (§ N, Section N, Artículo N): citations are still listed, per passage.");
+
+  const page = hits.slice(offset, offset + limit);
+  return JSON.stringify({
+    query,
+    mode,
+    ...(mode === "refers_to" ? { section: target } : {}),
+    searched: { files, units, sections },
+    complete,
+    ...(notes.length ? { note: notes.join(" ") } : {}),
+    ...(skipped.length ? { skipped: skipped.slice(0, 10), ...(skipped.length > 10 ? { skipped_total: skipped.length } : {}) } : {}),
+    total_hits: hits.length,
+    offset,
+    next_offset: offset + page.length < hits.length ? offset + page.length : null,
+    results: page.map(({ u, count, at }) => ({
+      file: u.file,
+      ...(u.id ? { section: u.id, heading: u.heading } : {}),
+      ...(u.page !== undefined && u.line === undefined ? { page: u.page } : {}),
+      ...(u.line !== undefined ? { line: u.line } : {}),
+      ...(u.page !== undefined && u.line !== undefined ? { page: u.page } : {}),
+      [mode === "term" ? "matches" : "citations"]: count,
+      snippet: snippetAround(u.text, at),
+    })),
+  });
+}
 
 // ---------------------------------------------------------------------------
 // doc_read

@@ -5,7 +5,8 @@
  * answered every query with `D1_ERROR: ... SQLITE_ERROR (code 7500)` / "too many
  * requests"; the uncaught exception surfaced as Cloudflare `error code: 1101`.
  * Only wrap errors at the edge and say what is going on; never change auth,
- * payment or pricing logic.
+ * payment or pricing logic. When the failure is about a call that costs money,
+ * the answer also says whether it was charged (`charged` in the error's data).
  */
 
 const D1_UNAVAILABLE_PATTERNS = [
@@ -19,9 +20,42 @@ const D1_UNAVAILABLE_PATTERNS = [
   /daily .*(quota|limit)/i,
 ];
 
+/** What a D1 failure says about the caller's balance: nothing charged, or nobody knows yet. */
+export type Charged = false | "unknown";
+
+/**
+ * A debit that did not go through because D1 failed (x402/prepaid.ts).
+ * `charged` is false when it is certain that nothing was charged, "unknown"
+ * when D1 could not say. The tool never ran in either case.
+ */
+export class DebitFailedError extends Error {
+  /** With charged "unknown": noted down, so it is refunded later if it was charged (x402/pending-refunds.ts). */
+  refundQueued = false;
+  constructor(
+    readonly charged: Charged,
+    readonly attempt: { mark: string; address: string; nonce: string },
+    cause: unknown
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "DebitFailedError";
+  }
+}
+
+/**
+ * True when D1 itself answered that it did not apply the statements: SQLite
+ * raised an error (the transaction is rolled back) or the daily quota is spent.
+ * Any other failure (connection lost, timeout, reset, overload) may arrive
+ * after the commit.
+ */
+export function isD1Rejection(err: unknown): boolean {
+  const text = err instanceof Error ? err.message : String(err);
+  return /\bSQLITE_[A-Z]+|\b7500\b|free tier daily row (read|write) limit/i.test(text);
+}
+
 /** True when `err` has the shape of a D1 outage / quota failure. */
 export function isD1Unavailable(err: unknown): boolean {
   if (err === null || err === undefined) return false;
+  if (err instanceof DebitFailedError) return true;
   const parts: string[] = [];
   if (typeof err === "string") parts.push(err);
   else if (typeof err === "object") {
@@ -42,12 +76,40 @@ export function nextUtcMidnight(now: Date = new Date()): string {
 export const D1_UNAVAILABLE_MESSAGE =
   "temporarily unavailable: database quota exhausted; retry after 00:00 UTC";
 
+export interface ChargeReport {
+  charged: Charged;
+  /** With charged "unknown": it will be refunded without anyone asking, if it was charged. */
+  refundQueued?: boolean;
+}
+
+/** What to tell the caller about its money after `err`, or null if `err` does not say. */
+export function chargeReport(err: unknown): ChargeReport | null {
+  return err instanceof DebitFailedError ? { charged: err.charged, refundQueued: err.refundQueued } : null;
+}
+
+function chargeText(r: ChargeReport): string {
+  if (r.charged === false) return "Nothing was run or charged.";
+  return `The call was not run. Whether it was charged could not be confirmed${r.refundQueued ? "; if it was, it is refunded automatically once the database is back" : ""}.`;
+}
+
+/** `charged` (false or "unknown") for the error's data. Left out when the server cannot tell. */
+function chargeFields(r: ChargeReport | null | undefined): Record<string, unknown> {
+  if (!r) return {};
+  return { charged: r.charged, ...(r.charged === "unknown" ? { refund_pending: r.refundQueued === true } : {}) };
+}
+
 /** HTTP 503 JSON for plain routes. */
-export function d1UnavailableResponse(headers: Record<string, string> = {}, now: Date = new Date()): Response {
+export function d1UnavailableResponse(headers: Record<string, string> = {}, now: Date = new Date(), charge?: ChargeReport | null): Response {
   const retryAt = nextUtcMidnight(now);
   const retryAfter = Math.max(1, Math.ceil((Date.parse(retryAt) - now.getTime()) / 1000));
   return new Response(
-    JSON.stringify({ error: "temporarily_unavailable", reason: "database quota", retry_after_utc: retryAt }),
+    JSON.stringify({
+      error: "temporarily_unavailable",
+      reason: "database quota",
+      retry_after_utc: retryAt,
+      ...(charge ? { message: chargeText(charge) } : {}),
+      ...chargeFields(charge),
+    }),
     {
       status: 503,
       headers: { "Content-Type": "application/json", "Retry-After": String(retryAfter), ...headers },
@@ -56,14 +118,14 @@ export function d1UnavailableResponse(headers: Record<string, string> = {}, now:
 }
 
 /** JSON-RPC -32000 error body. */
-export function d1UnavailableRpc(id: string | number | null, now: Date = new Date()) {
+export function d1UnavailableRpc(id: string | number | null, now: Date = new Date(), charge?: ChargeReport | null) {
   return {
     jsonrpc: "2.0" as const,
     id,
     error: {
       code: -32000,
-      message: D1_UNAVAILABLE_MESSAGE,
-      data: { retry_after_utc: nextUtcMidnight(now) },
+      message: charge ? `${D1_UNAVAILABLE_MESSAGE}. ${chargeText(charge)}` : D1_UNAVAILABLE_MESSAGE,
+      data: { retry_after_utc: nextUtcMidnight(now), ...chargeFields(charge) },
     },
   };
 }

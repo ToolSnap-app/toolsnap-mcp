@@ -23,7 +23,8 @@ import { CORS_HEADERS, withCors, jsonResponse } from "./http.js";
 import { handleFileUpload } from "./upload.js";
 import { handleX402HttpTool } from "./x402/http-door.js";
 import { buildWellKnownX402, buildOpenApi, HTTP_TOOL_PREFIX } from "./x402/discovery.js";
-import { isD1Unavailable, d1UnavailableResponse, d1UnavailableRpc } from "./d1-errors.js";
+import { chargeReport, isD1Unavailable, d1UnavailableResponse, d1UnavailableRpc } from "./d1-errors.js";
+import { retryPendingRefunds } from "./x402/pending-refunds.js";
 import { looksLikeOAuthToken, verifyOAuthToken, touchOAuthToken } from "./oauth/tokens.js";
 import { runXPublisher } from "./x-agent/publisher.js";
 import { handleTelegramUpdate, type TelegramUpdate } from "./x-agent/telegram-approval.js";
@@ -389,15 +390,19 @@ const handler = {
     } catch (err) {
       if (!isD1Unavailable(err)) throw err;
       console.warn("D1 unavailable:", err instanceof Error ? err.message : String(err));
-      if (new URL(request.url).pathname.startsWith("/mcp")) {
+      const { pathname } = new URL(request.url);
+      if (pathname.startsWith("/mcp")) {
+        // handleMcpRequest answers its own D1 errors: this one came before it
+        // (the OAuth token lookup), so nothing can have been charged.
         return withCors(
-          new Response(JSON.stringify(d1UnavailableRpc(null)), {
+          new Response(JSON.stringify(d1UnavailableRpc(null, new Date(), { charged: false })), {
             status: 200,
             headers: { "Content-Type": "application/json", "Retry-After": d1UnavailableResponse().headers.get("Retry-After")! },
           })
         );
       }
-      return withCors(d1UnavailableResponse());
+      // A paid upload fails here before its debit, or in it (which says so).
+      return withCors(d1UnavailableResponse({}, new Date(), chargeReport(err) ?? (pathname === "/upload" ? { charged: false } : null)));
     }
   },
   async fetchInner(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -1211,7 +1216,7 @@ const handler = {
     const runTask = (name: string, task: Promise<unknown>): Promise<void> =>
       task.then(
         // Fase 25.17 — marca de "ultimo OK" para la franja de salud del panel
-        // (src/alerts/cron-status.ts: best-effort, no lanza, ~50 puts/dia).
+        // (src/alerts/cron-status.ts: best-effort, no lanza, ~100 puts/dia).
         () => recordCronOk(env.X402_NONCES, name),
         async (err: unknown) => {
           const msg = err instanceof Error ? err.message : String(err);
@@ -1263,6 +1268,10 @@ const handler = {
       ctx.waitUntil(runTask("health", checkServerHealth(env)));
       // Accion A14 — despliegues que no vienen del workflow (src/alerts/deploy-watch.ts).
       ctx.waitUntil(runTask("deploy-watch", checkDeployWatch(env)));
+      // Once an hour: refunds D1 would not take when they were due.
+      if (new Date(event.scheduledTime).getUTCMinutes() < 5) {
+        ctx.waitUntil(runTask("pending-refunds", retryPendingRefunds(env)));
+      }
       return;
     }
 

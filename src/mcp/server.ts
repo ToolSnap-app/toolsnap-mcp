@@ -31,8 +31,6 @@ import {
   usdcToMicro,
   microToUsdc,
   verifySpendAuthorization,
-  debitBalance,
-  refundDebit,
   getBalanceMicro,
   creditDepositOnce,
 } from "../x402/prepaid.js";
@@ -40,7 +38,8 @@ import { mcpDiscoveryFields, PUBLIC_ORIGIN } from "../x402/discovery.js";
 import { cdpEnabled, buildCdpRequest, cdpVerify, cdpSettle, type CdpRequest } from "../x402/cdp.js";
 import { writeEvent, type AnalyticsEvent } from "../analytics/logger.js";
 import { classifySurface, persistSessionClient, readSessionClient, anonPayerId } from "../analytics/surface.js";
-import { isD1Unavailable, d1UnavailableRpc } from "../d1-errors.js";
+import { chargeReport, type ChargeReport, isD1Unavailable, d1UnavailableRpc } from "../d1-errors.js";
+import { debitOrQueue, describeRefund, refundOrQueue } from "../x402/pending-refunds.js";
 import { verifyApiKey, touchKey, accountAddress, accountExists, type VerifiedKey } from "../fiat/keys.js";
 import type { VerifiedOAuthToken } from "../oauth/tokens.js";
 import { VIDEO_PAYMENT_CONTEXT_KEY, type VideoPaymentContext } from "../tools/video-generate.js";
@@ -1139,8 +1138,8 @@ export async function dispatch(
           const appliedMax = maxCharge.kind === "ok" ? { max_charge_micro_usdc: maxCharge.micro.toString() } : {};
 
           const spendNonce = crypto.randomUUID();
-          const debit = await debitBalance(
-            env.PREPAID_DB,
+          const debit = await debitOrQueue(
+            env,
             acctAddr,
             prepaidPriceMicro,
             spendNonce,
@@ -1188,7 +1187,10 @@ export async function dispatch(
             );
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
-            const bal = await refundDebit(env.PREPAID_DB, acctAddr, prepaidPriceMicro, toolName, spendNonce);
+            const refund = describeRefund(
+              await refundOrQueue(env, { address: acctAddr, priceMicro: prepaidPriceMicro, tool: toolName, nonce: spendNonce }),
+              prepaidPriceMicro
+            );
             log({
               toolName,
               paymentType: "tool_error",
@@ -1200,14 +1202,13 @@ export async function dispatch(
               internal: isInternal,
             });
             return successResponse(id, {
-              content: [{ type: "text", text: message }],
+              content: [{ type: "text", text: message + refund.note }],
               isError: true,
               _meta: {
                 [MCP_PAYMENT_RESPONSE_META_KEY]: {
                   success: false,
                   ...(isOAuth ? { oauth: true } : { api_key: true }),
-                  refunded: true,
-                  balance_usdc: microToUsdc(bal),
+                  ...refund.fields,
                   ...appliedMax,
                 },
               },
@@ -1266,8 +1267,8 @@ export async function dispatch(
           }
 
           // Atomic debit FIRST (reserves money safely); refund if the tool fails.
-          const debit = await debitBalance(
-            env.PREPAID_DB,
+          const debit = await debitOrQueue(
+            env,
             v.payer!,
             prepaidPriceMicro,
             v.nonce!,
@@ -1329,7 +1330,8 @@ export async function dispatch(
             );
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
-            const bal = await refundDebit(env.PREPAID_DB, v.payer!, prepaidPriceMicro, toolName, v.nonce!);
+            const outcome = await refundOrQueue(env, { address: v.payer!, priceMicro: prepaidPriceMicro, tool: toolName, nonce: v.nonce! });
+            const refund = describeRefund(outcome, prepaidPriceMicro);
             log({
               toolName,
               paymentType: "tool_error",
@@ -1341,15 +1343,14 @@ export async function dispatch(
               internal: isInternal,
             });
             return successResponse(id, {
-              content: [{ type: "text", text: message }],
+              content: [{ type: "text", text: message + refund.note }],
               isError: true,
               _meta: {
                 [MCP_PAYMENT_RESPONSE_META_KEY]: {
                   success: false,
                   prepaid: true,
-                  refunded: true,
-                  balance_usdc: microToUsdc(bal),
-                  balance_micro_usdc: bal.toString(),
+                  ...refund.fields,
+                  ...(outcome.refunded ? { balance_micro_usdc: outcome.balanceMicro.toString() } : {}),
                   payer: v.payer,
                 },
               },
@@ -1976,6 +1977,20 @@ MEMORY: if your harness persists memory, call memory_snippet(<harness>) and revi
 STRATEGY: before loading an external URL/document into context, try the matching ToolSnap tool first.`;
 }
 
+/**
+ * What a tools/call that ended in a D1 error did to the caller's money, or
+ * null when it cannot be told. Every D1 error that leaves dispatch comes before
+ * a balance is debited (a refund that fails does not throw, see refundOrQueue)
+ * or from the debit itself, which says so. A call that carried an on-chain
+ * payment is left out: this place does not know how far its settlement got.
+ */
+function chargeAfter(request: JsonRpcRequest, err: unknown): ChargeReport | null {
+  const fromDebit = chargeReport(err);
+  if (fromDebit || request.method !== "tools/call") return fromDebit;
+  const meta = (request.params as ToolsCallParams | undefined)?._meta;
+  return meta?.[MCP_PAYMENT_META_KEY] === undefined ? { charged: false } : null;
+}
+
 export async function handleMcpRequest(
   body: string,
   env: Env,
@@ -2015,7 +2030,7 @@ export async function handleMcpRequest(
     if (!isD1Unavailable(err)) throw err;
     console.warn("D1 unavailable in dispatch:", err instanceof Error ? err.message : String(err));
     if (request.id === undefined) return { response: null, status: 202 };
-    return { response: JSON.stringify(d1UnavailableRpc(request.id ?? null)), status: 200 };
+    return { response: JSON.stringify(d1UnavailableRpc(request.id ?? null, new Date(), chargeAfter(request, err))), status: 200 };
   }
 
   if (result === null) {

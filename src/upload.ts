@@ -12,7 +12,8 @@ import type { Env } from "./index.js";
 import { jsonResponse } from "./http.js";
 import { writeEvent } from "./analytics/logger.js";
 import { accountAddress, looksLikeApiKey, touchKey, verifyApiKey } from "./fiat/keys.js";
-import { debitBalance, getBalanceMicro, microToUsdc, refundDebit, usdcToMicro } from "./x402/prepaid.js";
+import { getBalanceMicro, microToUsdc, usdcToMicro } from "./x402/prepaid.js";
+import { debitOrQueue, describeRefund, refundOrQueue } from "./x402/pending-refunds.js";
 
 export const UPLOAD_ALLOWED_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -137,7 +138,7 @@ export async function handleFileUpload(request: Request, env: Env, ctx: Executio
   const addr = accountAddress(account.accountId);
   const priceMicro = usdcToMicro(PAID_UPLOAD_PRICE_USDC);
   const nonce = crypto.randomUUID();
-  const debit = await debitBalance(env.PREPAID_DB, addr, priceMicro, nonce, "upload_endpoint");
+  const debit = await debitOrQueue(env, addr, priceMicro, nonce, "upload_endpoint");
   if (!debit.ok) {
     const bal = await getBalanceMicro(env.PREPAID_DB, addr);
     writeEvent(
@@ -165,9 +166,15 @@ export async function handleFileUpload(request: Request, env: Env, ctx: Executio
   }
   ctx.waitUntil(touchKey(env.PREPAID_DB, account.keyId));
 
+  /** Gives the charge back and says so in the answer. */
+  const refund = async () => {
+    const outcome = await refundOrQueue(env, { address: addr, priceMicro, tool: "upload_endpoint", nonce });
+    return describeRefund(outcome, priceMicro);
+  };
+
   if (!request.body) {
-    await refundDebit(env.PREPAID_DB, addr, priceMicro, "upload_endpoint", nonce);
-    return jsonResponse({ error: "Request had no body." }, 400);
+    const { fields, note } = await refund();
+    return jsonResponse({ error: `Request had no body.${note}`, ...fields }, 400);
   }
 
   try {
@@ -178,7 +185,7 @@ export async function handleFileUpload(request: Request, env: Env, ctx: Executio
       httpMetadata: { contentType },
     });
   } catch (err) {
-    await refundDebit(env.PREPAID_DB, addr, priceMicro, "upload_endpoint", nonce);
+    const { fields, note } = await refund();
     writeEvent(
       env,
       {
@@ -193,7 +200,7 @@ export async function handleFileUpload(request: Request, env: Env, ctx: Executio
       },
       ctx
     );
-    return jsonResponse({ error: `Upload failed: ${err instanceof Error ? err.message : String(err)}` }, 500);
+    return jsonResponse({ error: `Upload failed: ${err instanceof Error ? err.message : String(err)}${note ? `.${note}` : ""}`, ...fields }, 500);
   }
 
   writeEvent(

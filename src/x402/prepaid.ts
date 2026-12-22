@@ -9,13 +9,17 @@
  *  - balance < price -> 402 recharge.
  *
  * Money-safety properties:
- *  1. No double-spend / no negative balance: debits use an atomic conditional
- *     UPDATE ... WHERE balance_micro >= price on D1 (strongly consistent).
- *  2. No charge for failed tool runs: debit is refunded if the tool throws.
- *  3. No replay of a spend authorization: spend_nonces has PRIMARY KEY(nonce),
- *     in the same D1 transactional domain as the balance, so a concurrent
- *     replay of the same signed auth cannot double-debit (the loser refunds).
- *  4. The spend signature CANNOT move on-chain funds: it is an EIP-712 message
+ *  1. No double-spend / no negative balance: the debit is ONE D1 batch (a
+ *     transaction) whose writes all depend on the balance covering the price.
+ *  2. All or nothing: balance, nonce and ledger row are written together or
+ *     not at all, both in the debit and in the refund. A D1 failure never
+ *     leaves a call charged and not run: see debitBalance and
+ *     x402/pending-refunds.ts.
+ *  3. No charge for failed tool runs: the debit is refunded if the tool throws.
+ *  4. No replay of a spend authorization: the same transaction only charges if
+ *     the nonce is not in spend_nonces (PRIMARY KEY), so N copies of one
+ *     signed authorization charge once.
+ *  5. The spend signature CANNOT move on-chain funds: it is an EIP-712 message
  *     over a ToolSnap-specific domain (no verifyingContract), NOT an EIP-3009
  *     token transfer authorization. Signing it only authorizes debiting the
  *     signer's own prepaid balance on this server.
@@ -24,6 +28,7 @@
  */
 
 import { recoverTypedDataAddress, getAddress, type Hex, type Address } from "viem";
+import { DebitFailedError, isD1Rejection } from "../d1-errors.js";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -209,19 +214,43 @@ export async function getBalanceMicro(db: D1Database, address: string): Promise<
 
 export interface DebitResult {
   ok: boolean;
-  reason?: "insufficient" | "replay" | "error";
+  reason?: "insufficient" | "replay";
   balanceAfter?: bigint;
 }
+
+/** One attempt at a debit: enough to find out later whether D1 applied it. */
+export interface DebitAttempt {
+  /** Row in spend_nonces that only this attempt writes ("debit:<uuid>"). */
+  mark: string;
+  address: string;
+  nonce: string;
+}
+
+/** Owner of the mark of an attempt that was called off: it never charged and never will. */
+const VOID = "void";
+
+/** Waits before trying again to settle a debit or a refund D1 did not answer for. */
+const RETRY_DELAYS_MS = [100, 400];
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
  * Atomically debit `priceMicro` from `address`, consuming the single-use
  * `nonce`. Returns ok=false with reason "insufficient" if the balance can't
- * cover it (no state changed), or "replay" if the nonce was already used.
+ * cover it, or "replay" if the nonce was already used (nothing changes in
+ * either case).
  *
- * Safety: the conditional UPDATE guarantees the balance never goes negative
- * and concurrent debits can't oversell. The nonce INSERT (PRIMARY KEY) detects
- * replays of the same signed authorization; if a replay slips past the balance
- * check concurrently, the duplicate INSERT throws and we refund.
+ * The mark, the nonce, the balance and the ledger row go in ONE D1 batch,
+ * which D1 runs as a transaction. An UPDATE that matches no row does not roll
+ * a batch back, so the condition is not left to the UPDATE: the first
+ * statement writes this attempt's mark only if the balance covers the price
+ * and the nonce is unused, and every other write requires the mark. No SQL
+ * error is part of the normal flow: whatever D1 throws is a real failure.
+ *
+ * When the batch throws, D1 may still have applied it (the connection can be
+ * lost after the commit). The mark settles it (settleDebit): applied, so the
+ * call goes on as charged; or not, and then it is called off for good. Throws
+ * DebitFailedError when nothing was charged, or when D1 cannot say.
  */
 export async function debitBalance(
   db: D1Database,
@@ -233,59 +262,118 @@ export async function debitBalance(
   const addr = address.toLowerCase();
   const now = Math.floor(Date.now() / 1000);
   const price = Number(priceMicro);
+  const attempt: DebitAttempt = { mark: `debit:${crypto.randomUUID()}`, address: addr, nonce };
 
-  // Early replay check (cheap; the INSERT below is the real guard).
-  const seen = await db
-    .prepare("SELECT 1 FROM spend_nonces WHERE nonce = ?")
-    .bind(nonce)
-    .first();
-  if (seen) return { ok: false, reason: "replay" };
-
-  // 1. Atomic conditional debit — never goes negative, never oversells.
-  const upd = await db
-    .prepare(
-      "UPDATE balances SET balance_micro = balance_micro - ?, total_spent_micro = total_spent_micro + ?, updated_at = ? WHERE address = ? AND balance_micro >= ?"
-    )
-    .bind(price, price, now, addr, price)
-    .run();
-
-  if (upd.meta.changes !== 1) {
-    return { ok: false, reason: "insufficient" };
-  }
-
-  // 2. Consume the nonce. Duplicate PRIMARY KEY => concurrent replay won the
-  //    race against our early check; refund the debit and report replay.
+  // A read first. With D1 down it fails here, before anything can be charged,
+  // and a replay or an empty balance costs no write. The batch checks again.
+  let before: { seen: number; balance_micro: number | null } | null;
   try {
-    await db
-      .prepare("INSERT INTO spend_nonces (nonce, address, created_at) VALUES (?, ?, ?)")
-      .bind(nonce, addr, now)
-      .run();
-  } catch {
-    await db
+    before = await db
       .prepare(
-        "UPDATE balances SET balance_micro = balance_micro + ?, total_spent_micro = total_spent_micro - ?, updated_at = ? WHERE address = ?"
+        "SELECT EXISTS (SELECT 1 FROM spend_nonces WHERE nonce = ?) AS seen, (SELECT balance_micro FROM balances WHERE address = ?) AS balance_micro"
       )
-      .bind(price, price, now, addr)
-      .run();
-    return { ok: false, reason: "replay" };
+      .bind(nonce, addr)
+      .first<{ seen: number; balance_micro: number | null }>();
+  } catch (err) {
+    throw new DebitFailedError(false, attempt, err);
+  }
+  if (before?.seen) return { ok: false, reason: "replay" };
+  if ((before?.balance_micro ?? 0) < price) return { ok: false, reason: "insufficient" };
+
+  const marked = "EXISTS (SELECT 1 FROM spend_nonces WHERE nonce = ?)";
+  let results: D1Result<{ balance_micro?: number; seen?: number }>[];
+  try {
+    results = await db.batch<{ balance_micro?: number; seen?: number }>([
+      db
+        .prepare(
+          `INSERT INTO spend_nonces (nonce, address, created_at)
+           SELECT ?, address, ? FROM balances
+           WHERE address = ? AND balance_micro >= ? AND NOT EXISTS (SELECT 1 FROM spend_nonces WHERE nonce = ?)`
+        )
+        .bind(attempt.mark, now, addr, price, nonce),
+      db
+        .prepare(`INSERT INTO spend_nonces (nonce, address, created_at) SELECT ?, ?, ? WHERE ${marked}`)
+        .bind(nonce, addr, now, attempt.mark),
+      db
+        .prepare(
+          `UPDATE balances SET balance_micro = balance_micro - ?, total_spent_micro = total_spent_micro + ?, updated_at = ?
+           WHERE address = ? AND ${marked}
+           RETURNING balance_micro`
+        )
+        .bind(price, price, now, addr, attempt.mark),
+      db
+        .prepare(
+          `INSERT INTO ledger (address, kind, amount_micro, balance_after, tool, nonce, created_at)
+           SELECT address, 'debit', ?, balance_micro, ?, ?, ? FROM balances WHERE address = ? AND ${marked}`
+        )
+        .bind(-price, tool, nonce, now, addr, attempt.mark),
+      db.prepare("SELECT EXISTS (SELECT 1 FROM spend_nonces WHERE nonce = ?) AS seen").bind(nonce),
+    ]);
+  } catch (err) {
+    return recoverDebit(db, attempt, err);
   }
 
-  const balanceAfter = await getBalanceMicro(db, addr);
+  const debited = results[2].results[0];
+  if (debited) return { ok: true, balanceAfter: BigInt(debited.balance_micro!) };
+  // Lost a race since the read above: to a copy of this authorization, or to
+  // another call that spent the balance.
+  return { ok: false, reason: results[4].results[0]?.seen ? "replay" : "insufficient" };
+}
 
-  // 3. Ledger (audit). Best-effort: balance is the source of truth.
-  await db
-    .prepare(
-      "INSERT INTO ledger (address, kind, amount_micro, balance_after, tool, nonce, created_at) VALUES (?, 'debit', ?, ?, ?, ?, ?)"
-    )
-    .bind(addr, -price, Number(balanceAfter), tool, nonce, now)
-    .run();
-
-  return { ok: true, balanceAfter };
+/** The debit batch threw: find out what D1 did with it, or say that nobody knows. */
+async function recoverDebit(db: D1Database, attempt: DebitAttempt, cause: unknown): Promise<DebitResult> {
+  // SQLite or the quota refused it: the transaction was rolled back.
+  if (isD1Rejection(cause)) throw new DebitFailedError(false, attempt, cause);
+  for (const wait of [0, ...RETRY_DELAYS_MS]) {
+    if (wait) await sleep(wait);
+    let state: Awaited<ReturnType<typeof settleDebit>>;
+    try {
+      state = await settleDebit(db, attempt);
+    } catch {
+      continue;
+    }
+    if (!state.charged) throw new DebitFailedError(false, attempt, cause);
+    return { ok: true, balanceAfter: state.balanceAfter };
+  }
+  throw new DebitFailedError("unknown", attempt, cause);
 }
 
 /**
- * Refund a previously-debited amount (e.g. the tool failed after debit).
- * Credits the balance back and writes a refund ledger entry. Best-effort.
+ * Whether D1 applied a debit whose answer was lost, for good. If the attempt's
+ * mark is not there, the debit was not applied, and this writes the mark as
+ * void: a batch still on its way to D1 then hits the PRIMARY KEY and rolls
+ * back, so "not charged" stays true. The caller's nonce is not spent by that.
+ * Safe to repeat. Throws if D1 fails.
+ */
+export async function settleDebit(
+  db: D1Database,
+  attempt: DebitAttempt
+): Promise<{ charged: false } | { charged: true; balanceAfter: bigint }> {
+  const now = Math.floor(Date.now() / 1000);
+  const [, state] = await db.batch<{ owner: string; balance_after: number | null }>([
+    db
+      .prepare("INSERT INTO spend_nonces (nonce, address, created_at) VALUES (?, ?, ?) ON CONFLICT (nonce) DO NOTHING")
+      .bind(attempt.mark, VOID, now),
+    db
+      .prepare(
+        `SELECT s.address AS owner, l.balance_after FROM spend_nonces s
+         LEFT JOIN ledger l ON l.nonce = ? AND l.address = ? AND l.kind = 'debit' AND l.amount_micro < 0
+         WHERE s.nonce = ? LIMIT 1`
+      )
+      .bind(attempt.nonce, attempt.address, attempt.mark),
+  ]);
+  const row = state.results[0];
+  if (!row) throw new Error("debit mark not found after writing it");
+  if (row.owner === VOID) return { charged: false };
+  return { charged: true, balanceAfter: BigInt(row.balance_after ?? 0) };
+}
+
+/**
+ * Refund a debit (the tool failed after it) and write its ledger entry, in one
+ * D1 batch: both or neither. At most one refund per debit nonce: every write
+ * requires that the ledger has none yet, so it is safe to repeat after an
+ * error whose outcome is unknown, and it is repeated here a few times. Returns
+ * the balance; throws if D1 keeps failing (see refundOrQueue).
  */
 export async function refundDebit(
   db: D1Database,
@@ -297,20 +385,32 @@ export async function refundDebit(
   const addr = address.toLowerCase();
   const now = Math.floor(Date.now() / 1000);
   const price = Number(priceMicro);
-  await db
-    .prepare(
-      "UPDATE balances SET balance_micro = balance_micro + ?, total_spent_micro = total_spent_micro - ?, updated_at = ? WHERE address = ?"
-    )
-    .bind(price, price, now, addr)
-    .run();
-  const balanceAfter = await getBalanceMicro(db, addr);
-  await db
-    .prepare(
-      "INSERT INTO ledger (address, kind, amount_micro, balance_after, tool, nonce, created_at) VALUES (?, 'debit', ?, ?, ?, ?, ?)"
-    )
-    .bind(addr, price, Number(balanceAfter), `${tool}:refund`, nonce, now)
-    .run();
-  return balanceAfter;
+  const notRefunded = "NOT EXISTS (SELECT 1 FROM ledger WHERE nonce = ? AND kind = 'debit' AND amount_micro > 0)";
+  for (let i = 0; ; i++) {
+    try {
+      const results = await db.batch<{ balance_micro: number }>([
+        db
+          .prepare(
+            `UPDATE balances SET balance_micro = balance_micro + ?, total_spent_micro = total_spent_micro - ?, updated_at = ?
+             WHERE address = ? AND ${notRefunded}`
+          )
+          .bind(price, price, now, addr, nonce),
+        db
+          .prepare(
+            `INSERT INTO ledger (address, kind, amount_micro, balance_after, tool, nonce, created_at)
+             SELECT address, 'debit', ?, balance_micro, ?, ?, ? FROM balances WHERE address = ? AND ${notRefunded}`
+          )
+          .bind(price, `${tool}:refund`, nonce, now, addr, nonce),
+        db.prepare("SELECT balance_micro FROM balances WHERE address = ?").bind(addr),
+      ]);
+      const row = results[2].results[0];
+      if (!row) throw new Error(`refund: no balance row for ${addr}`);
+      return BigInt(row.balance_micro);
+    } catch (err) {
+      if (i >= RETRY_DELAYS_MS.length || isD1Rejection(err)) throw err;
+      await sleep(RETRY_DELAYS_MS[i]);
+    }
+  }
 }
 
 /**

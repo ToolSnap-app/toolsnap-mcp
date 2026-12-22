@@ -9,7 +9,7 @@
  * escribe en cada pasada de un cron de 5 minutos (serian ~580/dia):
  *   - exito: lee las dos claves (las lecturas son baratas), borra el error si
  *     lo hay (el estado actual es "bien") y reescribe last_ok como mucho una
- *     vez por hora -> ~50 puts/dia en total entre las seis tareas;
+ *     vez por hora -> ~100 puts/dia en total entre las nueve tareas;
  *   - error: como mucho un put cada 30 minutos con el mismo mensaje.
  */
 
@@ -23,6 +23,7 @@ export const CRON_TASK_NAMES = [
   "directory-stats",
   "analytics-daily",
   "deploy-watch",
+  "pending-refunds",
 ] as const;
 
 export interface CronStatus {

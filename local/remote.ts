@@ -176,24 +176,18 @@ export class Remote {
 
   /** One request in the session. If the server forgot the session, it is opened again once and the request repeated. */
   async request(method: string, params?: unknown, timeoutMs?: number, onSent?: () => void): Promise<RpcResponse> {
-    await this.handshake();
+    await this.openFor(params);
     try {
       return await this.raw(method, params, timeoutMs, onSent);
     } catch (err) {
       if (!(err instanceof SessionLost)) throw err;
       this.sessionId = null;
       this.init = null;
-      await this.handshake();
-      // The new session may be with another version of the server: a call that
-      // carries a maximum is not repeated to one that would ignore it.
-      const meta = (params as { _meta?: Record<string, unknown> } | undefined)?._meta;
-      if (meta && MAX_CHARGE_META_KEY in meta && !this.maxCharge) {
-        throw new NotDelivered("ToolSnap's server changed during this call and no longer says that it enforces a maximum charge. The call was not run; try it again.");
-      }
+      await this.openFor(params);
       try {
         return await this.raw(method, params, timeoutMs, onSent);
       } catch (again) {
-        if (again instanceof SessionLost) throw new Error("ToolSnap lost the session twice in a row. Try again later.");
+        if (again instanceof SessionLost) throw new NotDelivered("ToolSnap lost the session twice in a row. Try again later.");
         throw again;
       }
     }
@@ -211,6 +205,20 @@ export class Remote {
       await this.ensureInit();
     } catch (err) {
       throw new NotDelivered(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /**
+   * Opens the session for a request. Between the moment a call was given its
+   * maximum and now, the session may have been opened again (by this call or
+   * by another at the same time) with another version of the server: a call
+   * that carries a maximum is not sent to one that would ignore it.
+   */
+  private async openFor(params: unknown): Promise<void> {
+    await this.handshake();
+    const meta = (params as { _meta?: Record<string, unknown> } | undefined)?._meta;
+    if (meta && MAX_CHARGE_META_KEY in meta && !this.maxCharge) {
+      throw new NotDelivered("ToolSnap's server changed during this call and no longer says that it enforces a maximum charge. The call was not run; try it again.");
     }
   }
 

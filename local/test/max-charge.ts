@@ -5,7 +5,7 @@ import { check, done, tmpDir } from "./_support.js";
 import { basics, rpcResult, startFake, type FakeAnswer } from "./_remote.js";
 import { MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY, readMaxCharge } from "../../src/x402/max-charge.js";
 import { DYNAMIC_PRICE_TOOLS, parsePriceList, Payer, usdcToMicro } from "../payments.js";
-import { Remote } from "../remote.js";
+import { NotDelivered, Remote } from "../remote.js";
 import { createServer } from "../server.js";
 
 const dir = await tmpDir();
@@ -177,6 +177,16 @@ console.log("\n[6] the session is lost and the new server does not enforce it");
   check(r.isError && /no longer says that it enforces/.test(r.text) && srv.charged() === 0n && c.payer.spentMicro === 0n && srv.maxes.length === 1, "the call is not repeated to it, and its reservation comes back");
   check(/priced by its arguments/.test((await c.call("video_generate", { prompt: "x" })).text) && srv.maxes.length === 1, "from then on, refused here");
   await srv.fake.close();
+
+  // The session was opened again by another call, between the check and the send.
+  const old = await server({ announce: false, enforce: false });
+  const err = await new Remote({ url: old.fake.url, version: "test", apiKey: KEY, fetch }).callTool("video_generate", {}, { [MAX_CHARGE_META_KEY]: "100000" }).then(() => null, (e: unknown) => e);
+  check(err instanceof NotDelivered && old.maxes.length === 0, "a call with a maximum is never sent in a session whose server did not announce it");
+  await old.fake.close();
+  const forgets = await server({ answer: (b) => ({ status: 404, json: { jsonrpc: "2.0", id: b.id, error: { code: -32001, message: "Session not found" } } }) });
+  const f = companion(forgets.fake.url);
+  check(/lost the session twice/.test((await f.call("video_generate", { prompt: "x" })).text) && f.payer.spentMicro === 0n, "the session is lost twice: the call never ran, nothing counted");
+  await forgets.fake.close();
 }
 
 console.log("\n[7] no answer: it may have been charged");

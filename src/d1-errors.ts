@@ -45,11 +45,12 @@ export class DebitFailedError extends Error {
  * True when D1 itself answered that it did not apply the statements: SQLite
  * raised an error (the transaction is rolled back) or the daily quota is spent.
  * Any other failure (connection lost, timeout, reset, overload) may arrive
- * after the commit.
+ * after the commit. The code 7500 proves nothing on its own: D1 uses it for
+ * SQLite errors and for platform failures alike.
  */
 export function isD1Rejection(err: unknown): boolean {
   const text = err instanceof Error ? err.message : String(err);
-  return /\bSQLITE_[A-Z]+|\b7500\b|free tier daily row (read|write) limit/i.test(text);
+  return /\bSQLITE_[A-Z]+|free tier daily row (read|write) limit/i.test(text);
 }
 
 /** True when `err` has the shape of a D1 outage / quota failure. */

@@ -8,9 +8,9 @@
  *  - the debit's answer was lost and D1 could not say afterwards whether it was
  *    applied (DebitFailedError with charged "unknown"). The tool never ran.
  *
- * Each one is a KV entry with no expiry. The 5-minute cron goes over them once
- * an hour: it settles the debit if needed, refunds it, and deletes the entry
- * when D1 confirms. Both steps are safe to repeat (x402/prepaid.ts), so a
+ * Each one is a KV entry with no expiry. The 5-minute cron takes a few of them
+ * once an hour: it settles the debit if needed, refunds it, and deletes the
+ * entry when D1 confirms. Both steps are safe to repeat (x402/prepaid.ts), so a
  * refund written twice, or an entry KV still lists after deleting it, never
  * pays twice.
  *
@@ -50,6 +50,11 @@ interface PendingRefund extends Omit<Refund, "priceMicro"> {
 const KEY_PREFIX = "refund_pending:";
 /** D1's daily quota is back at 00:00 UTC: what is still here after this long is stuck. */
 const STUCK_AFTER_MS = 25 * 60 * 60 * 1000;
+/** D1 allows 50 queries per invocation (free plan), shared with the other cron tasks; an entry takes up to 6. */
+const MAX_PER_RUN = 5;
+
+/** Refunds this isolate already sent to Telegram: polling a failed media job asks for the same one again. */
+const reported = new Set<string>();
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -61,11 +66,15 @@ async function notePending(env: PendingRefundEnv, refund: Refund, debitMark?: st
   const key = `${KEY_PREFIX}${debitMark ?? refund.nonce}`;
   try {
     if (!env.X402_NONCES) throw new Error("no KV binding");
+    // Asked again (a failed media job is polled): keep the first note and its date.
+    if (!debitMark && (await env.X402_NONCES.get(key)) !== null) return true;
     await env.X402_NONCES.put(key, JSON.stringify(entry));
     console.warn(`refund pending, will be retried: ${key} ${microToUsdc(priceMicro)} USDC`);
     return true;
   } catch (err) {
     console.error(`refund pending and not saved (${message(err)}): ${JSON.stringify(entry)}`);
+    if (reported.has(key)) return false;
+    reported.add(key);
     await sendTelegram(
       env,
       [
@@ -131,37 +140,36 @@ export function describeRefund(outcome: RefundOutcome, priceMicro: bigint): { fi
   };
 }
 
-/** Cron: try again every pending refund. Throws only when one is stuck, so the cron alert pages. */
+/** Cron: try pending refunds again, MAX_PER_RUN at a time. Throws only when one is stuck, so the cron alert pages. */
 export async function retryPendingRefunds(env: PendingRefundEnv, now = Date.now()): Promise<{ done: number; left: number }> {
   const kv = env.X402_NONCES;
   if (!kv) return { done: 0, left: 0 };
+  const { keys } = await kv.list({ prefix: KEY_PREFIX });
+  // In random order, so entries that keep failing do not hold back the rest.
+  const names = keys.map((k) => k.name).sort(() => Math.random() - 0.5);
   let done = 0;
-  let left = 0;
   const stuck: string[] = [];
-  let cursor: string | undefined;
-  do {
-    const page: KVNamespaceListResult<unknown> = await kv.list({ prefix: KEY_PREFIX, cursor });
-    for (const { name } of page.keys) {
-      const raw = await kv.get(name);
-      if (raw === null) continue; // deleted; the listing is behind
-      let since = 0;
-      try {
-        const entry = JSON.parse(raw) as PendingRefund;
-        since = entry.since;
-        await settlePending(env, entry);
-        await kv.delete(name);
-        done++;
-        console.log(`pending refund settled: ${name}`);
-      } catch (err) {
-        left++;
-        console.warn(`pending refund not settled yet (${message(err)}): ${name}`);
-        if (!(now - since < STUCK_AFTER_MS)) stuck.push(`${name}: ${message(err)}`);
-      }
+  for (const name of names.slice(0, MAX_PER_RUN)) {
+    const raw = await kv.get(name);
+    if (raw === null) {
+      done++; // deleted; the listing is behind
+      continue;
     }
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
+    let since = 0;
+    try {
+      const entry = JSON.parse(raw) as PendingRefund;
+      since = entry.since;
+      await settlePending(env, entry);
+      await kv.delete(name);
+      done++;
+      console.log(`pending refund settled: ${name}`);
+    } catch (err) {
+      console.warn(`pending refund not settled yet (${message(err)}): ${name}`);
+      if (!(now - since < STUCK_AFTER_MS)) stuck.push(`${name}: ${message(err)}`);
+    }
+  }
   if (stuck.length) throw new Error(`${stuck.length} refund(s) stuck for more than a day. ${stuck[0]}`);
-  return { done, left };
+  return { done, left: names.length - done };
 }
 
 async function settlePending(env: PendingRefundEnv, entry: PendingRefund): Promise<void> {

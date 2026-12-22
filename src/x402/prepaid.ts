@@ -143,6 +143,11 @@ export async function verifySpendAuthorization(
   if (!address || !nonce) {
     return { ok: false, reason: "Incomplete authorization fields" };
   }
+  // Exactly bytes32. A nonce ending in 0 recovers the same signer without that
+  // last character, and spend_nonces would take it for a different one.
+  if (!/^0x[0-9a-f]{64}$/i.test(nonce)) {
+    return { ok: false, reason: "Invalid nonce: expected bytes32 (0x and 64 hex characters)" };
+  }
 
   // Bind the auth to THIS tool — a signature for one tool can't be used for another.
   if (tool !== toolName) {
@@ -322,9 +327,11 @@ export async function debitBalance(
 
 /** The debit batch threw: find out what D1 did with it, or say that nobody knows. */
 async function recoverDebit(db: D1Database, attempt: DebitAttempt, cause: unknown): Promise<DebitResult> {
-  // SQLite or the quota refused it: the transaction was rolled back.
-  if (isD1Rejection(cause)) throw new DebitFailedError(false, attempt, cause);
-  for (const wait of [0, ...RETRY_DELAYS_MS]) {
+  // SQLite or the quota refused it, so it was rolled back. That is read from an
+  // error text, so D1 is asked all the same, once; the text only decides when
+  // D1 does not answer.
+  const refused = isD1Rejection(cause);
+  for (const wait of refused ? [0] : [0, ...RETRY_DELAYS_MS]) {
     if (wait) await sleep(wait);
     let state: Awaited<ReturnType<typeof settleDebit>>;
     try {
@@ -335,7 +342,7 @@ async function recoverDebit(db: D1Database, attempt: DebitAttempt, cause: unknow
     if (!state.charged) throw new DebitFailedError(false, attempt, cause);
     return { ok: true, balanceAfter: state.balanceAfter };
   }
-  throw new DebitFailedError("unknown", attempt, cause);
+  throw new DebitFailedError(refused ? false : "unknown", attempt, cause);
 }
 
 /**

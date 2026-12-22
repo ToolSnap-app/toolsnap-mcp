@@ -132,6 +132,19 @@ console.log("\nGET /analytics/data with D1 down");
   assert("503", res.status === 503, String(res.status));
   assert("body temporarily_unavailable / database quota", j.error === "temporarily_unavailable" && j.reason === "database quota" && !!j.retry_after_utc, JSON.stringify(j));
   assert("Retry-After header", Number(res.headers.get("retry-after")) > 0);
+  assert("says nothing about a charge: this route has none", !("charged" in j) && !("message" in j), JSON.stringify(j));
+}
+
+console.log("\na route with no answer of its own for D1 down (the outer edge)");
+{
+  const res = await worker.fetch(
+    new Request("https://mcp.toolsnap.app/admin/keys/revoke", { method: "POST", headers: { "x-admin-key": "test" }, body: JSON.stringify({ key_id: "k" }) }),
+    { ...env, ADMIN_API_KEY: "test" },
+    ctx
+  );
+  const j = (await res.json()) as { error?: string };
+  assert("503 temporarily_unavailable", res.status === 503 && j.error === "temporarily_unavailable", JSON.stringify(j));
+  assert("says nothing about a charge: the server does not know", !("charged" in j) && !("message" in j), JSON.stringify(j));
 }
 
 console.log("\nhealth cron with D1 down");

@@ -1170,7 +1170,11 @@ const handler = {
     //
     // Returns { url, key, content_type, file_size_bytes, tier, expires }.
     if (method === "POST" && url.pathname === "/upload") {
-      return handleFileUpload(request, env, ctx);
+      const upload = handleFileUpload(request, env, ctx);
+      // It debits before reading the body: if the client hangs up halfway, the
+      // refund still has to be written.
+      ctx.waitUntil(upload.catch(() => {}));
+      return upload;
     }
 
     // File serving — GET /files/:key  (serves R2 objects uploaded via /upload or by tools)

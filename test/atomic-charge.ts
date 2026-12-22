@@ -21,7 +21,7 @@ import "./_support/text-modules.js";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { DebitFailedError, isD1Rejection } from "../src/d1-errors.js";
 import { hashKey } from "../src/fiat/keys.js";
-import { debitBalance, refundDebit, settleDebit, type DebitResult } from "../src/x402/prepaid.js";
+import { debitBalance, refundDebit, settleDebit, verifySpendAuthorization, type DebitResult } from "../src/x402/prepaid.js";
 import { debitOrQueue, refundOrQueue, retryPendingRefunds } from "../src/x402/pending-refunds.js";
 import type { Env } from "../src/index.js";
 import { makeSqliteD1, type SqliteD1 } from "./_support/sqlite-d1.js";
@@ -40,6 +40,8 @@ function assert(cond: boolean, msg: string, detail: unknown = ""): void {
 const LOST = "D1_ERROR: Network connection lost.";
 const QUOTA = "D1_ERROR: D1 DB reached its daily write limit: SQLITE_ERROR (code 7500)";
 const CONSTRAINT = "D1_ERROR: CHECK constraint failed: SQLITE_CONSTRAINT";
+// D1 gives 7500 to SQLite errors and to platform failures, which can come after the commit.
+const RESET_7500 = "D1_ERROR: Internal error in D1 DB storage caused object to be reset. (code 7500)";
 
 // --- state helpers -----------------------------------------------------------
 type LedgerRow = { address: string; amount_micro: number; balance_after: number; tool: string; nonce: string };
@@ -111,7 +113,7 @@ console.log("debitBalance");
 
 console.log("\ndebitBalance with D1 failing at each statement");
 for (const [step, sql] of DEBIT_STEPS) {
-  for (const message of [LOST, QUOTA, CONSTRAINT]) {
+  for (const message of [LOST, QUOTA, CONSTRAINT, RESET_7500]) {
     const d1 = makeSqliteD1();
     fund(d1, A, 10);
     const before = snapshot(d1);
@@ -134,6 +136,14 @@ console.log("\ndebitBalance when D1 commits and the answer is lost");
   const r = await outcome(debitBalance(d1.db, A, 10n, "n1", "t"));
   assert(!(r instanceof DebitFailedError) && r.ok && r.balanceAfter === 20n && ledgerOf(d1, A).length === 1, "found out: it goes on as charged, once", chargedOf(r));
 
+  for (const message of [RESET_7500, "D1_ERROR: storage failed: SQLITE_IOERR"]) {
+    fund(d1, A, 30);
+    d1.loseAnswer = { sql: DEBIT_BATCH, times: 1, message };
+    const x = await outcome(debitBalance(d1.db, A, 10n, message, "t"));
+    assert(!(x instanceof DebitFailedError) && x.ok && x.balanceAfter === 20n, `whatever the error says (${message.slice(10, 50)}): the mark decides, it goes on as charged`, chargedOf(x));
+  }
+
+  fund(d1, A, 20);
   d1.loseAnswer = { sql: DEBIT_BATCH };
   d1.failMatching = { sql: FENCE, message: LOST };
   const u = await outcome(debitBalance(d1.db, A, 10n, "n2", "t"));
@@ -213,12 +223,19 @@ console.log("\nrefundDebit");
   assert((await refundDebit(d1.db, A, 5n, "t", "n2")) === 30n && account(d1, A).total_spent_micro === 0, "another debit has its own refund");
 }
 
+{
+  const d1 = makeSqliteD1();
+  const threw = await refundDebit(d1.db, "acct:nobody", 10n, "t", "n1").then(() => "", (e: Error) => e.message);
+  assert(/no balance row/.test(threw) && ledgerOf(d1, "acct:nobody").length === 0, "an address with no balance row: it fails, and writes no ledger row", threw);
+}
+
 console.log("\nwhich errors prove that nothing was written");
 for (const [msg, want] of [
   [QUOTA, true],
   ["D1_ERROR: UNIQUE constraint failed: spend_nonces.nonce: SQLITE_CONSTRAINT", true],
   ["Your account has exceeded D1's free tier daily row write limit. Upgrade to a paid plan", true],
   [LOST, false],
+  [RESET_7500, false],
   ["D1_ERROR: D1 DB is overloaded. Requests queued for too long.", false],
   ["D1_ERROR: D1 DB storage operation exceeded timeout which caused object to be reset.", false],
   ["D1_ERROR: Internal error in D1 DB storage caused object to be reset.", false],
@@ -237,6 +254,7 @@ const WALLET = wallet.address.toLowerCase();
 let falCalls = 0;
 let falFails = false;
 let falStatus = 200;
+let falHold: Promise<void> | null = null;
 const telegrams: string[] = [];
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const req = new Request(input as RequestInfo, init);
@@ -246,6 +264,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (req.url.startsWith("https://queue.fal.run/")) {
     falCalls++;
+    await falHold;
     if (falStatus !== 200) return new Response("gone", { status: falStatus });
     if (falFails) return new Response("boom", { status: 500 });
     return new Response(JSON.stringify({ request_id: "r1", status_url: "https://queue.fal.run/s", response_url: "https://queue.fal.run/r" }), { headers: { "content-type": "application/json" } });
@@ -264,14 +283,18 @@ async function makeServer() {
   fund(d1, ACCT, START);
   fund(d1, WALLET, START);
   const kv = new Map<string, string>();
-  const kvState = { failPut: false };
+  const kvState = { failPut: false, puts: 0, putOptions: [] as unknown[] };
   let r2Fails = false;
   const env = {
     PREPAID_DB: d1.db,
     X402_NONCES: {
       get: async (k: string) => kv.get(k) ?? null,
-      put: async (k: string, v: string) => {
+      put: async (k: string, v: string, options?: unknown) => {
         if (kvState.failPut) throw new Error("KV put() limit exceeded for the day.");
+        if (k.startsWith("refund_pending:")) {
+          kvState.puts++;
+          kvState.putOptions.push(options);
+        }
         kv.set(k, v);
       },
       delete: async (k: string) => void kv.delete(k),
@@ -359,6 +382,13 @@ for (const rail of RAILS) {
   }
   {
     const s = await makeServer();
+    const before = snapshot(s.d1);
+    s.d1.failMatching = { sql: /^\s*(INSERT|UPDATE)/, message: QUOTA };
+    const r = await call(s, rail);
+    assert(r.error?.data?.charged === false && snapshot(s.d1) === before && s.pendingKeys().length === 0, "D1 takes no write at all, not even the check: still charged false, nothing queued", r);
+  }
+  {
+    const s = await makeServer();
     s.d1.failWith = LOST;
     const r = await call(s, rail);
     s.d1.failWith = null;
@@ -378,7 +408,7 @@ for (const rail of RAILS) {
     s.d1.failMatching = { sql: FENCE, message: LOST };
     const r = await call(s, rail);
     assert(r.error?.data?.charged === "unknown" && r.error.data.refund_pending === true && /could not be confirmed; if it was, it is refunded automatically/.test(text(r)) && falCalls === 0, "D1 down just after charging: charged unknown, refund pending, the tool did not run", r);
-    assert(spent(s, addr) > 0 && s.pendingKeys().length === 1, "  it was charged, and it is queued");
+    assert(spent(s, addr) > 0 && s.pendingKeys().length === 1 && s.kvState.putOptions.every((o) => o === undefined), "  it was charged, and it is queued with no expiry");
     await retryPendingRefunds(s.env).then((x) => assert(x.left === 1 && x.done === 0, "  the cron leaves it while D1 is down"));
     s.d1.loseAnswer = s.d1.failMatching = null;
     const swept = await retryPendingRefunds(s.env);
@@ -421,6 +451,18 @@ console.log("\nprepaid: the same signature after a failure that charged nothing"
   assert(r1.error?.data?.charged === false && payment(r2)?.success === true && /replay/.test(text(r3)) && ledgerOf(s.d1, WALLET).length === 1, "it still works once, and only once");
 }
 
+console.log("\ntwo copies of one authorization, both unknown");
+{
+  const s = await makeServer();
+  s.d1.loseAnswer = { sql: DEBIT_BATCH };
+  s.d1.failMatching = { sql: FENCE, message: LOST };
+  const copies = await Promise.all([1, 2].map(() => outcome(debitOrQueue(s.env, WALLET, 10n, "copy", "t"))));
+  s.d1.loseAnswer = s.d1.failMatching = null;
+  assert(copies.every((c) => chargedOf(c) === "unknown") && spent(s, WALLET) === 10 && s.pendingKeys().length === 2, "one of them was charged, and each has its own note", [copies.map(chargedOf), s.pendingKeys()]);
+  await Promise.all([retryPendingRefunds(s.env), retryPendingRefunds(s.env)]);
+  assert(spent(s, WALLET) === 0 && ledgerOf(s.d1, WALLET).length === 2 && s.pendingKeys().length === 0, "two runs of the cron at once refund it once");
+}
+
 console.log("\nwhat is said when the server cannot tell");
 {
   const s = await makeServer();
@@ -447,9 +489,21 @@ console.log("\nKV down too, and stuck refunds");
   assert(payment(r)?.refund_pending === false && /support@toolsnap\.app/.test(text(r)) && !/automatically/.test(text(r)), "the caller is not promised an automatic refund", text(r));
   assert(!!page && page.includes(nonce) && page.includes(ACCT), "Telegram gets the account, the amount and the nonce", telegrams);
 
+  await refundOrQueue(s.env, { address: ACCT, priceMicro: 1n, tool: "video_generate", nonce });
+  assert(telegrams.filter((t) => t.includes(nonce)).length === 1, "asked again for the same refund, Telegram is not told twice");
+  s.d1.loseAnswer = { sql: DEBIT_BATCH, times: 1 };
+  s.d1.failMatching = { sql: FENCE, message: LOST };
+  const u = await call(s, "api_key");
+  assert(u.error?.data?.charged === "unknown" && u.error.data.refund_pending === false && !/automatically/.test(text(u)), "an unknown debit nobody could note down: refund_pending false", u);
+  s.d1.failMatching = { sql: REFUND_BATCH, message: LOST };
+  const lost = ledgerOf(s.d1, ACCT)[1];
+
   s.kvState.failPut = false;
   const queued = await refundOrQueue(s.env, { address: ACCT, priceMicro: BigInt(-amount_micro), tool: "video_generate", nonce });
   assert(!queued.refunded && queued.pending, "queued once KV is back");
+  const note = [...s.kv.values()][0];
+  for (let i = 0; i < 5; i++) await refundOrQueue(s.env, { address: ACCT, priceMicro: BigInt(-amount_micro), tool: "video_generate", nonce });
+  assert(s.kvState.puts === 1 && [...s.kv.values()][0] === note, "asked again, the first note and its date stay, with no more puts", s.kvState.puts);
   const fresh = await retryPendingRefunds(s.env).then((x) => x.left, () => -1);
   assert(fresh === 1, "a recent one that still fails does not page");
   const stuck = await retryPendingRefunds(s.env, Date.now() + 26 * 3_600_000).then(() => "", (e: Error) => e.message);
@@ -457,6 +511,7 @@ console.log("\nKV down too, and stuck refunds");
   s.kv.set("refund_pending:broken", "{not json");
   s.d1.failMatching = null;
   const broken = await retryPendingRefunds(s.env).then(() => "", (e: Error) => e.message);
+  await refundDebit(s.d1.db, ACCT, BigInt(-lost.amount_micro), "video_generate", lost.nonce);
   assert(/broken/.test(broken) && spent(s, ACCT) === 0, "an entry nobody can read pages, and does not stop the others", broken);
 }
 
@@ -478,6 +533,11 @@ console.log("\nthe cron runs it once an hour");
   assert(s.pendingKeys().length === 1, "not at :05");
   await tick(0);
   assert(s.pendingKeys().length === 0 && spent(s, ACCT) === 0, "at :00 it refunds");
+
+  for (let i = 0; i < 12; i++) await queue(`m${i}`);
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await retryPendingRefunds(s.env));
+  assert(runs.map((x) => `${x.done}/${x.left}`).join() === "5/7,5/2,2/0" && spent(s, ACCT) === 0, "twelve pending: five per run, all refunded in three", runs);
 }
 
 console.log("\nPOST /upload");
@@ -502,10 +562,16 @@ console.log("\nPOST /upload");
   const dead = await upload(s);
   s.d1.failWith = null;
   assert(dead.status === 503 && dead.body.charged === false, "D1 down before it: the same", dead);
+  s.d1.loseAnswer = { sql: DEBIT_BATCH, times: 1 };
+  s.d1.failMatching = { sql: FENCE, message: LOST };
+  const maybe = await upload(s);
   s.d1.failMatching = null;
+  assert(maybe.status === 503 && maybe.body.charged === "unknown" && maybe.body.refund_pending === true && spent(s, ACCT) === 20_000, "D1 down just after charging: 503 with charged unknown", maybe);
+  assert((await retryPendingRefunds(s.env)).done === 1 && spent(s, ACCT) === 0, "  the cron refunds it");
   s.setR2Fails(true);
   const failed = await upload(s);
   assert(failed.status === 500 && failed.body.refunded === true && spent(s, ACCT) === 0, "R2 fails: refunded, and it says so", failed);
+  assert(new Set(ledgerOf(s.d1, ACCT).slice(-2).map((l) => l.nonce)).size === 1, "  the refund is of that debit");
   s.d1.failMatching = { sql: REFUND_BATCH, message: LOST };
   const owed = await upload(s);
   s.d1.failMatching = null;
@@ -527,6 +593,8 @@ console.log("\nmedia_job");
   assert(r1.status === "failed" && r1.refunded === false && r1.refund_pending === true && spent(s, ACCT) > 0, "the render fails and D1 refuses the refund: failed, refund pending", r1);
   s.d1.failMatching = null;
   assert((await retryPendingRefunds(s.env)).done === 1 && spent(s, ACCT) === 0 && status(a) === "refunded", "  the cron refunds it and marks the job");
+  const r2 = await poll(a);
+  assert(r2.status === "refunded" && ledgerOf(s.d1, ACCT).length === 2, "  and polling it again pays nothing more", r2);
 
   falStatus = 200;
   const b = await submit();
@@ -546,6 +614,74 @@ console.log("\nmedia_job");
   falStatus = 200;
 }
 
+console.log("\nthe client hangs up");
+for (const rail of RAILS) {
+  // Whatever happens to the response, the platform keeps what is in waitUntil.
+  const s = await makeServer();
+  let release = () => {};
+  falHold = new Promise((r) => (release = r));
+  falFails = true;
+  falCalls = 0;
+  waits = [];
+  void call(s, rail).catch(() => {});
+  while (falCalls === 0) await new Promise((r) => setTimeout(r, 2));
+  const kept = Promise.allSettled([...waits]);
+  assert(spent(s, addressOf(rail)) > 0 && (await Promise.race([kept.then(() => "done"), new Promise((r) => setTimeout(() => r("running"), 20))])) === "running", `${rail}: charged, the tool running, and the call is held open`);
+  release();
+  await kept;
+  assert(spent(s, addressOf(rail)) === 0, "  the tool fails and the refund is written before it is let go");
+  falHold = null;
+  falFails = false;
+}
+{
+  const s = await makeServer();
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  (s.env as any).SCREENSHOTS_BUCKET = { put: async () => { await held; throw new Error("client disconnected"); } };
+  waits = [];
+  void Promise.resolve(worker.fetch(new Request("https://mcp.toolsnap.app/upload", { method: "POST", headers: { "content-type": "text/csv", "content-length": String(25 * 1024 * 1024 + 1), authorization: `Bearer ${KEY}` }, body: "a,b\n" }), s.env, ctx)).catch(() => {});
+  while (spent(s, ACCT) === 0) await new Promise((r) => setTimeout(r, 2));
+  await new Promise((r) => setTimeout(r, 5));
+  const kept = Promise.allSettled([...waits]);
+  release();
+  await kept;
+  assert(spent(s, ACCT) === 0, "an upload cut halfway: refunded before it is let go");
+}
+{
+  const s = await makeServer();
+  waits = [];
+  const res = worker.fetch(new Request("https://mcp.toolsnap.app/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "screenshot_url", arguments: { url: "https://example.com" }, _meta: { "x402/payment": { x: 1 } } } }) }), s.env, ctx);
+  // What holds a call open is a promise of its JSON-RPC response.
+  const held = async () => (await Promise.all(waits.splice(0))).some((v) => typeof v === "object" && v !== null && "jsonrpc" in v);
+  await res;
+  assert(!(await held()), "a call paid on-chain is not held: nothing changes there");
+  await worker.fetch(new Request("https://mcp.toolsnap.app/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "screenshot_url", arguments: {}, _meta: { "x402/payment": { x: 1 } } } }) }), s.env, ctx);
+  assert(await held(), "with an API key it is, whatever else it carries: the balance pays");
+}
+
+console.log("\none signature, one nonce");
+{
+  const d1 = makeSqliteD1();
+  fund(d1, WALLET, 100);
+  // Ends in 0: without that character it recovers the same signer.
+  const nonce = `0x${"ab".repeat(31)}c0` as const;
+  const message = { address: wallet.address, tool: "t", maxAmount: 10n, nonce, validBefore: BigInt(Math.floor(Date.now() / 1000) + 300) };
+  const signature = await wallet.signTypedData({
+    domain: { name: "ToolSnap Prepaid", version: "1", chainId: 8453 },
+    types: { SpendAuthorization: [{ name: "address", type: "address" }, { name: "tool", type: "string" }, { name: "maxAmount", type: "uint256" }, { name: "nonce", type: "bytes32" }, { name: "validBefore", type: "uint256" }] },
+    primaryType: "SpendAuthorization",
+    message,
+  });
+  const spend = async (n: string) => {
+    const v = await verifySpendAuthorization({ authorization: { ...message, nonce: n, maxAmount: "10", validBefore: String(message.validBefore) }, signature }, "t", 10n);
+    if (!v.ok) return v.reason!;
+    const r = await debitBalance(d1.db, v.payer!, 10n, v.nonce!, "t");
+    return r.ok ? "charged" : r.reason!;
+  };
+  const got = [await spend(nonce), await spend(nonce.slice(0, -1)), await spend(`${nonce} `), await spend(nonce.toUpperCase().replace("0X", "0x")), await spend(nonce)];
+  assert(got[0] === "charged" && /Invalid nonce/.test(got[1]) && /Invalid nonce/.test(got[2]) && got[3] === "replay" && got[4] === "replay" && account(d1, WALLET).balance_micro === 90, "written in five ways, it charges once", got);
+}
+
 // --- random run ----------------------------------------------------------------
 console.log("\nrandom failures: charged if and only if it ran");
 let queuedInAll = 0;
@@ -560,21 +696,23 @@ await Promise.all([1, 2, 3, 4].map(async (seed) => {
   const late: Promise<unknown>[] = [];
   let healthy = false;
   const counts = { early: 0, lost: 0, late: 0 };
-  // Any read or batch can fail before D1 sees it, after it commits, or arrive late.
+  // Any read or batch can fail before D1 sees it, after it commits, or arrive
+  // late, and the error text does not tell which.
+  const LOST = { toString: () => (rnd() < 0.5 ? RESET_7500 : "D1_ERROR: Network connection lost.") } as unknown as string;
   const flaky = {
     prepare: (sql: string) => {
-      const wrap = (st: any): any => ({ ...st, bind: (...a: unknown[]) => wrap(st.bind(...a)), first: async () => { if (!healthy && rnd() < 0.05) throw new Error(LOST); return st.first(); } });
+      const wrap = (st: any): any => ({ ...st, bind: (...a: unknown[]) => wrap(st.bind(...a)), first: async () => { if (!healthy && rnd() < 0.05) throw new Error(String(LOST)); return st.first(); } });
       return wrap(s.d1.db.prepare(sql));
     },
     batch: async (stmts: D1PreparedStatement[]) => {
       await new Promise((r) => setTimeout(r, rnd() * 3));
       const dice = healthy ? 1 : rnd();
-      if (dice < 0.12) { counts.early++; throw new Error(LOST); }
-      if (dice < 0.24) { counts.lost++; await s.d1.db.batch(stmts); throw new Error(LOST); }
+      if (dice < 0.12) { counts.early++; throw new Error(String(LOST)); }
+      if (dice < 0.24) { counts.lost++; await s.d1.db.batch(stmts); throw new Error(String(LOST)); }
       if (dice < 0.36) {
         counts.late++;
         late.push(new Promise((r) => setTimeout(r, rnd() * 700)).then(() => s.d1.db.batch(stmts)).catch(() => {}));
-        throw new Error(LOST);
+        throw new Error(String(LOST));
       }
       return s.d1.db.batch(stmts);
     },
@@ -601,7 +739,7 @@ await Promise.all([1, 2, 3, 4].map(async (seed) => {
   await retryPendingRefunds(env);
   await Promise.all(late);
   healthy = true;
-  await retryPendingRefunds(env);
+  while ((await retryPendingRefunds(env)).left > 0);
   const net = new Map(rows<{ nonce: string; n: number }>(s.d1, "SELECT nonce, SUM(amount_micro) AS n FROM ledger GROUP BY nonce").map((r) => [r.nonce, r.n]));
   const wrong = [...new Set(nonces)].filter((n) => (net.get(n) ?? 0) !== -Number(PRICE) * (kept.get(n) ?? 0));
   assert(wrong.length === 0 && [...kept.values()].every((n) => n === 1), `seed ${seed}: ${CALLS} calls, ${kept.size} ran, each charged once, the rest nothing (${counts.early} failed before, ${counts.lost} after, ${counts.late} late, ${queued} queued)`, wrong.slice(0, 5));

@@ -1987,8 +1987,12 @@ STRATEGY: before loading an external URL/document into context, try the matching
 function chargeAfter(request: JsonRpcRequest, err: unknown): ChargeReport | null {
   const fromDebit = chargeReport(err);
   if (fromDebit || request.method !== "tools/call") return fromDebit;
+  return carriesOnChainPayment(request) ? null : { charged: false };
+}
+
+function carriesOnChainPayment(request: JsonRpcRequest): boolean {
   const meta = (request.params as ToolsCallParams | undefined)?._meta;
-  return meta?.[MCP_PAYMENT_META_KEY] === undefined ? { charged: false } : null;
+  return meta?.[MCP_PAYMENT_META_KEY] !== undefined;
 }
 
 export async function handleMcpRequest(
@@ -2013,7 +2017,7 @@ export async function handleMcpRequest(
 
   let result: JsonRpcResponse | null;
   try {
-    result = await dispatch(
+    const work = dispatch(
       request,
       env,
       isAdmin,
@@ -2025,6 +2029,14 @@ export async function handleMcpRequest(
       oauthIdentity,
       clientIp
     );
+    // A client that hangs up cancels its request. A call that debits a balance
+    // goes on (for as long as waitUntil allows, 30 s), so that it ends run or
+    // refunded and not halfway. One paid on-chain is left as it was: nothing
+    // is settled until its tool has run.
+    if (request.method === "tools/call" && (rawApiKey || oauthIdentity || !carriesOnChainPayment(request))) {
+      ctx.waitUntil(work.catch(() => {}));
+    }
+    result = await work;
   } catch (err) {
     // Fase E — D1 out of quota/unavailable: readable JSON-RPC error, not a 1101.
     if (!isD1Unavailable(err)) throw err;

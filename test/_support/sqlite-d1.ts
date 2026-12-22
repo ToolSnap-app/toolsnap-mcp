@@ -27,9 +27,10 @@ export interface SqliteD1 {
   failMatching: { sql: RegExp; message: string } | null;
   /**
    * When set, a batch containing a statement that matches commits and then
-   * throws as a lost connection. `times`: how many batches (default: all).
+   * throws, as a lost connection unless `message` says otherwise. `times`: how
+   * many batches (default: all).
    */
-  loseAnswer: { sql: RegExp; times?: number } | null;
+  loseAnswer: { sql: RegExp; times?: number; message?: string } | null;
   /** SQL of every statement run, in order. */
   log: string[];
 }
@@ -105,7 +106,7 @@ export function makeSqliteD1(): SqliteD1 {
       const lose = state.loseAnswer;
       if (lose && (lose.times ?? 1) > 0 && stmts.some((st) => lose.sql.test(st.__sql))) {
         if (lose.times !== undefined) lose.times--;
-        throw new Error("D1_ERROR: Network connection lost.");
+        throw new Error(lose.message ?? "D1_ERROR: Network connection lost.");
       }
       return out;
     },

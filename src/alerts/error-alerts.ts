@@ -104,12 +104,17 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
           return;
         }
 
+        // A paid Polar order that could not be credited (index.ts,
+        // /webhooks/polar). Throttled on its own, so that neither another order
+        // nor a forged webhook hides it.
+        const polarOrder = paymentType === "fiat_deposit_failed" ? /^order (\S+): /.exec(detail ?? "")?.[1] : undefined;
+
         let icon = "🟠";
         let key: string;
         let ttlSec: number;
         if (MONEY_TYPES.has(paymentType)) {
           icon = "🔴";
-          key = `alert:err:${paymentType}`;
+          key = `alert:err:${paymentType}${polarOrder ? `:${polarOrder}` : ""}`;
           ttlSec = 5 * 60;
         } else if (paymentType === "tool_error") {
           // Fase 25.9 — lo que sobrevive al filtro de arriba es un fallo real
@@ -131,6 +136,9 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
           provider ? `proveedor: ${provider}` : null,
           detail ? `detail: ${detail}` : null,
           `payer: ${truncatePayer(payer)}${client ? ` · client: ${client}` : ""}`,
+          polarOrder
+            ? "Pago cobrado y sin abonar. Polar lo reintenta solo durante una hora como mucho. Si en ese tiempo no llega el 💰, pulsa Redeliver en Polar → Settings → Webhooks → Deliveries."
+            : null,
         ].filter((l): l is string => l !== null);
 
         // What survives to this line is a page, so the alert agent gets it too

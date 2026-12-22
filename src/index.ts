@@ -844,6 +844,9 @@ const handler = {
     // POST /webhooks/polar — the SOLE source of crediting for the fiat rail.
     // Verifies the Standard Webhooks signature, then idempotently credits
     // order.paid events (polar_orders PK on order_id guards against replay).
+    // Polar takes any 2xx as delivered and retries everything else (10 attempts
+    // in 27 to 54 minutes; after that, Redeliver in its dashboard), so an order
+    // that could not be credited must never get a 2xx.
     if (method === "POST" && url.pathname === "/webhooks/polar") {
       const rawBody = await request.text();
       const verified = await verifyPolarSignature(rawBody, request.headers, env.POLAR_WEBHOOK_SECRET ?? "");
@@ -919,7 +922,7 @@ const handler = {
             ? await getOrCreateAccountByEmail(env.PREPAID_DB, email, customerId)
             : null;
         if (!accountId) {
-          throw new Error(`No account_id in metadata and no customer email (order ${orderId})`);
+          throw new Error("No account_id in metadata and no customer email");
         }
         const amountMicro = BigInt(Math.round(totalAmountCents)) * 10_000n; // cents -> micro-USD
         const result = await creditOrder(env.PREPAID_DB, { orderId, amountMicro, accountId });
@@ -941,10 +944,11 @@ const handler = {
           payer: "anon",
           revenueUsdc: 0,
           latencyMs: 0,
-          detail: message,
+          // The alert reads the order id from this prefix (alerts/error-alerts.ts).
+          detail: `order ${orderId}: ${message}`,
           internal: false,
         }, ctx);
-        return jsonResponse({ ok: false, error: message }, 200);
+        return jsonResponse({ ok: false, error: message }, 503);
       }
     }
 

@@ -8,7 +8,6 @@
  * any dual-write race between webhook and page load.
  */
 
-import { creditDeposit } from "../x402/prepaid.js";
 import { accountAddress } from "./keys.js";
 
 export interface PolarEnv {
@@ -241,13 +240,13 @@ export async function getOrCreateAccountByEmail(
       .bind(accountId, normalized, polarCustomerId ?? null, now)
       .run();
     return accountId;
-  } catch {
-    // Concurrent insert won the race — read back the winner.
+  } catch (err) {
+    // Concurrent insert won the race — read back the winner. No row: D1 failed.
     const row = await db
       .prepare("SELECT account_id FROM accounts WHERE email = ?")
       .bind(normalized)
       .first<{ account_id: string }>();
-    if (!row) throw new Error(`Failed to resolve account for ${normalized}`);
+    if (!row) throw err;
     return row.account_id;
   }
 }
@@ -259,33 +258,47 @@ export interface PolarOrderPaid {
 }
 
 /**
- * Idempotently credit a paid order to an account's prepaid balance.
- * Returns { credited: false } if this order_id was already processed
- * (webhook replay) — never double-credits.
+ * Credit a paid order to an account's prepaid balance, exactly once.
+ *
+ * The order marker, the balance and the ledger row go in ONE D1 batch, which
+ * D1 runs as a transaction: all three or none. A replay hits the PRIMARY KEY
+ * of polar_orders, the batch rolls back, and this returns { credited: false }.
+ *
+ * Throws if D1 failed and the order is not credited: the caller must answer
+ * Polar with an error, so that it delivers the order again.
  */
-export async function creditOrder(
-  db: D1Database,
-  order: PolarOrderPaid
-): Promise<{ credited: boolean; balanceAfter?: bigint }> {
+export async function creditOrder(db: D1Database, order: PolarOrderPaid): Promise<{ credited: boolean }> {
+  const addr = accountAddress(order.accountId).toLowerCase();
+  const amount = Number(order.amountMicro);
   const now = Math.floor(Date.now() / 1000);
   try {
-    await db
-      .prepare(
-        "INSERT INTO polar_orders (order_id, account_id, amount_micro, credited_at) VALUES (?, ?, ?, ?)"
-      )
-      .bind(order.orderId, order.accountId, Number(order.amountMicro), now)
-      .run();
-  } catch {
-    // Already credited (PK conflict on order_id) — no-op.
-    return { credited: false };
+    await db.batch([
+      db
+        .prepare("INSERT INTO polar_orders (order_id, account_id, amount_micro, credited_at) VALUES (?, ?, ?, ?)")
+        .bind(order.orderId, order.accountId, amount, now),
+      db
+        .prepare(
+          `INSERT INTO balances (address, balance_micro, total_deposited_micro, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(address) DO UPDATE SET
+             balance_micro = balance_micro + excluded.balance_micro,
+             total_deposited_micro = total_deposited_micro + excluded.total_deposited_micro,
+             updated_at = excluded.updated_at`
+        )
+        .bind(addr, amount, amount, now, now),
+      db
+        .prepare(
+          "INSERT INTO ledger (address, kind, amount_micro, balance_after, tx_hash, nonce, created_at) VALUES (?, 'deposit', ?, (SELECT balance_micro FROM balances WHERE address = ?), ?, ?, ?)"
+        )
+        .bind(addr, amount, addr, `polar:${order.orderId}`, order.orderId, now),
+    ]);
+    return { credited: true };
+  } catch (err) {
+    // The marker decides, not the error: without it nothing was credited.
+    const marked = await db.prepare("SELECT 1 FROM polar_orders WHERE order_id = ?").bind(order.orderId).first();
+    if (!marked) throw err;
+    // Marked and no key conflict: D1 committed this batch and its answer got
+    // lost, so it is this delivery that credited the order.
+    return { credited: !/UNIQUE constraint failed/i.test(err instanceof Error ? err.message : String(err)) };
   }
-
-  const balanceAfter = await creditDeposit(
-    db,
-    accountAddress(order.accountId),
-    order.amountMicro,
-    `polar:${order.orderId}`,
-    order.orderId
-  );
-  return { credited: true, balanceAfter };
 }

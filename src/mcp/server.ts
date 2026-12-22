@@ -2017,6 +2017,13 @@ export async function handleMcpRequest(
 
   let result: JsonRpcResponse | null;
   try {
+    // A client that hangs up cancels its request. A call that debits a balance
+    // goes on (for as long as waitUntil allows, 30 s), so that it ends run or
+    // refunded and not halfway. One paid on-chain is left as it was: nothing
+    // is settled until its tool has run.
+    const meta = (request.params as ToolsCallParams | undefined)?._meta;
+    const mayDebit = rawApiKey || oauthIdentity || meta?.[MCP_PREPAID_META_KEY] != null || !carriesOnChainPayment(request);
+    const held = request.method === "tools/call" && mayDebit;
     const work = dispatch(
       request,
       env,
@@ -2029,15 +2036,7 @@ export async function handleMcpRequest(
       oauthIdentity,
       clientIp
     );
-    // A client that hangs up cancels its request. A call that debits a balance
-    // goes on (for as long as waitUntil allows, 30 s), so that it ends run or
-    // refunded and not halfway. One paid on-chain is left as it was: nothing
-    // is settled until its tool has run.
-    const meta = (request.params as ToolsCallParams | undefined)?._meta;
-    const mayDebit = rawApiKey || oauthIdentity || meta?.[MCP_PREPAID_META_KEY] != null || !carriesOnChainPayment(request);
-    if (request.method === "tools/call" && mayDebit) {
-      ctx.waitUntil(work.catch(() => {}));
-    }
+    if (held) ctx.waitUntil(work.catch(() => {}));
     result = await work;
   } catch (err) {
     // Fase E — D1 out of quota/unavailable: readable JSON-RPC error, not a 1101.

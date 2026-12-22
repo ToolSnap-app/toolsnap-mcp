@@ -311,7 +311,7 @@ async function makeServer() {
         kv.set(k, v);
       },
       delete: async (k: string) => void kv.delete(k),
-      list: async ({ prefix = "" }: { prefix?: string } = {}) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }),
+      list: async ({ prefix = "" }: { prefix?: string } = {}) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).sort().map((name) => ({ name })), list_complete: true }),
     },
     SCREENSHOTS_BUCKET: { put: async () => { if (r2Fails) throw new Error("R2 is down"); } },
     ABUSE_RL: { limit: async () => ({ success: true }) },
@@ -546,7 +546,7 @@ console.log("\nKV down too, and stuck refunds");
   telegramDown = false;
   await ask("g2");
   await ask("g2");
-  await ask("g3");
+  await Promise.all([ask("g3"), ask("g3"), ask("g3")]);
   assert(telegrams.filter((t) => t.includes("`g2`")).length === 1 && telegrams.filter((t) => t.includes("`g3`")).length === 1, "Telegram down the first time: told the next one, once for each refund", telegrams.length);
 }
 {

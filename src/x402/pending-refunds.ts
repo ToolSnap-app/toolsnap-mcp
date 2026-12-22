@@ -74,6 +74,7 @@ async function notePending(env: PendingRefundEnv, refund: Refund, debitMark?: st
   } catch (err) {
     console.error(`refund pending and not saved (${message(err)}): ${JSON.stringify(entry)}`);
     if (reported.has(key)) return false;
+    reported.add(key);
     const sent = await sendTelegram(
       env,
       [
@@ -86,7 +87,7 @@ async function notePending(env: PendingRefundEnv, refund: Refund, debitMark?: st
         `Mirar en \`ledger\` ese nonce: si hay un cargo sin su \`${refund.tool}:refund\`, devolverlo a mano.`,
       ].join("\n")
     );
-    if (sent) reported.add(key);
+    if (!sent) reported.delete(key);
     return false;
   }
 }

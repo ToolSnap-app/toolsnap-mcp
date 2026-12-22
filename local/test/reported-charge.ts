@@ -120,6 +120,8 @@ console.log("\n[1] what is counted for each answer");
     ["charged_usdc without refunded", paid({ success: false, charged_usdc: "0" }), RESERVED],
     ...[undefined, null, "false", 0].map((v): [string, Answer, typeof RESERVED] => [`success: ${JSON.stringify(v)}, not expected`, paid({ success: v, refunded: true }), RESERVED]),
     ["a payment response that says nothing", paid({}), RESERVED],
+    ["success: \"true\" and nothing else", paid({ success: "true" }), RESERVED],
+    ["refunded: null and nothing else", paid({ success: false, refunded: null }), RESERVED],
     ["success: \"yes\", with an amount", paid({ success: "yes", charged_usdc: "0.001" }), RESERVED],
     // What a server from before these fields sends.
     ["success: false and nothing else", paid({ success: false }), NOTHING],

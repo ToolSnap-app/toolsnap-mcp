@@ -128,17 +128,26 @@ Limits, with the API key and with the wallet alike:
   With an API key, each call first reserves its list price (from the server's
   free `pricing` tool) against this limit, before anything is sent, so calls
   made at once cannot pass it together; the reservation is then replaced by
-  what the server reports it charged, and given back whole when the call is
-  not charged (an error, a network failure, a timeout). The list names the
+  what the server reports it charged, and given back whole when the server
+  answers that it charged nothing, or was never reached. When a call was sent
+  and no answer came back (a timeout, a cut connection), the server may have
+  charged it, so its reservation stays counted until you restart the
+  companion. The list names the
   paid tools: a tool it does not name is free and reserves nothing. Only while
   the list cannot be read does every call reserve the per-call limit.
-- With an API key, the media tools priced by their arguments
-  (`image_generate`, `image_upscale`, `audio_transcribe`, `text_to_speech`,
-  `video_generate`) are refused here: the server would charge whatever the
-  arguments cost, so no local limit can bound one call. Use them with a
-  prepaid wallet balance (`TOOLSNAP_PREPAID=1`, where each call carries a
-  maximum, here the per-call limit: the list price is only a default quote),
-  or connect to ToolSnap's server directly.
+- With an API key, each call also carries the most the server may charge for
+  it (`_meta["toolsnap/max-charge"]`): what the call reserved. The server
+  refuses a call that costs more before it runs or charges anything. The
+  companion sends it only to a server that announces that it enforces it.
+- The media tools priced by their arguments (`image_generate`,
+  `image_upscale`, `audio_transcribe`, `text_to_speech`, `video_generate`)
+  reserve, and carry as their maximum, the per-call limit: their list price is
+  only a default quote. This holds with an API key and with a prepaid wallet
+  balance (`TOOLSNAP_PREPAID=1`). With an API key they are refused here if the
+  server does not announce that it enforces the maximum, and, until a restart,
+  if it ever charges a call without confirming it. `video_generate` with
+  `kling-pro` costs more than the default 0.10: raise
+  `TOOLSNAP_MAX_PRICE_USDC` (and the session limit) to use it.
 
 ToolSnap's credential files are never read by the tools, with any option
 (`--allow-hidden` included): `~/.toolsnap/` and `~/.config/toolsnap/`. A

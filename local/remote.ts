@@ -6,6 +6,8 @@
 // The API key travels only in the Authorization header of these requests.
 // It is never part of a message, an error or a log line.
 
+import { MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY } from "../src/x402/max-charge.js";
+
 export type RpcResponse = {
   jsonrpc?: string;
   id?: unknown;
@@ -27,6 +29,24 @@ export interface RemoteOptions {
 
 /** The server no longer knows our session (404, or "session not found"). */
 class SessionLost extends Error {}
+
+/**
+ * The request certainly never reached the server's tools: the handshake
+ * failed, or no connection was made. Any other failure (a timeout, a cut
+ * connection, an unreadable answer) may come after the server ran the call
+ * and charged it.
+ */
+export class NotDelivered extends Error {}
+
+/** Failures of fetch from before a connection exists, so before any byte of the body is sent. */
+const NO_CONNECTION = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+function neverConnected(err: unknown): boolean {
+  const cause = (err as { cause?: { code?: unknown; errors?: unknown } } | null)?.cause;
+  if (!cause || typeof cause !== "object") return false;
+  // One error per address tried: all of them must be of this kind.
+  if (Array.isArray(cause.errors) && cause.errors.length) return cause.errors.every((e) => NO_CONNECTION.has(String((e as { code?: unknown } | null)?.code)));
+  return NO_CONNECTION.has(String(cause.code));
+}
 
 export const DEFAULT_REMOTE = "https://mcp.toolsnap.app/mcp";
 export const CLIENT_NAME = "toolsnap-local";
@@ -87,6 +107,8 @@ export class Remote {
   private init: Promise<void> | null = null;
   private n = 0;
   private toolsCache: Promise<unknown[]> | null = null;
+  /** The server of the current session said it enforces a maximum sent by the client (src/x402/max-charge.ts). */
+  private maxCharge = false;
 
   constructor(private opts: RemoteOptions) {
     this.url = opts.url;
@@ -128,7 +150,8 @@ export class Remote {
     } catch (err) {
       const failure = fetchFailure(err, this.opts.apiKey);
       const why = (err as Error)?.name === "TimeoutError" ? `no answer in ${Math.round(timeoutMs / 1000)} s` : /redirect/i.test(failure) ? "it answered with a redirect, which is not followed" : failure;
-      throw new Error(`Could not reach ToolSnap at ${new URL(this.url).origin}: ${why}`);
+      const message = `Could not reach ToolSnap at ${new URL(this.url).origin}: ${why}`;
+      throw neverConnected(err) ? new NotDelivered(message) : new Error(message);
     }
     if (res.status >= 300 && res.status < 400) throw new Error(`Could not reach ToolSnap at ${new URL(this.url).origin}: it answered with a redirect, which is not followed`);
     if (hadSession && res.status === 404) throw new SessionLost("session lost");
@@ -153,14 +176,20 @@ export class Remote {
 
   /** One request in the session. If the server forgot the session, it is opened again once and the request repeated. */
   async request(method: string, params?: unknown, timeoutMs?: number, onSent?: () => void): Promise<RpcResponse> {
-    await this.ensureInit();
+    await this.handshake();
     try {
       return await this.raw(method, params, timeoutMs, onSent);
     } catch (err) {
       if (!(err instanceof SessionLost)) throw err;
       this.sessionId = null;
       this.init = null;
-      await this.ensureInit();
+      await this.handshake();
+      // The new session may be with another version of the server: a call that
+      // carries a maximum is not repeated to one that would ignore it.
+      const meta = (params as { _meta?: Record<string, unknown> } | undefined)?._meta;
+      if (meta && MAX_CHARGE_META_KEY in meta && !this.maxCharge) {
+        throw new NotDelivered("ToolSnap's server changed during this call and no longer says that it enforces a maximum charge. The call was not run; try it again.");
+      }
       try {
         return await this.raw(method, params, timeoutMs, onSent);
       } catch (again) {
@@ -176,6 +205,21 @@ export class Remote {
     return r;
   }
 
+  /** ensureInit for a request: if it fails, the request itself was never sent. */
+  private async handshake(): Promise<void> {
+    try {
+      await this.ensureInit();
+    } catch (err) {
+      throw new NotDelivered(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** Whether the server announced, in this session's handshake, that it enforces a maximum charge on the account rail. Rejects if it cannot be reached. */
+  async enforcesMaxCharge(): Promise<boolean> {
+    await this.handshake();
+    return this.maxCharge;
+  }
+
   private get startupMs(): number {
     return this.opts.startupTimeoutMs ?? 5000;
   }
@@ -189,6 +233,9 @@ export class Remote {
           this.startupMs,
         );
         if (r.error) throw new Error(`ToolSnap refused the connection: ${r.error.message}`);
+        const caps = r.result?.capabilities as { experimental?: Record<string, { version?: unknown; unit?: unknown } | undefined> } | undefined;
+        const announced = caps?.experimental?.[MAX_CHARGE_META_KEY];
+        this.maxCharge = announced?.version === MAX_CHARGE_CAPABILITY.version && announced.unit === MAX_CHARGE_CAPABILITY.unit;
         await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, this.startupMs);
       })();
       // A failed handshake is retried on the next call, from scratch: a

@@ -152,6 +152,7 @@ async function main(): Promise<void> {
       walletKey: () => resolveWalletKey(process.env),
       walletModule: path.join(path.dirname(fileURLToPath(import.meta.url)), "wallet.mjs"),
       listPrices: async () => parsePriceList(await r.callTool("pricing", {})),
+      enforcesMaxCharge: () => r.enforcesMaxCharge(),
       log: warn,
     });
     payer.depositCall = (payment) => r.callTool("account_deposit", {}, { "x402/payment": payment });

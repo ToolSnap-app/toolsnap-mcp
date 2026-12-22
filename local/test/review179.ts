@@ -367,7 +367,7 @@ async function payServer(opts: { pricing: "ok" | "down"; charge?: string; mode: 
     }
     await new Promise((r) => setTimeout(r, 100));
     if (opts.mode === "key") {
-      if (name === "fetch_extract") return rpcResult(b.id, { content: [{ type: "text", text: "free" }] });
+      if (name === "fetch_extract" || name === "link_check") return rpcResult(b.id, { content: [{ type: "text", text: "free" }] });
       const c = name === "video_generate" ? "5.00" : (opts.charge ?? "0.10");
       charged += Number(c);
       return rpcResult(b.id, { content: [{ type: "text", text: "ok" }], _meta: { "x402/payment-response": { success: true, charged_usdc: c } } });

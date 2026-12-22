@@ -366,6 +366,40 @@ async function runTests(): Promise<void> {
   }
 
   // -------------------------------------------------------------------------
+  // Test 6c: a nonce that is not exactly bytes32 → ok: false, before asking the
+  // chain. The first one is signed: hashing pads the missing final 0 back.
+  // -------------------------------------------------------------------------
+  {
+    const exact = `0x${"ab".repeat(31)}a0` as Hex;
+    const payload = await buildPayload(account, { nonce: exact });
+    const balanceHex = (50_000n).toString(16).padStart(64, "0");
+    for (const [nonce, valid] of [
+      [exact, true],
+      [exact.toUpperCase().replace("0X", "0x"), true],
+      [exact.slice(0, -1), false],
+      [exact.slice(0, -2), false],
+      [`${exact}0`, false],
+      [`${exact}\n`, false],
+      [exact.slice(2), false],
+      [`0x${"zz".repeat(32)}`, false],
+    ] as const) {
+      mockFetchWithBalance(balanceHex);
+      const result = await verifyPayment(
+        { ...payload, payload: { ...payload.payload, authorization: { ...payload.payload.authorization, nonce: nonce as Hex } } },
+        config,
+        mockEnv,
+        TOOL_PRICE.payPerCallMicro
+      );
+      restoreFetch();
+      assert(
+        `nonce ${JSON.stringify(nonce.slice(0, 6))}…${JSON.stringify(nonce.slice(-3))} (${nonce.length} chars) → ok: ${valid}`,
+        valid ? result.ok === true : result.ok === false && /Invalid nonce/.test(result.reason ?? ""),
+        result.ok ? "accepted" : `reason=${result.reason}`
+      );
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // Test 7: insufficient balance → ok: false
   // -------------------------------------------------------------------------
   {

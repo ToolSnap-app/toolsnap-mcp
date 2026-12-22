@@ -43,6 +43,13 @@ export const USDC_EIP712_VERSION = "2";
 export const PRICE_MICRO_USDC = 20_000n;
 export const PRICE_MICRO_USDC_STR = "20000";
 
+/**
+ * An authorization nonce, exactly bytes32. viem hashes one that lacks its last
+ * character as if it ended in 0, so the same signature would be valid under two
+ * spellings: one nonce on-chain, two rows in x402_call_nonces.
+ */
+const BYTES32 = /^0x[0-9a-f]{64}$/i;
+
 /** EIP-3009 typed-data types (from x402 EVM constants). */
 const AUTHORIZATION_TYPES = {
   TransferWithAuthorization: [
@@ -425,7 +432,7 @@ export async function isWhitelistedPayer(
   const nonce = String(auth["nonce"] ?? "");
 
   if (to.toLowerCase() !== payToAddress.toLowerCase()) return null;
-  if (!/^0x[0-9a-fA-F]{64}$/.test(nonce)) return null;
+  if (!BYTES32.test(nonce)) return null;
 
   let validAfterBig: bigint;
   let validBeforeBig: bigint;
@@ -584,7 +591,7 @@ export function isPaymentRequiredResult(rpc: unknown): boolean {
  * Verify an x402 PaymentPayload (EIP-3009 / exact scheme).
  *
  * Steps:
- *  1. Parse and validate the payload structure.
+ *  1. Parse and validate the payload structure (the nonce, exactly bytes32).
  *  2. Recover EIP-712 signer and assert it equals authorization.from.
  *  3. Assert authorization.to === env.X402_PAY_TO_ADDRESS (case-insensitive).
  *  4. Assert value >= PRICE_MICRO_USDC.
@@ -641,6 +648,9 @@ export async function verifyPayment(
 
   if (!from || !to || !nonce) {
     return { ok: false, reason: "Incomplete authorization fields" };
+  }
+  if (!BYTES32.test(nonce)) {
+    return { ok: false, reason: "Invalid nonce: expected bytes32 (0x and 64 hex characters)" };
   }
 
   // --- 2. Recover EIP-712 signer ---

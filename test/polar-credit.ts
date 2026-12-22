@@ -10,7 +10,8 @@
  * Everything goes through the real POST /webhooks/polar with signed bodies,
  * against a real in-memory SQLite with the repo's migrations. Two kinds of
  * failure: a statement SQLite itself refuses halfway through the transaction
- * (a trigger, so the rollback is SQLite's), and D1 not answering.
+ * (a trigger, so the rollback is SQLite's), and D1 not answering. SQLite's own
+ * errors are reworded as D1 words them (checked against workerd's D1).
  *
  * Run: npx tsx test/polar-credit.ts
  */
@@ -53,11 +54,17 @@ console.error = ((orig) => (...a: unknown[]) => {
 interface World {
   d1: SqliteD1;
   env: Env;
+  /** Seconds each alert key is throttled for. */
+  ttls: Map<string, number>;
+  /** Everything handed to ctx.waitUntil so far. */
+  pending: Promise<unknown>[];
   deliver(order: OrderInput): Promise<{ status: number; body: Record<string, unknown> }>;
   one<T = number>(sql: string, ...args: (string | number)[]): T;
 }
 interface OrderInput {
   id: string;
+  /** Replaces the whole `data` of the event. */
+  data?: unknown;
   cents?: number;
   email?: string | null;
   accountId?: string;
@@ -67,11 +74,27 @@ interface OrderInput {
 
 function makeWorld(): World {
   const d1 = makeSqliteD1();
+  const batch = d1.db.batch.bind(d1.db);
+  d1.db.batch = (async (stmts: D1PreparedStatement[]) => {
+    try {
+      return await batch(stmts);
+    } catch (err) {
+      const text = (err as Error).message;
+      throw /^UNIQUE constraint/.test(text)
+        ? new Error(`D1_ERROR: ${text}: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_PRIMARYKEY)`)
+        : err;
+    }
+  }) as typeof d1.db.batch;
   const kvStore = new Map<string, string>();
+  const ttls = new Map<string, number>();
+  const pending: Promise<unknown>[] = [];
   const env = {
     X402_NONCES: {
       get: async (k: string) => kvStore.get(k) ?? null,
-      put: async (k: string, v: string) => void kvStore.set(k, v),
+      put: async (k: string, v: string, o?: { expirationTtl?: number }) => {
+        kvStore.set(k, v);
+        ttls.set(k, o?.expirationTtl ?? Infinity);
+      },
       delete: async (k: string) => void kvStore.delete(k),
       list: async () => ({ keys: [], list_complete: true, cursor: "" }),
     },
@@ -90,20 +113,24 @@ function makeWorld(): World {
   return {
     d1,
     env,
+    ttls,
+    pending,
     async deliver(o) {
       const raw = JSON.stringify({
         type: o.type ?? "order.paid",
-        data: {
-          id: o.id,
-          total_amount: o.cents ?? 500,
-          metadata: o.accountId ? { account_id: o.accountId } : {},
-          customer: o.email === null ? {} : { email: o.email ?? EMAIL },
-        },
+        data:
+          "data" in o
+            ? o.data
+            : {
+                id: o.id,
+                total_amount: o.cents ?? 500,
+                metadata: o.accountId ? { account_id: o.accountId } : {},
+                customer: o.email === null ? {} : { email: o.email ?? EMAIL },
+              },
       });
       const id = randomUUID();
       const ts = Math.floor(Date.now() / 1000);
       const sig = createHmac("sha256", Buffer.from(o.secret ?? SECRET, "utf8")).update(`${id}.${ts}.${raw}`).digest("base64");
-      const pending: Promise<unknown>[] = [];
       const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
       const res = await worker.fetch(
         new Request("https://mcp.toolsnap.app/webhooks/polar", {
@@ -141,6 +168,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const NOTHING = { order: 0, ledger: 0, balance: 0, deposited: 0 };
 const FIVE = { order: 1, ledger: 1, balance: 5_000_000, deposited: 5_000_000 };
 /** Purchases the panel would count (analytics/queries.ts leaves replays out). */
+const revenue = (w: World) => w.one("SELECT COALESCE(SUM(revenue_usdc), 0) FROM analytics_events");
 const sales = (w: World) =>
   w.one("SELECT COUNT(*) FROM analytics_events WHERE payment_type = 'fiat_deposit_success' AND (detail IS NULL OR detail NOT LIKE 'replay%')");
 
@@ -157,15 +185,24 @@ console.log("\nnormal purchase and normal replay");
   const again = await w.deliver({ id: "ord-1" });
   assert(again.status === 200 && again.body.credited === false, "replay: 200, not credited again", again);
   assert(same(money(w, "ord-1"), FIVE), "replay changes nothing", money(w, "ord-1"));
-  assert(sales(w) === 1 && telegram.length === 1, "replay is not a second sale", { sales: sales(w), telegram });
+  assert(sales(w) === 1 && revenue(w) === 5 && telegram.length === 1, "replay is not a second sale", { sales: sales(w), telegram });
 
   await w.deliver({ id: "ord-2", cents: 1000 });
-  assert(money(w, "ord-2").balance === 15_000_000, "a second order adds up on the same account", money(w, "ord-2"));
   assert(
-    w.one("SELECT balance_after FROM ledger WHERE nonce = 'ord-2'") === 15_000_000,
-    "its ledger row holds the balance right after it"
+    same(money(w, "ord-2"), { order: 1, ledger: 1, balance: 15_000_000, deposited: 15_000_000 }),
+    "a second order adds up on the same account",
+    money(w, "ord-2")
   );
   assert(w.one("SELECT COUNT(*) FROM accounts") === 1, "one account for the email");
+  const account = w.one<string>("SELECT account_id FROM accounts WHERE email = 'buyer@example.com'");
+  const order = { ...w.d1.sqlite.prepare("SELECT account_id, amount_micro FROM polar_orders WHERE order_id = 'ord-2'").get() };
+  assert(same(order, { account_id: account, amount_micro: 10_000_000 }), "the order row holds its account and amount", order);
+  const entry = { ...w.d1.sqlite.prepare("SELECT address, amount_micro, balance_after FROM ledger WHERE nonce = 'ord-2'").get() };
+  assert(
+    same(entry, { address: `acct:${account}`, amount_micro: 10_000_000, balance_after: 15_000_000 }),
+    "the ledger row holds the address, the amount and the balance right after it",
+    entry
+  );
 }
 
 console.log("\nSQLite refuses one statement of the transaction");
@@ -211,13 +248,16 @@ for (const [what, sql] of [
 }
 {
   const w = makeWorld();
-  w.d1.sqlite.exec("INSERT INTO accounts (account_id, email, created_at) VALUES ('acc-meta', 'other@example.com', 0)");
+  w.d1.sqlite.exec("INSERT INTO accounts (account_id, email, created_at) VALUES ('ACC-meta', 'other@example.com', 0)");
   w.d1.failMatching = { sql: /SELECT 1 FROM accounts/, message: NETWORK_LOST };
-  const r = await w.deliver({ id: "ord-1", accountId: "acc-meta" });
+  const r = await w.deliver({ id: "ord-1", accountId: "ACC-meta" });
   assert(r.status === 503 && same(money(w, "ord-1"), NOTHING), "account in metadata: 503, not credited to the email's account instead", r);
   w.d1.failMatching = null;
-  await w.deliver({ id: "ord-1", accountId: "acc-meta" });
-  assert(w.one("SELECT balance_micro FROM balances WHERE address = 'acct:acc-meta'") === 5_000_000, "account in metadata: the retry credits that account");
+  await w.deliver({ id: "ord-1", accountId: "ACC-meta" });
+  assert(
+    w.one("SELECT COALESCE(SUM(balance_micro), 0) FROM balances WHERE address = 'acct:acc-meta'") === 5_000_000,
+    "account in metadata: the retry credits that account, in lowercase as balances are read"
+  );
 }
 
 console.log("\nD1 down for several deliveries");
@@ -243,17 +283,54 @@ console.log("\nD1 down for several deliveries");
 console.log("\nD1 commits and the answer is lost");
 {
   const w = makeWorld();
-  const batch = w.d1.db.batch.bind(w.d1.db);
-  w.d1.db.batch = (async (stmts: D1PreparedStatement[]) => {
-    await batch(stmts);
-    throw new Error(NETWORK_LOST);
-  }) as typeof w.d1.db.batch;
+  w.d1.loseAnswer = { sql: /INTO polar_orders/, times: 1 };
   const r = await w.deliver({ id: "ord-1" });
   assert(r.status === 200 && r.body.credited === true, "found credited: 200", r);
   assert(same(money(w, "ord-1"), FIVE) && sales(w) === 1, "credited once and recorded as a sale", money(w, "ord-1"));
-  w.d1.db.batch = batch;
   const again = await w.deliver({ id: "ord-1" });
   assert(again.body.credited === false && same(money(w, "ord-1"), FIVE), "a redelivery changes nothing", again);
+}
+{
+  const w = makeWorld();
+  w.d1.loseAnswer = { sql: /INTO polar_orders/, times: 1 };
+  w.d1.failMatching = { sql: /SELECT credited_at FROM polar_orders/, message: NETWORK_LOST };
+  const r = await w.deliver({ id: "ord-1" });
+  assert(r.status === 503, "and D1 cannot say if it is credited: 503", r);
+  w.d1.failMatching = null;
+  const again = await w.deliver({ id: "ord-1" });
+  assert(again.status === 200 && same(money(w, "ord-1"), FIVE), "the retry finds it credited, once", { again, m: money(w, "ord-1") });
+}
+{
+  // A replay whose batch never reaches D1, of an order credited a minute ago.
+  const w = makeWorld();
+  await w.deliver({ id: "ord-1" });
+  w.d1.sqlite.exec("UPDATE polar_orders SET credited_at = credited_at - 60");
+  w.d1.failMatching = { sql: /INTO polar_orders/, message: NETWORK_LOST };
+  const r = await w.deliver({ id: "ord-1" });
+  assert(r.status === 200 && r.body.credited === false, "a replay that never reached D1 is still a replay", r);
+  assert(sales(w) === 1 && revenue(w) === 5, "and not a second sale", { sales: sales(w), revenue: revenue(w) });
+}
+
+console.log("\nD1 takes longer than Polar waits");
+{
+  const w = makeWorld();
+  let release = () => {};
+  const slow = new Promise<void>((resolve) => (release = resolve));
+  let reached = () => {};
+  const inBatch = new Promise<void>((resolve) => (reached = resolve));
+  const batch = w.d1.db.batch;
+  w.d1.db.batch = (async (stmts: D1PreparedStatement[]) => {
+    reached();
+    await slow;
+    return batch(stmts);
+  }) as typeof batch;
+  const delivery = w.deliver({ id: "ord-1" });
+  await inBatch;
+  assert(w.pending.length === 1, "the credit is in waitUntil before D1 answers, so a hang-up does not stop it", w.pending.length);
+  release();
+  await Promise.all(w.pending);
+  assert(same(money(w, "ord-1"), FIVE), "and it is credited", money(w, "ord-1"));
+  await delivery;
 }
 
 console.log("\nseveral deliveries at once");
@@ -271,13 +348,44 @@ for (const n of [2, 8]) {
   assert(w.one("SELECT COUNT(*) FROM accounts") === 1 && money(w, "ord-1").balance === 15_000_000, "on the same account, added up", money(w, "ord-1"));
 }
 
+{
+  // Another delivery creates the account between this one's SELECT and INSERT.
+  const w = makeWorld();
+  const prepare = w.d1.db.prepare.bind(w.d1.db);
+  w.d1.db.prepare = ((sql: string) => {
+    if (sql.startsWith("INSERT INTO accounts")) {
+      w.d1.sqlite.exec("INSERT OR IGNORE INTO accounts (account_id, email, created_at) VALUES ('winner', 'buyer@example.com', 0)");
+    }
+    return prepare(sql);
+  }) as typeof prepare;
+  const r = await w.deliver({ id: "ord-1" });
+  assert(
+    r.body.credited === true && w.one("SELECT COALESCE(SUM(balance_micro), 0) FROM balances WHERE address = 'acct:winner'") === 5_000_000,
+    "an account created meanwhile for the same email: credited there",
+    r
+  );
+}
+
 console.log("\nwhat is retried and what is not");
 {
   const w = makeWorld();
   const orphan = await w.deliver({ id: "ord-1", email: null });
   assert(orphan.status === 503 && same(money(w, "ord-1"), NOTHING), "paid order with no account or email: 503, visible as failed in Polar", orphan);
+  telegram = [];
   const free = await w.deliver({ id: "ord-2", cents: 0 });
-  assert(free.status === 200 && same(money(w, "ord-2"), NOTHING), "zero amount: 200, nothing to credit", free);
+  assert(free.status === 200 && same(money(w, "ord-2"), NOTHING) && telegram.length === 0, "zero amount: 200, nothing to credit, no alert", free);
+  for (const [what, data] of [
+    ["no order id", { total_amount: 500, customer: { email: EMAIL } }],
+    ["no amount", { id: "ord-5", customer: { email: EMAIL } }],
+    ["unreadable amount", { id: "ord-5", total_amount: { value: 500 }, customer: { email: EMAIL } }],
+    ["empty amount", { id: "ord-5", total_amount: "", customer: { email: EMAIL } }],
+    ["no data", null],
+  ] as const) {
+    const bad = makeWorld();
+    const r = await bad.deliver({ id: "ord-5", data });
+    assert(r.status === 503 && same(money(bad, "ord-5"), NOTHING), `order.paid with ${what}: 503`, r);
+    assert(telegram.length === 1 && telegram[0].includes("malformed order.paid"), `order.paid with ${what}: alerted`, telegram);
+  }
   const other = await w.deliver({ id: "ord-3", type: "order.created" });
   assert(other.status === 200 && same(money(w, "ord-3"), NOTHING), "another event type: 200, ignored", other);
   const forged = await w.deliver({ id: "ord-4", secret: "whsec_wrong" });
@@ -292,6 +400,7 @@ console.log("\nthe alert");
   await w.deliver({ id: "ord-1" });
   await w.deliver({ id: "ord-2" });
   assert(telegram.length === 2, "one per order, not one per delivery", telegram);
+  assert(w.ttls.get("alert:err:fiat_deposit_failed:ord-1") === 1800, "then quiet for 30 minutes", [...w.ttls]);
   assert(telegram[0]?.includes("ord-1") && telegram[1]?.includes("ord-2"), "each names its order", telegram);
   assert(telegram.every((t) => /Redeliver/.test(t)), "and says what to do if it does not fix itself", telegram);
 }

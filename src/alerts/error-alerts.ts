@@ -104,9 +104,10 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
           return;
         }
 
-        // A paid Polar order that could not be credited (index.ts,
-        // /webhooks/polar). Throttled on its own, so that neither another order
-        // nor a forged webhook hides it.
+        // A paid Polar order that could not be credited (fiat/order-paid.ts).
+        // Throttled on its own, so that neither another order nor a forged
+        // webhook hides it. 30 min: Polar retries for 27 to 54, so a failure
+        // that lasts pages twice at most, the second time near the end.
         const polarOrder = paymentType === "fiat_deposit_failed" ? /^order (\S+): /.exec(detail ?? "")?.[1] : undefined;
 
         let icon = "🟠";
@@ -115,7 +116,7 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
         if (MONEY_TYPES.has(paymentType)) {
           icon = "🔴";
           key = `alert:err:${paymentType}${polarOrder ? `:${polarOrder}` : ""}`;
-          ttlSec = 5 * 60;
+          ttlSec = polarOrder ? 30 * 60 : 5 * 60;
         } else if (paymentType === "tool_error") {
           // Fase 25.9 — lo que sobrevive al filtro de arriba es un fallo real
           // de ToolSnap, no un aviso: mismo rojo que los fallos de dinero.
@@ -137,7 +138,7 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
           detail ? `detail: ${detail}` : null,
           `payer: ${truncatePayer(payer)}${client ? ` · client: ${client}` : ""}`,
           polarOrder
-            ? "Pago cobrado y sin abonar. Polar lo reintenta solo durante una hora como mucho. Si en ese tiempo no llega el 💰, pulsa Redeliver en Polar → Settings → Webhooks → Deliveries."
+            ? "Pago cobrado que puede estar sin abonar. Polar lo reintenta solo durante una hora como mucho. Si en Polar → Settings → Webhooks → Deliveries su última entrega no es un 200, pulsa Redeliver cuando el motivo de arriba esté resuelto: nunca abona dos veces."
             : null,
         ].filter((l): l is string => l !== null);
 

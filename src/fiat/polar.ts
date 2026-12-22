@@ -295,10 +295,15 @@ export async function creditOrder(db: D1Database, order: PolarOrderPaid): Promis
     return { credited: true };
   } catch (err) {
     // The marker decides, not the error: without it nothing was credited.
-    const marked = await db.prepare("SELECT 1 FROM polar_orders WHERE order_id = ?").bind(order.orderId).first();
-    if (!marked) throw err;
-    // Marked and no key conflict: D1 committed this batch and its answer got
-    // lost, so it is this delivery that credited the order.
-    return { credited: !/UNIQUE constraint failed/i.test(err instanceof Error ? err.message : String(err)) };
+    const marker = await db
+      .prepare("SELECT credited_at FROM polar_orders WHERE order_id = ?")
+      .bind(order.orderId)
+      .first<{ credited_at: number }>();
+    if (!marker) throw err;
+    // D1 may have committed this very batch and lost the answer: then there is
+    // no key conflict and the marker is from now. Only the sales record depends
+    // on this, the money is in either way.
+    const conflict = /UNIQUE constraint failed/i.test(err instanceof Error ? err.message : String(err));
+    return { credited: !conflict && marker.credited_at === now };
   }
 }

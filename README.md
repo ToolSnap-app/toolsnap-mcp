@@ -159,7 +159,7 @@ curl -X POST https://mcp.toolsnap.app/mcp \
 
 ## Tools
 
-47 tools total. `tools/list` shows a curated core of 17; discover everything else with the free `tool_catalog` tool and run it with `use_tool(name, args)`.
+50 tools total. `tools/list` shows a curated core of 17; discover everything else with the free `tool_catalog` tool and run it with `use_tool(name, args)`.
 
 ### Paid (x402)
 

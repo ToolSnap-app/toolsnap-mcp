@@ -139,7 +139,7 @@ const staysCounted = (micro: bigint) => `${microToUsdc(micro)} USDC stay counted
 const mayBeCharged = (micro: bigint) => (micro > 0n ? `The server may have run and charged this call, so its ${staysCounted(micro)}` : "The server may have run and charged this call.");
 
 /** About a deposit nobody confirmed: a balance of 0 does not prove that it was not paid. */
-const checkFirst = (address: string | undefined) => `The money may have left the wallet even if account_balance does not show it. Before you deposit again or restart the companion, look at the transactions of ${address ?? "the wallet"} on Base.`;
+const checkFirst = (address: string | undefined) => `The money may have left the wallet even if account_balance does not show it. Before you deposit again or restart the companion, look at the USDC transfers of ${address ?? "the wallet"} on Base.`;
 
 /** A call that was sent, and what it holds of the session limit. */
 interface Sent {
@@ -458,6 +458,8 @@ export class Payer {
       this.autoDeposit = "unconfirmed";
       this.spentMicro -= extra;
       failure ||= dep?.error ? str(dep.error.message) : textOf(dep);
+      // The transaction, if any, comes first; what follows may be a long internal error.
+      failure = failure.split("\n")[0].slice(0, 300).trim();
       this.depositFailure = failure ? `: ${failure.replace(/\.$/, "")}` : "";
       this.cfg.log(`deposit not confirmed${failure ? `: ${failure}` : ""}`);
       return note(resp, `An automatic deposit of ${microToUsdc(amount)} USDC was signed, but ToolSnap did not confirm it${this.depositFailure}. ${checkFirst(w.address)} Its ${staysCounted(amount)}`);

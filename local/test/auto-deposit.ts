@@ -174,6 +174,8 @@ console.log("\n[4] a deposit that is not confirmed");
     ["the server's database down", (b) => ({ json: d1UnavailableRpc(b.id, new Date(), { charged: false }) }), /did not confirm it: .+\. The money may/],
     ["asked to deposit again", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: 402, message: "Insufficient USDC", data: { x402Version: 2, accepts: [] } } } }), /: Insufficient USDC\. The money may/],
     ["sent but not confirmed on-chain", (b) => rpcResult(b.id, { content: [{ type: "text", text: "Deposit submitted in tx 0xabc but not confirmed on-chain yet." }], isError: true }), /tx 0xabc/],
+    ["a long internal error", (b) => rpcResult(b.id, { content: [{ type: "text", text: `Deposit submitted in tx 0x${"a".repeat(64)} but not confirmed: ${"x".repeat(400)}\nRequest Arguments:\n  r: 0xSECRET` }], isError: true }), /^(?!.*(SECRET|x{300})).*: Deposit submitted in tx 0xa{64} but not confirmed: x+\. The money may/s],
+    ["an internal error of several lines", (b) => rpcResult(b.id, { content: [{ type: "text", text: "Out of gas.\nRequest Arguments:\n  r: 0xSECRET" }], isError: true }), /^(?!.*SECRET).*: Out of gas\. The money may/s],
     ["a message that is not text", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: -32000, message: { a: 1 } } } }) as FakeAnswer, /did not confirm it\. The money may/],
     ["content that is not a list", (b) => rpcResult(b.id, { content: "no", isError: true }), /did not confirm it\. The money may/],
     ["content with a null", (b) => rpcResult(b.id, { content: [null, { type: "text", text: "tx 0x123" }], isError: true }), /: tx 0x123\. The money may/],
@@ -184,7 +186,7 @@ console.log("\n[4] a deposit that is not confirmed");
       const srv = await ledger({ balance: tool === "dear" ? 600_000n : 0n, cost: { [tool]: cost }, onDeposit });
       const c = companion(srv.url, { price: "1.00", session: "2.00", list: { [tool]: cost }, ...o });
       const r = await c.call(tool);
-      const told = r.isError && says.test(r.text) && r.text.includes(`even if account_balance does not show it. Before you deposit again or restart the companion, look at the transactions of ${ADDRESS} on Base. Its 0.5 USDC stay counted`) && /^Insufficient prepaid balance/.test(r.text);
+      const told = r.isError && says.test(r.text) && r.text.includes(`even if account_balance does not show it. Before you deposit again or restart the companion, look at the USDC transfers of ${ADDRESS} on Base. Its 0.5 USDC stay counted`) && /^Insufficient prepaid balance/.test(r.text);
       check(told && srv.st.signed.length === 1 && c.payer.spentMicro === 500_000n, `${label} (${tool}): told, not sent again, ${c.payer.spentMicro} counted`);
       const again = await c.call(tool);
       check(/Not deposited again: ToolSnap did not confirm/.test(again.text) && says.test(again.text.replace("signed before", "did not confirm it")) && again.text.includes(ADDRESS) && !/Top up yourself or restart/.test(again.text) && srv.st.deposits.length <= 1 && c.payer.spentMicro === 500_000n, `${label} (${tool}): no second deposit`);

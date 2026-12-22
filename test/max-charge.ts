@@ -22,7 +22,8 @@ import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import type { Hex } from "viem";
 import { INVALID_MAX_CHARGE_DETAIL, MAX_CHARGE_META_KEY, readMaxCharge } from "../src/x402/max-charge.js";
 import { findBrokenTools } from "../src/alerts/health.js";
-import { getToolPrice } from "../src/x402/middleware.js";
+import { getToolPrice, requiresPayment } from "../src/x402/middleware.js";
+import { listTools } from "../src/tools/index.js";
 import { hashKey } from "../src/fiat/keys.js";
 import type { Env } from "../src/index.js";
 import { makeSqliteD1 } from "./_support/sqlite-d1.js";
@@ -376,6 +377,19 @@ console.log("\nthe other rails keep their own signed maximum");
   await reset();
   const quote = await call("anon", "csv_query_xl", CSV, "1");
   assert(!!(quote.error?.code === 402 || quote.result?.structuredContent?.x402Version) && untouched(), "no account and no signature: the usual payment notice, nothing charged", quote);
+}
+
+console.log("\nthe pricing tool names every tool that charges");
+for (const on of [undefined, "true"]) {
+  const e = env as unknown as { AI_TOOLS_ENABLED?: string };
+  e.AI_TOOLS_ENABLED = on;
+  const menu = JSON.parse(text(await call("api_key", "pricing", {}))) as { tools: { name: string; tier: string; prepaid_price_usdc?: number }[] };
+  const paid = new Map(menu.tools.filter((t) => t.tier === "paid").map((t) => [t.name, t.prepaid_price_usdc]));
+  const charging = listTools("full", env).map((t) => t.name).filter((n) => requiresPayment(n));
+  const wrong = charging.filter((n) => Math.round((paid.get(n) ?? -1) * 1e6) !== Number(getToolPrice(n, env).prepaidMicro));
+  assert(wrong.length === 0 && charging.length === paid.size, `AI tools ${on ? "on" : "off"}: the ${charging.length} paid tools, at their balance price, and no other`, wrong);
+  assert(charging.includes("doc_ask") === !!on, `AI tools ${on ? "on: listed" : "off: not mentioned"}`);
+  e.AI_TOOLS_ENABLED = undefined;
 }
 
 console.log("\nother ways to send the key");

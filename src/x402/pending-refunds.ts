@@ -67,15 +67,14 @@ async function notePending(env: PendingRefundEnv, refund: Refund, debitMark?: st
   try {
     if (!env.X402_NONCES) throw new Error("no KV binding");
     // Asked again (a failed media job is polled): keep the first note and its date.
-    if (!debitMark && (await env.X402_NONCES.get(key)) !== null) return true;
+    if (!debitMark && (await env.X402_NONCES.get(key).catch(() => null)) !== null) return true;
     await env.X402_NONCES.put(key, JSON.stringify(entry));
     console.warn(`refund pending, will be retried: ${key} ${microToUsdc(priceMicro)} USDC`);
     return true;
   } catch (err) {
     console.error(`refund pending and not saved (${message(err)}): ${JSON.stringify(entry)}`);
     if (reported.has(key)) return false;
-    reported.add(key);
-    await sendTelegram(
+    const sent = await sendTelegram(
       env,
       [
         "🔴 *reembolso pendiente sin guardar*",
@@ -87,6 +86,7 @@ async function notePending(env: PendingRefundEnv, refund: Refund, debitMark?: st
         `Mirar en \`ledger\` ese nonce: si hay un cargo sin su \`${refund.tool}:refund\`, devolverlo a mano.`,
       ].join("\n")
     );
+    if (sent) reported.add(key);
     return false;
   }
 }

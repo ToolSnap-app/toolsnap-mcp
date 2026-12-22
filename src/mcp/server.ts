@@ -2033,7 +2033,9 @@ export async function handleMcpRequest(
     // goes on (for as long as waitUntil allows, 30 s), so that it ends run or
     // refunded and not halfway. One paid on-chain is left as it was: nothing
     // is settled until its tool has run.
-    if (request.method === "tools/call" && (rawApiKey || oauthIdentity || !carriesOnChainPayment(request))) {
+    const meta = (request.params as ToolsCallParams | undefined)?._meta;
+    const mayDebit = rawApiKey || oauthIdentity || meta?.[MCP_PREPAID_META_KEY] != null || !carriesOnChainPayment(request);
+    if (request.method === "tools/call" && mayDebit) {
       ctx.waitUntil(work.catch(() => {}));
     }
     result = await work;

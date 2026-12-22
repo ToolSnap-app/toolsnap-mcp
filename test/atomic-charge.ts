@@ -149,6 +149,13 @@ console.log("\ndebitBalance when D1 commits and the answer is lost");
   const u = await outcome(debitBalance(d1.db, A, 10n, "n2", "t"));
   assert(u instanceof DebitFailedError && u.charged === "unknown", "D1 down right after: unknown", chargedOf(u));
   d1.loseAnswer = d1.failMatching = null;
+  const before = snapshot(d1);
+  d1.loseAnswer = { sql: DEBIT_BATCH, message: "D1_ERROR: disk I/O error: SQLITE_IOERR" };
+  d1.failMatching = { sql: FENCE, message: LOST };
+  const io = await outcome(debitBalance(d1.db, A, 1n, "n3", "t"));
+  assert(chargedOf(io) === "unknown" && snapshot(d1) !== before, "the same with an error of the storage: it is no proof that nothing was charged", chargedOf(io));
+  d1.loseAnswer = d1.failMatching = null;
+  await refundDebit(d1.db, A, 1n, "t", "n3");
   const later = await settleDebit(d1.db, (u as DebitFailedError).attempt);
   assert(later.charged && later.balanceAfter === 10n, "asked later: it was charged");
   const twice = await settleDebit(d1.db, (u as DebitFailedError).attempt);
@@ -236,6 +243,7 @@ for (const [msg, want] of [
   ["Your account has exceeded D1's free tier daily row write limit. Upgrade to a paid plan", true],
   [LOST, false],
   [RESET_7500, false],
+  ["D1_ERROR: disk I/O error: SQLITE_IOERR", false],
   ["D1_ERROR: D1 DB is overloaded. Requests queued for too long.", false],
   ["D1_ERROR: D1 DB storage operation exceeded timeout which caused object to be reset.", false],
   ["D1_ERROR: Internal error in D1 DB storage caused object to be reset.", false],
@@ -256,9 +264,11 @@ let falFails = false;
 let falStatus = 200;
 let falHold: Promise<void> | null = null;
 const telegrams: string[] = [];
+let telegramDown = false;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const req = new Request(input as RequestInfo, init);
   if (req.url.startsWith("https://api.telegram.org/")) {
+    if (telegramDown) return new Response('{"ok":false}', { status: 500 });
     telegrams.push(((await req.json()) as { text: string }).text);
     return new Response('{"ok":true}');
   }
@@ -283,12 +293,15 @@ async function makeServer() {
   fund(d1, ACCT, START);
   fund(d1, WALLET, START);
   const kv = new Map<string, string>();
-  const kvState = { failPut: false, puts: 0, putOptions: [] as unknown[] };
+  const kvState = { failPut: false, failGet: false, puts: 0, putOptions: [] as unknown[] };
   let r2Fails = false;
   const env = {
     PREPAID_DB: d1.db,
     X402_NONCES: {
-      get: async (k: string) => kv.get(k) ?? null,
+      get: async (k: string) => {
+        if (kvState.failGet) throw new Error("KV get() failed");
+        return kv.get(k) ?? null;
+      },
       put: async (k: string, v: string, options?: unknown) => {
         if (kvState.failPut) throw new Error("KV put() limit exceeded for the day.");
         if (k.startsWith("refund_pending:")) {
@@ -515,6 +528,42 @@ console.log("\nKV down too, and stuck refunds");
   assert(/broken/.test(broken) && spent(s, ACCT) === 0, "an entry nobody can read pages, and does not stop the others", broken);
 }
 
+{
+  const s = await makeServer();
+  s.d1.failMatching = { sql: REFUND_BATCH, message: QUOTA };
+  const ask = (nonce: string) => refundOrQueue(s.env, { address: ACCT, priceMicro: 10n, tool: "t", nonce });
+  s.kvState.failGet = true;
+  const blind = await ask("g1");
+  s.kvState.failGet = false;
+  assert(!blind.refunded && blind.pending && s.pendingKeys().length === 1, "KV that cannot read but can write: noted down all the same", blind);
+  const again = await ask("g1");
+  assert(!again.refunded && again.pending, "and asked again, still pending");
+
+  s.kvState.failPut = true;
+  telegrams.length = 0;
+  telegramDown = true;
+  await ask("g2");
+  telegramDown = false;
+  await ask("g2");
+  await ask("g2");
+  await ask("g3");
+  assert(telegrams.filter((t) => t.includes("`g2`")).length === 1 && telegrams.filter((t) => t.includes("`g3`")).length === 1, "Telegram down the first time: told the next one, once for each refund", telegrams.length);
+}
+{
+  // Six that never settle, listed first, and three good ones.
+  const s = await makeServer();
+  s.d1.failMatching = { sql: REFUND_BATCH, message: QUOTA };
+  for (const n of ["z1", "z2", "z3"]) {
+    await debitOrQueue(s.env, ACCT, 10n, n, "t");
+    await refundOrQueue(s.env, { address: ACCT, priceMicro: 10n, tool: "t", nonce: n });
+  }
+  for (let i = 0; i < 6; i++) s.kv.set(`refund_pending:a${i}`, "{not json");
+  s.d1.failMatching = null;
+  let runs = 0;
+  while (spent(s, ACCT) > 0 && runs < 100) runs++, await retryPendingRefunds(s.env).catch(() => {});
+  assert(spent(s, ACCT) === 0 && s.pendingKeys().length === 6, "refunds that keep failing do not hold back the others");
+}
+
 console.log("\nthe cron runs it once an hour");
 {
   const s = await makeServer();
@@ -657,6 +706,17 @@ for (const rail of RAILS) {
   assert(!(await held()), "a call paid on-chain is not held: nothing changes there");
   await worker.fetch(new Request("https://mcp.toolsnap.app/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${KEY}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "screenshot_url", arguments: {}, _meta: { "x402/payment": { x: 1 } } } }) }), s.env, ctx);
   assert(await held(), "with an API key it is, whatever else it carries: the balance pays");
+  for (const rail of ["oauth", "prepaid"] as const) {
+    for (const extra of [null, { x: 1 }]) {
+      const seen: Promise<unknown>[] = [];
+      const own = { waitUntil: (p: Promise<unknown>) => void seen.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
+      const _meta = { "x402/payment": extra, ...(rail === "prepaid" ? { "x402/prepaid-spend": await signSpend("video_generate", 1_000_000n) } : {}) };
+      const was = spent(s, addressOf(rail));
+      await worker.fetch(new Request("https://mcp.toolsnap.app/mcp", { method: "POST", headers: { "content-type": "application/json", ...(rail === "oauth" ? { authorization: `Bearer ${TOKEN}` } : {}) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "video_generate", arguments: { prompt: "x" }, _meta } }) }), s.env, own);
+      const responses = (await Promise.all(seen)).filter((v) => typeof v === "object" && v !== null && "jsonrpc" in v);
+      assert(responses.length === 1 && spent(s, addressOf(rail)) > was, `${rail} with x402/payment ${JSON.stringify(extra)}: the balance pays, and it is held`);
+    }
+  }
 }
 
 console.log("\none signature, one nonce");

@@ -116,7 +116,8 @@ In this order:
    without a wallet loads no crypto code at all. `TOOLSNAP_PREPAID=1` signs a
    spending authorization for paid tools instead; `TOOLSNAP_AUTO_DEPOSIT_USDC`
    (an amount you choose, non-refundable) deposits at most once per run, to
-   that wallet's own balance, when the balance does not cover a call.
+   that wallet's own balance, when the balance does not cover a call or when
+   `account_deposit` is called by name.
 3. **None:** free tools work; a paid tool returns the server's payment notice
    as is.
 

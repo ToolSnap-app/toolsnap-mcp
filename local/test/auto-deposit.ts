@@ -2,7 +2,9 @@
 // against a server that keeps a real balance: what is counted in the session,
 // what is signed for the call that needed it, and what is said when the
 // deposit is not confirmed.
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { privateKeyToAccount } from "viem/accounts";
 import { check, done, here, tmpDir } from "./_support.js";
 import { ACCEPT, basics, rpcResult, startFake, TEST_PAY_TO, type FakeAnswer } from "./_remote.js";
 import { d1UnavailableRpc } from "../../src/d1-errors.js";
@@ -13,6 +15,7 @@ import { createServer } from "../server.js";
 
 const dir = await tmpDir();
 const WALLET = "0x" + "4".repeat(64); // throwaway test key
+const ADDRESS = privateKeyToAccount(WALLET as `0x${string}`).address;
 const MIN = 500_000n; // the server's minimum deposit
 const usdc = (micro: bigint) => (Number(micro) / 1e6).toFixed(6);
 
@@ -68,7 +71,12 @@ interface Opts {
   depositCall?: (p: unknown) => Promise<any>;
   wallet?: string | null;
   payTo?: string;
+  prepaid?: boolean;
+  walletModule?: string;
 }
+
+/** What the agent reads when the deposit was made for its call. */
+const MADE = `An automatic deposit of 0.5 USDC (non-refundable) was made for this call, to the balance of ${ADDRESS}.`;
 function companion(url: string, o: Opts = {}) {
   const remote = new Remote({ url, version: "test", fetch });
   const payer = new Payer({
@@ -77,10 +85,10 @@ function companion(url: string, o: Opts = {}) {
     apiKey: false,
     walletEnabled: true,
     allowedPayTo: [o.payTo ?? TEST_PAY_TO],
-    prepaid: true,
+    prepaid: o.prepaid ?? true,
     autoDepositMicro: usdcToMicro(o.deposit ?? "0.50"),
     walletKey: () => (o.wallet === undefined ? WALLET : o.wallet),
-    walletModule: path.resolve(here, "../wallet.ts"),
+    walletModule: o.walletModule ?? path.resolve(here, "../wallet.ts"),
     listPrices: o.prices ?? (async () => ({ paid: new Map(Object.entries(o.list ?? {})), free: new Set<string>() })),
     enforcesMaxCharge: () => remote.enforcesMaxCharge(),
     log: () => {},
@@ -122,8 +130,10 @@ for (const [name, cost, counted] of [["cheap", 10_000n, 500_000n], ["equal", 500
   srv.st.balance = cost - 1n < 200_000n ? cost - 1n : 200_000n;
   const r = await c.call(name);
   check(!r.isError && c.payer.spentMicro === counted && srv.st.signed.map((x) => x.max).join() === `${cost},${cost}`, `a call of ${usdc(cost)}: ${c.payer.spentMicro} counted, signed for its price both times`);
+  check(r.text.endsWith(MADE) && r.text.startsWith(`${name} ran`), "its answer says that the deposit was made");
   srv.st.balance += 1_000_000n;
-  await c.call("later");
+  const later = await c.call("later");
+  check(!later.text.includes("deposit"), "a later one says nothing of it");
   check(c.payer.spentMicro === counted + 10_000n && srv.st.deposits.length === 1, "and a later one adds its price, with no other deposit");
   await srv.close();
 }
@@ -159,10 +169,10 @@ console.log("\n[3] after the deposit, the call is signed for what it reserved");
 console.log("\n[4] a deposit that is not confirmed");
 {
   const failures: [string, Special, RegExp][] = [
-    ["a JSON-RPC error", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: -32000, message: "boom." } } }), /: boom\. Check/],
-    ["an error with no message", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: -32603 } } }) as FakeAnswer, /did not confirm it\. Check/],
-    ["the server's database down", (b) => ({ json: d1UnavailableRpc(b.id, new Date(), { charged: false }) }), /did not confirm it: .+\. Check/],
-    ["asked to deposit again", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: 402, message: "Insufficient USDC", data: { x402Version: 2, accepts: [] } } } }), /: Insufficient USDC\. Check/],
+    ["a JSON-RPC error", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: -32000, message: "boom." } } }), /: boom\. Before/],
+    ["an error with no message", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: -32603 } } }) as FakeAnswer, /did not confirm it\. Before/],
+    ["the server's database down", (b) => ({ json: d1UnavailableRpc(b.id, new Date(), { charged: false }) }), /did not confirm it: .+\. Before/],
+    ["asked to deposit again", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: 402, message: "Insufficient USDC", data: { x402Version: 2, accepts: [] } } } }), /: Insufficient USDC\. Before/],
     ["sent but not confirmed on-chain", (b) => rpcResult(b.id, { content: [{ type: "text", text: "Deposit submitted in tx 0xabc but not confirmed on-chain yet." }], isError: true }), /tx 0xabc/],
     ["paid but not credited", (b) => rpcResult(b.id, { content: [{ type: "text", text: "Deposit settled on-chain (tx 0xdef) but crediting the balance failed" }], isError: true }), /tx 0xdef/],
   ];
@@ -171,17 +181,17 @@ console.log("\n[4] a deposit that is not confirmed");
       const srv = await ledger({ balance: tool === "dear" ? 600_000n : 0n, cost: { [tool]: cost }, onDeposit });
       const c = companion(srv.url, { price: "1.00", session: "2.00", list: { [tool]: cost }, ...o });
       const r = await c.call(tool);
-      const told = r.isError && says.test(r.text) && /Check account_balance before depositing again\. Its 0\.5 USDC stay counted/.test(r.text) && /^Insufficient prepaid balance/.test(r.text);
+      const told = r.isError && says.test(r.text) && r.text.includes(`Before you deposit again or restart the companion, look at the balance of ${ADDRESS} with account_balance. Its 0.5 USDC stay counted`) && /^Insufficient prepaid balance/.test(r.text);
       check(told && srv.st.signed.length === 1 && c.payer.spentMicro === 500_000n, `${label} (${tool}): told, not sent again, ${c.payer.spentMicro} counted`);
       const again = await c.call(tool);
-      check(/at most one automatic deposit/.test(again.text) && srv.st.deposits.length <= 1 && c.payer.spentMicro === 500_000n, `${label} (${tool}): no second deposit`);
+      check(/Not deposited again: ToolSnap did not confirm/.test(again.text) && again.text.includes(ADDRESS) && !/Top up yourself or restart/.test(again.text) && srv.st.deposits.length <= 1 && c.payer.spentMicro === 500_000n, `${label} (${tool}): no second deposit`);
       await srv.close();
     }
   };
   for (const [label, answer, says] of failures) await expect(label, says, {}, answer);
-  await expect("no answer", /did not confirm it\. Check/, { depositCall: async () => null });
-  await expect("a timeout", /: timed out\. Check/, { depositCall: async () => { throw new Error("timed out."); } });
-  await expect("never delivered", /: no route\. Check/, { depositCall: async () => { throw new NotDelivered("no route"); } });
+  await expect("no answer", /did not confirm it\. Before/, { depositCall: async () => null });
+  await expect("a timeout", /: timed out\. Before/, { depositCall: async () => { throw new Error("timed out."); } });
+  await expect("never delivered", /: no route\. Before/, { depositCall: async () => { throw new NotDelivered("no route"); } });
 }
 
 console.log("\n[5] what the call sent after the deposit counts");
@@ -207,7 +217,7 @@ console.log("\n[5] what the call sent after the deposit counts");
       const c = companion(srv.url, { price: "1.00", session: "2.00", list: COST });
       const r = await c.call(tool);
       const text = tool === "dear" ? !says || says.test(r.text) : !/USDC stay counted/.test(r.text);
-      check(srv.st.deposits.length === 1 && srv.st.signed.length === 2 && c.payer.spentMicro === want && text, `${label} (${tool}): ${c.payer.spentMicro} counted${text ? "" : `, and it says: ${r.text}`}`);
+      check(srv.st.deposits.length === 1 && srv.st.signed.length === 2 && c.payer.spentMicro === want && text && r.text.endsWith(MADE), `${label} (${tool}): ${c.payer.spentMicro} counted${text ? "" : `, and it says: ${r.text}`}`);
       await srv.close();
     }
   }
@@ -219,7 +229,7 @@ console.log("\n[5] what the call sent after the deposit counts");
       let n = 0;
       const deposit402 = { error: { code: 402, message: "Insufficient", data: { x402Version: 2, resource: { url: "mcp://tool/account_deposit" }, accepts: [{ ...ACCEPT, amount: "500000" }] } } };
       const thrown = await c.payer.call(async () => { if (n++ === 0) return deposit402 as never; throw err; }, tool).then(() => null, (e) => e as Error);
-      check(n === 2 && thrown && c.payer.spentMicro === want && /stay counted/.test(thrown.message) === (want === 900_000n), `${label} (${tool}): ${c.payer.spentMicro} counted (${thrown?.message})`);
+      check(n === 2 && thrown && c.payer.spentMicro === want && /stay counted/.test(thrown.message) === (want === 900_000n) && thrown.message.endsWith(MADE) && thrown instanceof NotDelivered === err instanceof NotDelivered, `${label} (${tool}): ${c.payer.spentMicro} counted (${thrown?.message})`);
       await srv.close();
     }
   }
@@ -245,13 +255,39 @@ for (const [label, o] of [["with the price list", { list: { cheap: 10_000n } }],
 
 {
   // Not made, and nothing counted: below the server's minimum, to an address not in the list, or with no wallet.
-  for (const [label, o, says] of [["below the minimum", { deposit: "0.49" }, /^Deposit required$/], ["to an unknown address", { payTo: "0x2222222222222222222222222222222222222222" }, /^Deposit required\. Not deposited: /], ["with no wallet", { wallet: null }, /^Deposit required$/]] as [string, Opts, RegExp][]) {
+  for (const [label, o, says] of [["below the minimum", { deposit: "0.49" }, /^Deposit required$/], ["to an unknown address", { payTo: "0x2222222222222222222222222222222222222222" }, /^Deposit required\. Not deposited: /], ["with no wallet", { wallet: null }, /^Deposit required$/], ["without TOOLSNAP_PREPAID=1", { prepaid: false }, /^Deposit required$/], ["when the wallet does not load", { walletModule: path.join(dir, "missing.mjs") }, /missing\.mjs/]] as [string, Opts, RegExp][]) {
     const srv = await ledger({ cost: {} });
     const c = companion(srv.url, o);
     const r = [await c.call("account_deposit"), await c.call("account_deposit")];
     check(r.every((x) => x.isError && says.test(x.text)) && srv.st.deposits.length === 0 && c.payer.spentMicro === 0n, `${label}: not made, twice the same answer`);
     await srv.close();
   }
+}
+
+console.log("\n[6b] one deposit, however many ask at once");
+{
+  // The wallet takes a while to load, as the real one does the first time: all of them are waiting for it at once.
+  const walletModule = path.join(dir, "slow-wallet.mjs");
+  await writeFile(walletModule, `export const createWallet = async () => {
+    await new Promise((r) => setTimeout(r, 200));
+    return { address: "${ADDRESS}", signPayment: async ({ amount }) => ({ payload: { authorization: { value: String(amount) } } }), signSpend: async (tool, max) => ({ authorization: { maxAmount: String(max) } }) };
+  };`);
+  const srv = await ledger({ cost: { cheap: 10_000n } });
+  const c = companion(srv.url, { walletModule, list: { cheap: 10_000n } });
+  const rs = await Promise.all(Array.from({ length: 8 }, () => c.call("account_deposit")));
+  check(srv.st.deposits.length === 1 && c.payer.spentMicro === 500_000n && rs.filter((r) => !r.isError).length === 1, `account_deposit 8 times at once: ${srv.st.deposits.length} deposit, ${c.payer.spentMicro} counted`);
+  check(rs.filter((r) => /Not deposited again: .* is under way\. Call it again in a moment\.$/.test(r.text)).length === 7, "the others are told to wait, not to deposit");
+  const last = await c.call("account_deposit");
+  check(/it already made one of 0\.5 USDC\. Top up yourself or restart it\.$/.test(last.text) && srv.st.deposits.length === 1, "afterwards: it already made one");
+  await srv.close();
+
+  const srv2 = await ledger({ cost: { cheap: 10_000n } });
+  const c2 = companion(srv2.url, { walletModule, list: { cheap: 10_000n } });
+  const first = await Promise.all(Array.from({ length: 8 }, () => c2.call("cheap")));
+  const waiting = first.filter((r) => r.isError);
+  const retried = await Promise.all(waiting.map(() => c2.call("cheap")));
+  check(srv2.st.deposits.length === 1 && waiting.every((r) => /under way|already made one/.test(r.text)) && retried.every((r) => !r.isError) && srv2.st.spent === 80_000n && c2.payer.spentMicro === 500_000n + 10_000n * BigInt(7), `8 calls at once: ${srv2.st.deposits.length} deposit, and the ${waiting.length} told to wait run when repeated (${c2.payer.spentMicro} counted)`);
+  await srv2.close();
 }
 
 console.log("\n[7] many sessions, with calls at once");

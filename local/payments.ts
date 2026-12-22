@@ -138,6 +138,9 @@ const neverRan = (e: NonNullable<RpcResponse["error"]>) => NOT_RUN.has(e.code) |
 const staysCounted = (micro: bigint) => `${microToUsdc(micro)} USDC stay counted in this session's limit until the companion restarts.`;
 const mayBeCharged = (micro: bigint) => (micro > 0n ? `The server may have run and charged this call, so its ${staysCounted(micro)}` : "The server may have run and charged this call.");
 
+/** What to do about a deposit nobody confirmed. Without an API key, account_balance needs the address. */
+const checkFirst = (address: string | undefined) => `Before you deposit again or restart the companion, look at the balance${address ? ` of ${address}` : ""} with account_balance.`;
+
 /** A call that was sent, and what it holds of the session limit. */
 interface Sent {
   tool: string;
@@ -158,7 +161,8 @@ const refusal = (text: string): RpcResponse => ({ result: { content: [{ type: "t
 export class Payer {
   private wallet: Promise<Wallet | null> | null = null;
   private prices: Promise<PriceList | null> | null = null;
-  private deposited = false;
+  /** The one automatic deposit of the run. "unconfirmed": signed, and ToolSnap did not say that it was credited. */
+  private autoDeposit: "none" | "under way" | "unconfirmed" | "made" = "none";
   /** The server charged a call without confirming its maximum: it is no longer trusted to enforce one. */
   private maxChargeUnconfirmed = false;
   /** Tools whose price came from an answer of the server, not from its list. */
@@ -400,11 +404,13 @@ export class Payer {
    */
   private async deposit(resp: RpcResponse, accept: AcceptLike, send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, call: Sent): Promise<RpcResponse> {
     if (!this.cfg.prepaid || this.cfg.autoDepositMicro === 0n || !this.cfg.walletEnabled) return resp;
-    if (this.deposited) return note(resp, "Not deposited: the companion makes at most one automatic deposit per run. Top up yourself or restart it.");
+    const amount = this.cfg.autoDepositMicro; // set by the person, never by the server
+    if (this.autoDeposit === "under way") return note(resp, `Not deposited again: an automatic deposit of ${microToUsdc(amount)} USDC is under way. Call it again in a moment.`);
+    if (this.autoDeposit === "unconfirmed") return note(resp, `Not deposited again: ToolSnap did not confirm the automatic deposit of ${microToUsdc(amount)} USDC signed before. ${checkFirst((await this.getWallet())?.address)}`);
+    if (this.autoDeposit === "made") return note(resp, `Not deposited: the companion makes at most one automatic deposit per run, and it already made one of ${microToUsdc(amount)} USDC. Top up yourself or restart it.`);
     const bad = rejectAccept(accept, this.cfg.allowedPayTo);
     if (bad) return note(resp, `Not deposited: ${bad}.`);
     const need = BigInt(accept.amount as string);
-    const amount = this.cfg.autoDepositMicro; // set by the person, never by the server
     if (amount < need) {
       this.cfg.log(`auto-deposit ${microToUsdc(amount)} is below the minimum ${microToUsdc(need)}: not depositing`);
       return resp;
@@ -418,16 +424,22 @@ export class Payer {
     if (this.spentMicro + amount + extra > this.cfg.maxSessionMicro) {
       return note(resp, `Not deposited: ${microToUsdc(amount + extra)} USDC would pass the session limit TOOLSNAP_MAX_SESSION_USDC=${microToUsdc(this.cfg.maxSessionMicro)}.`);
     }
-    this.deposited = true;
-    this.spentMicro += amount + extra; // reserved before any await
-    const w = await this.getWallet();
-    if (!w) {
-      this.deposited = false;
-      this.spentMicro -= amount + extra;
-      return resp;
+    this.autoDeposit = "under way"; // with the next line, before any await
+    this.spentMicro += amount + extra;
+    let w: Wallet | null = null;
+    let payment: unknown;
+    try {
+      w = await this.getWallet();
+      if (w) payment = await w.signPayment({ amount, payTo: accept.payTo as string, validSeconds: PAY_MAX_VALID_SECONDS });
+    } finally {
+      if (!payment) {
+        // No wallet, or it failed: nothing was signed.
+        this.autoDeposit = "none";
+        this.spentMicro -= amount + extra;
+      }
     }
+    if (!w) return resp;
     this.cfg.log(`prepaid balance empty: depositing ${microToUsdc(amount)} USDC (non-refundable)`);
-    const payment = await w.signPayment({ amount, payTo: accept.payTo as string, validSeconds: PAY_MAX_VALID_SECONDS });
     let dep: RpcResponse | null = null;
     let failure = "";
     try {
@@ -437,16 +449,25 @@ export class Payer {
     }
     if (!dep || dep.error || dep.result?.isError) {
       // What was signed can still be settled, so the deposit stays counted. The call is not sent again.
+      this.autoDeposit = "unconfirmed";
       this.spentMicro -= extra;
       failure ||= dep?.error?.message ?? (dep?.result?.content ?? []).map((p) => p.text ?? "").join(" ").trim();
       this.cfg.log(`deposit not confirmed${failure ? `: ${failure}` : ""}`);
-      return note(resp, `An automatic deposit of ${microToUsdc(amount)} USDC was signed, but ToolSnap did not confirm it${failure ? `: ${failure.replace(/\.$/, "")}` : ""}. Check account_balance before depositing again. Its ${staysCounted(amount)}`);
+      return note(resp, `An automatic deposit of ${microToUsdc(amount)} USDC was signed, but ToolSnap did not confirm it${failure ? `: ${failure.replace(/\.$/, "")}` : ""}. ${checkFirst(w.address)} Its ${staysCounted(amount)}`);
     }
+    this.autoDeposit = "made";
     if (only) return dep;
-    // Signed for what the call reserved, as the first time: never for more.
-    const { resp: again, asked } = await this.run(send, { "x402/prepaid-spend": await w.signSpend(c.tool, c.reserved) }, c);
-    if (asked) this.spentMicro -= extra;
-    return again;
+    // Whatever becomes of the call, its answer says that this money left the wallet.
+    const made = `An automatic deposit of ${microToUsdc(amount)} USDC (non-refundable) was made for this call, to the balance of ${w.address}.`;
+    try {
+      // Signed for what the call reserved, as the first time: never for more.
+      const { resp: again, asked } = await this.run(send, { "x402/prepaid-spend": await w.signSpend(c.tool, c.reserved) }, c);
+      if (asked) this.spentMicro -= extra;
+      return note(again, made);
+    } catch (err) {
+      const text = `${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${made}`;
+      throw err instanceof NotDelivered ? new NotDelivered(text) : new Error(text);
+    }
   }
 }
 

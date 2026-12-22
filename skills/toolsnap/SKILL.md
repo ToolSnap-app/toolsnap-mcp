@@ -1,13 +1,13 @@
 ---
 name: toolsnap
-description: Deterministic web/data extraction via the ToolSnap MCP server — exact parsing instead of LLM summarization, at near-zero context cost. Use before loading any external URL, PDF, CSV/JSON, feed, or sitemap into context.
-version: 1.1.0
+description: Deterministic web/data extraction via the ToolSnap MCP server — exact parsing instead of LLM summarization, at near-zero context cost. Use before loading any external URL, PDF, CSV/JSON, feed, or sitemap into context, and for large local documents (through the local companion).
+version: 1.2.0
 license: MIT
 ---
 
 # ToolSnap — deterministic microtools for agents
 
-ToolSnap is a remote MCP server (`https://mcp.toolsnap.app/mcp`, streamable HTTP) with 47
+ToolSnap is a remote MCP server (`https://mcp.toolsnap.app/mcp`, streamable HTTP) with 50
 web/data microtools. 36 are free — no account, no API key, no wallet. Work happens
 server-side on the Cloudflare edge and only the answer enters your context window.
 
@@ -45,7 +45,39 @@ login, pass `headers` (Authorization/Cookie/X-Api-Key) to any fetch tool — for
 only to that URL's host, never stored. Reach for your native browser only for
 interactive flows (clicks, forms, OAuth).
 
-## The long tail — 47 tools behind 2 calls
+## Local files
+
+The remote server cannot read your disk, and a file pasted inline costs its full size in
+tokens. The local companion solves both: `toolsnap` on npm is an MCP server over stdio
+(Node.js 20 or later) that reads files on the user's machine and forwards every other tool
+to the remote server. It takes the place of the remote URL above: one connector, not two.
+It runs on the user's machine, so ask before adding it, and remove an existing `toolsnap`
+entry first.
+
+```bash
+claude mcp add toolsnap -- npx -y toolsnap
+```
+
+Any other client: command `npx`, args `-y toolsnap --root <folder>` (one `--root` per folder
+it may read), transport stdio. Then pass `path` instead of `url`:
+
+- `pdf_text_extract`, `csv_query`, `json_query`, `html_to_markdown` and `html_table_extract`
+  run on that machine, and the file is not uploaded.
+- For a long document or a folder: `doc_outline`, then `doc_search`, then `doc_read`.
+- `output_path` writes a long result to a file instead of your context.
+
+Two modes:
+
+- **Online** (the default): local tools plus the remote server's. An agent that reads local
+  files and can also ask the server to fetch a URL can put what it read into that URL.
+  `doc_find`, `doc_ask` and `doc_extract` with a `path` send the document's text to the
+  server, never the file.
+- **`--offline`**: only the local tools, with no network connection of any kind. Use it for
+  sensitive data.
+
+Full reference: <https://github.com/ToolSnap-app/toolsnap-mcp/blob/main/local/README.md>
+
+## The long tail: 50 tools behind 2 calls
 
 `tools/list` shows a curated core only. For everything else:
 
@@ -59,7 +91,8 @@ interactive flows (clicks, forms, OAuth).
 `remove_background` ($0.03), `csv_query_xl`/`json_query_xl` ($0.02), plus fal.ai media
 tools (`image_generate`, `image_upscale`, `audio_transcribe`, `text_to_speech`,
 `video_generate` — priced per call from your args, from $0.02; quote with `pricing()`
-first) settle per call with USDC on Base via x402 — no signup. A funded wallet alone is not enough: the client
+first) settle per call with USDC on Base via x402 — no signup. The AI document tools
+(`doc_find`, `doc_ask`, `doc_extract`, $0.015) are paid only from a balance (API key, sign-in or deposit). A funded wallet alone is not enough: the client
 must answer the `402` (sign EIP-3009, retry). Easiest path is the local pay-proxy (the key
 never leaves your machine): see
 <https://github.com/ToolSnap-app/toolsnap-mcp#paid-tools--connect-through-the-pay-proxy>.

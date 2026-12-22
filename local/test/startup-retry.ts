@@ -1,6 +1,6 @@
 // A server that cannot be reached when the client asks for tools/list (seen
-// in Cursor on 2026-12-22: "fetch failed" 0.6 s after the start, and 8 tools
-// for the whole session). The list is tried once more at once, then in the
+// in Cursor on 2026-12-22: "fetch failed" 0.6 s after the start, and only
+// the local tools for the whole session). The list is tried once more at once, then in the
 // background, and the client is told when it is complete; the local tools
 // never wait; the message says why the connection failed, without the key.
 import { writeFile } from "node:fs/promises";
@@ -9,12 +9,14 @@ import path from "node:path";
 import { check, done, initialized, onlineEnv, startClient, tmpDir, type Client } from "./_support.js";
 import { basics, rpcResult, startFake, type FakeAnswer } from "./_remote.js";
 import { fetchFailure, Remote } from "../remote.js";
-import { createServer } from "../server.js";
+import { createServer, localTools } from "../server.js";
 
 const dir = await tmpDir();
 await writeFile(path.join(dir, "doc.md"), "# Notes\n\nThe refund window is 30 days.\n");
 const FAKE_KEY = "sk_test_" + "Q".repeat(43);
 const REMOTE_TOOLS = [{ name: "fetch_metadata", description: "meta", inputSchema: { type: "object", properties: {} } }];
+const LOCAL = localTools().length;
+const WHOLE = LOCAL + REMOTE_TOOLS.length;
 const CHANGED = "notifications/tools/list_changed";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(cond: () => boolean, ms = 10_000): Promise<boolean> {
@@ -54,7 +56,7 @@ function inProcess(url: string, retryFirstMs = 50) {
   const t0 = Date.now();
   const list = await c.call("tools/list");
   const ms = Date.now() - t0;
-  check(names(list).length === 9 && names(list).includes("fetch_metadata") && !list.result._meta, `the quick second try gets the server's tools into the first answer (${ms} ms)`);
+  check(names(list).length === WHOLE && names(list).includes("fetch_metadata") && !list.result._meta, `the quick second try gets the server's tools into the first answer (${ms} ms)`);
   await wait(1500);
   check(changes(c.stdout) === 0, "the list was whole: no list_changed");
   await c.close();
@@ -75,7 +77,7 @@ function inProcess(url: string, retryFirstMs = 50) {
   const list = await pending;
   const tList = Date.now() - t0;
   check(!local.isError && tLocal < 3000, `a local tool does not wait for the retries (${tLocal} ms)`);
-  check(names(list).length === 8 && tList < 5000, `the partial list comes back with the 8 local tools (${tList} ms)`);
+  check(names(list).length === LOCAL && tList < 5000, `the partial list comes back with only the local tools (${tList} ms)`);
   const note = String(list.result._meta?.["toolsnap/note"]);
   check(/Could not reach ToolSnap at http:\/\/127\.0\.0\.1:\d+: fetch failed \(.*(ECONNRESET|other side closed).*\)/.test(note), `the note gives the cause: ${note.slice(0, 130)}`);
   check(changes(c.stdout) === 0, "nothing announced while the server is down");
@@ -86,7 +88,7 @@ function inProcess(url: string, retryFirstMs = 50) {
   const lists = () => fake.seen.filter((s) => s.body?.method === "tools/list").length;
   const n = lists();
   const again = await c.call("tools/list");
-  check(names(again).length === 9 && names(again).includes("fetch_metadata") && !again.result._meta, "asked again, the list is whole");
+  check(names(again).length === WHOLE && names(again).includes("fetch_metadata") && !again.result._meta, "asked again, the list is whole");
   await wait(2500);
   check(lists() === n && changes(c.stdout) === 1, "then no more retries nor announcements");
   await c.close();
@@ -100,7 +102,7 @@ function inProcess(url: string, retryFirstMs = 50) {
   let down = true;
   const a = await flaky((b) => down && b?.method === "tools/list");
   const s = inProcess(a.url);
-  check(names(await s.call("tools/list")).length === 8, "tools/list cut twice: partial list");
+  check(names(await s.call("tools/list")).length === LOCAL, "tools/list cut twice: partial list");
   down = false;
   check(await until(() => changes(s.out) === 1), "tools/list alone is retried and announced");
   check(a.seen.filter((x) => x.body?.method === "initialize").length === 1, "the handshake that worked is not repeated");
@@ -109,7 +111,7 @@ function inProcess(url: string, retryFirstMs = 50) {
   let cut = 1;
   const b = await flaky((m) => m?.method === "notifications/initialized" && cut-- > 0);
   const s2 = inProcess(b.url);
-  check(names(await s2.call("tools/list")).length === 9, "a handshake cut half way is done again");
+  check(names(await s2.call("tools/list")).length === WHOLE, "a handshake cut half way is done again");
   const inits = b.seen.filter((x) => x.body?.method === "initialize");
   check(inits.length === 2 && inits.every((x) => !x.headers["mcp-session-id"]), "from scratch: the session id of the broken half is not sent");
   await b.close();
@@ -121,9 +123,9 @@ function inProcess(url: string, retryFirstMs = 50) {
   let down = true;
   const fake = await flaky(() => down);
   const s = inProcess(fake.url, 600);
-  check(names(await s.call("tools/list")).length === 8, "partial list");
+  check(names(await s.call("tools/list")).length === LOCAL, "partial list");
   down = false;
-  check(names(await s.call("tools/list")).length === 9, "the client asks again and gets it whole");
+  check(names(await s.call("tools/list")).length === WHOLE, "the client asks again and gets it whole");
   await wait(900);
   check(changes(s.out) === 0, "no announcement for a list the client already has");
   await fake.close();
@@ -156,7 +158,7 @@ function inProcess(url: string, retryFirstMs = 50) {
   const t0 = Date.now();
   const list = await c.call("tools/list");
   const ms = Date.now() - t0;
-  check(names(list).length === 8 && ms < 4500, `the quick second try has its own limit, under the 5 s of a silent server (${ms} ms)`);
+  check(names(list).length === LOCAL && ms < 4500, `the quick second try has its own limit, under the 5 s of a silent server (${ms} ms)`);
   const t1 = Date.now();
   await c.close();
   check(Date.now() - t1 < 2000, "the retries do not keep the process alive once the client leaves");

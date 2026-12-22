@@ -238,13 +238,18 @@ export const pricingTool: McpTool = {
   run() {
     return JSON.stringify(PRICING_DATA, null, 2);
   },
+  // The same menu as /.well-known/pricing.json: a client that bounds what it
+  // spends takes a tool missing from the list for a free one (PR #205).
+  async runWithEnv(_args, env) {
+    return JSON.stringify(pricingData(env), null, 2);
+  },
 };
 
 export { PRICING_DATA };
 
 /**
- * Fase 4 — the AI document tools, added to /.well-known/pricing.json only
- * while AI_TOOLS_ENABLED is on. Balance-only (review of PR #180, decisions 2
+ * Fase 4 — the AI document tools, added to the menu (`pricing` and
+ * /.well-known/pricing.json) only while AI_TOOLS_ENABLED is on. Balance-only (review of PR #180, decisions 2
  * and 8): no per-call x402, so they are not in /.well-known/x402.
  */
 const AI_PRICING_ENTRIES = ["doc_find", "doc_ask", "doc_extract"].map((name) => ({

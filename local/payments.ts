@@ -97,12 +97,10 @@ function reportedCharge(resp: RpcResponse): Charge {
   const meta = paymentResponse(resp);
   if (!meta) return null;
   const { success, refunded, refund_pending, charged_usdc } = meta;
-  if (success === false && refunded !== false) {
-    // It failed and was refunded, or it was refused before any charge, which says nothing about money.
-    const silent = refunded === undefined && refund_pending === undefined && charged_usdc === undefined;
-    return refunded === true || silent ? 0n : "unknown";
-  }
-  if (success === true && charged_usdc === undefined) return null;
+  const silent = refunded === undefined && refund_pending === undefined && charged_usdc === undefined;
+  if (success === true && silent) return null;
+  // It failed and was refunded, or it was refused before any charge, which says nothing about money.
+  if (success === false && refunded !== false) return refunded === true || silent ? 0n : "unknown";
   if (typeof success !== "boolean" || typeof charged_usdc !== "string") return "unknown";
   try {
     const micro = usdcToMicro(charged_usdc);

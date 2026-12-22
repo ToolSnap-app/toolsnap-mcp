@@ -3,6 +3,7 @@
 // database, and `refunded` / `refund_pending` / `charged_usdc` in the payment
 // response of a call that ran, failed and could not be refunded yet. The
 // answers are built with the server's own functions, on both balance rails.
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { check, done, here, tmpDir } from "./_support.js";
 import { ACCEPT, basics, rpcResult, startFake, TEST_PAY_TO, type FakeAnswer } from "./_remote.js";
@@ -33,8 +34,8 @@ async function server(answer: Answer, announce = true) {
   return { ...fake, st };
 }
 
-type Rail = "API key" | "prepaid";
-function companion(url: string, rail: Rail, opts: { session?: string; prices?: () => Promise<PriceList> } = {}) {
+type Rail = "API key" | "prepaid" | "x402";
+function companion(url: string, rail: Rail, opts: { session?: string; prices?: () => Promise<PriceList>; walletModule?: string } = {}) {
   const apiKey = rail === "API key";
   const remote = new Remote({ url, version: "test", fetch, ...(apiKey ? { apiKey: KEY } : {}) });
   const payer = new Payer({
@@ -43,10 +44,10 @@ function companion(url: string, rail: Rail, opts: { session?: string; prices?: (
     apiKey,
     walletEnabled: !apiKey,
     allowedPayTo: [TEST_PAY_TO],
-    prepaid: !apiKey,
+    prepaid: rail === "prepaid",
     autoDepositMicro: 0n,
     walletKey: () => WALLET,
-    walletModule: path.resolve(here, "../wallet.ts"),
+    walletModule: opts.walletModule ?? path.resolve(here, "../wallet.ts"),
     listPrices: opts.prices ?? (async () => ({ paid: new Map([["paid_tool", COST.paid_tool]]), free: new Set<string>() })),
     enforcesMaxCharge: (maxAgeMs) => remote.enforcesMaxCharge(maxAgeMs),
     log: () => {},
@@ -112,12 +113,17 @@ console.log("\n[1] what is counted for each answer");
     ["failed, refund not even queued", failed({ refunded: false, pending: false }), COSTS],
     ...[undefined, null, 0.01, "", "x", "-0.01", "1e-2", "0", "0.0000001"].map((v): [string, Answer, typeof RESERVED] => [`refunded: false, charged_usdc: ${JSON.stringify(v)}`, paid({ success: false, refunded: false, refund_pending: true, charged_usdc: v }), RESERVED]),
     ...[null, 0, "", "false", "true", "later"].map((v): [string, Answer, typeof RESERVED] => [`refunded: ${JSON.stringify(v)}, not expected`, paid({ success: false, refunded: v, charged_usdc: "0" }), RESERVED]),
+    ["refunded: null, with an amount that can be read", paid({ success: false, refunded: null, charged_usdc: "0.001" }), RESERVED],
+    ["success: true on a failed call, refunded: false without the amount", paid({ success: true, refunded: false }), RESERVED],
+    ["success: true on a failed call, refund_pending without the amount", paid({ success: true, refund_pending: true }), RESERVED],
     ["refund_pending: true without refunded", paid({ success: false, refund_pending: true }), RESERVED],
     ["charged_usdc without refunded", paid({ success: false, charged_usdc: "0" }), RESERVED],
     ...[undefined, null, "false", 0].map((v): [string, Answer, typeof RESERVED] => [`success: ${JSON.stringify(v)}, not expected`, paid({ success: v, refunded: true }), RESERVED]),
+    ["a payment response that says nothing", paid({}), RESERVED],
     ["success: \"yes\", with an amount", paid({ success: "yes", charged_usdc: "0.001" }), RESERVED],
     // What a server from before these fields sends.
     ["success: false and nothing else", paid({ success: false }), NOTHING],
+    ["success: false in a result that is not an error", paid({ success: false }, false), NOTHING],
     ["success: false, over the maximum", paid({ success: false, error: "max_charge_exceeded", price_micro_usdc: "200000" }), NOTHING],
     ["success: false, refunded: true", paid({ success: false, refunded: true, balance_usdc: "1.00" }), NOTHING],
     ["success: true", ok, COSTS],
@@ -265,6 +271,31 @@ console.log("\n[4] a failed charge is a charge");
     check(srv.calls().length === sent && signed === sent - 1 && c.payer.spentMicro === counted, `asked to pay, with ${what}: ${signed} payments signed, ${c.payer.spentMicro} counted`);
     await srv.close();
   }
+}
+
+console.log("\n[4b] paid per call by the wallet, at once near the session limit");
+{
+  // Without a balance nothing is reserved until the server asks for payment; what is signed stays counted.
+  // The wallet takes a while to load, as the real one does the first time: all 20 are waiting for it at once.
+  const walletModule = path.join(dir, "slow-wallet.mjs");
+  await writeFile(walletModule, `export const createWallet = async () => {
+    await new Promise((r) => setTimeout(r, 200));
+    return { signPayment: async ({ amount }) => ({ payload: { authorization: { value: String(amount) } } }) };
+  };`);
+  let signed = 0n;
+  const srv = await server(async (b) => {
+    const pay = b.params._meta?.["x402/payment"];
+    await new Promise((r) => setTimeout(r, 20));
+    if (!pay) return paid({ success: false }, true, { structuredContent: { x402Version: 2, accepts: [ACCEPT] } })(b);
+    signed += BigInt(pay.payload.authorization.value);
+    return ok(b);
+  });
+  const c = companion(srv.url, "x402", { session: "0.05", walletModule });
+  const rs = await c.many("paid_tool", 20);
+  check(signed === 50_000n && c.payer.spentMicro === 50_000n && rs.filter((r) => !r.isError).length === 5, `20 at once with room for 5: ${signed} signed, ${c.payer.spentMicro} counted`);
+  await c.many("paid_tool", 20);
+  check(signed === 50_000n, "and 20 more sign nothing");
+  await srv.close();
 }
 
 console.log("\n[5] with no price list, the per-call limit is reserved");

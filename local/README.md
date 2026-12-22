@@ -137,7 +137,9 @@ Limits, with the API key and with the wallet alike:
   it cannot tell), the reservation stays counted until you restart the
   companion. A tool the list does not price reserves nothing; if the server
   charges it after all, its price is reserved from the next call on. While
-  the list cannot be read, every call reserves the per-call limit.
+  the list cannot be read, every call reserves the per-call limit. A payment
+  the wallet signs for one call counts from the moment it is signed, even if
+  the server then turns it down.
 - With an API key, each call also carries the most the server may charge for
   it (`_meta["toolsnap/max-charge"]`): exactly what the call reserved, so 0
   for a tool the list does not price. The server refuses a call that costs

@@ -314,6 +314,9 @@ export function findBrokenTools(rows: WindowRow[]): Array<{
   topDetail: string | null;
   kinds: string;
 }> {
+  // Fuera las rechazadas por el maximo del cliente (x402/max-charge.ts) antes
+  // de llegar a la tool: no dicen nada de ella ni de quien recorre el catalogo.
+  rows = rows.filter((row) => row.detail !== INVALID_MAX_CHARGE_DETAIL);
   const sweepers = blindSweepers(rows);
   const byTool = new Map<
     string,
@@ -333,9 +336,6 @@ export function findBrokenTools(rows: WindowRow[]): Array<{
     // Los escaneres de directorios llaman a proposito sin argumentos: incluirlos
     // haria que toda tool "de catalogo" pareciese rota permanentemente.
     if (isProbeClient(row.client_name, row.client)) continue;
-    // Rechazada por el maximo del cliente (x402/max-charge.ts) antes de llegar
-    // a la tool: no dice nada de ella, ni como error ni como llamada.
-    if (row.detail === INVALID_MAX_CHARGE_DETAIL) continue;
     const kind = row.payment_type === "tool_error" ? classifyToolError(row.detail) : null;
     // Fase 25.22 — los errores de argumentos de quien recorre el catalogo a
     // ciegas no dicen nada del esquema de esta tool (ver SWEEP_MIN_TOOLS).

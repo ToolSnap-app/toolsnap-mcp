@@ -35,9 +35,14 @@ export type MaxCharge =
   | { kind: "ok"; micro: bigint }
   | { kind: "invalid"; message: string };
 
-/** The key or a misspelling of it (toolsnap/max_charge, toolsnap/maxCharge, toolsnap.max-charge-usdc…). */
-const KEY_LIKE = /^toolsnap[^a-z0-9]*max[^a-z0-9]*charge/i;
-const KEY_LIKE_IN_TEXT = /toolsnap[^a-z0-9]*max[^a-z0-9]*charge/i;
+/**
+ * The key, a misspelling of it (toolsnap/max_charge, toolsnap/maxAmount…) or
+ * the same name without the prefix (max-charge, maxCharge, and
+ * max_charge_micro_usdc, which our own answers use). Another vendor's prefix
+ * (x/max-charge) is somebody else's key.
+ */
+const KEY_LIKE = /^\s*(?:toolsnap[^a-z0-9]*max|max(?:imum)?[^a-z0-9]*charge)/i;
+const KEY_LIKE_IN_TEXT = /toolsnap[^a-z0-9]*max|(?<![a-z0-9/.:])max(?:imum)?[^a-z0-9]*charge/i;
 
 type Obj = Record<string, unknown>;
 const asObject = (v: unknown): Obj | null => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Obj) : null);
@@ -45,8 +50,13 @@ const asObject = (v: unknown): Obj | null => (typeof v === "object" && v !== nul
 /** Whether a value that should not carry the maximum does: as a key of an object, or anywhere in a string or an array sent instead of one. */
 function carries(v: unknown): boolean {
   const o = asObject(v);
-  if (o) return Object.keys(o).some((k) => KEY_LIKE.test(k));
-  return (typeof v === "string" || Array.isArray(v)) && KEY_LIKE_IN_TEXT.test(JSON.stringify(v));
+  if (o) return Object.keys(o).some((k) => KEY_LIKE.test(k)) || Object.keys(asObject(o.toolsnap) ?? {}).some((k) => KEY_LIKE.test(k));
+  if (typeof v !== "string" && !Array.isArray(v)) return false;
+  try {
+    return KEY_LIKE_IN_TEXT.test(JSON.stringify(v));
+  } catch {
+    return true; // too deep to read: refused, nothing is charged
+  }
 }
 
 /** Everywhere a tools/call could carry the maximum by mistake. `args` is the inner arguments of use_tool. */
@@ -55,7 +65,8 @@ function isMisplaced(request: Obj): boolean {
   const args = asObject(params?.arguments);
   const inner = asObject(args?.args);
   const meta = params?._meta;
-  const misspelled = asObject(meta) ? Object.keys(meta as Obj).some((k) => k !== MAX_CHARGE_META_KEY && KEY_LIKE.test(k)) : carries(meta);
+  const { [MAX_CHARGE_META_KEY]: _right, ...rest } = asObject(meta) ?? {};
+  const misspelled = carries(asObject(meta) ? rest : meta);
   return misspelled || [request, request._meta, params, params?.arguments, args?._meta, args?.args, inner?._meta].some(carries);
 }
 

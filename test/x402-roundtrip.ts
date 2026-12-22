@@ -380,6 +380,7 @@ async function runTests(): Promise<void> {
       [exact.slice(0, -2), false],
       [`${exact}0`, false],
       [`${exact}\n`, false],
+      [` ${exact}`, false],
       [exact.slice(2), false],
       [`0x${"zz".repeat(32)}`, false],
     ] as const) {

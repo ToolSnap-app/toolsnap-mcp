@@ -84,6 +84,12 @@ const PRICING_DATA = {
           "This signature is NOT a token transfer authorisation (no verifyingContract, ToolSnap-specific domain). Signing it cannot move on-chain funds — it only authorises debiting your own prepaid balance on this server.",
       },
     },
+    // API key / OAuth: same balance price; the client may bound each call.
+    account: {
+      how_to_spend: "Call a paid tool with an API key or an OAuth token: the account is debited at prepaid_price_usdc. A failed call is refunded.",
+      max_charge:
+        'Optional limit per call: _meta["toolsnap/max-charge"], a string with a whole number of micro-USDC ("100000" is 0.10 USDC). If the price for your arguments is higher, the call is refused before anything runs or is charged. A malformed value is refused, never ignored. The response echoes the maximum applied as max_charge_micro_usdc.',
+    },
   },
   tools: [
     {

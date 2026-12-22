@@ -1,6 +1,6 @@
 {
   "name": "toolsnap",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "ToolSnap local companion: one MCP connector that reads your files on your machine and forwards everything else to ToolSnap.",
   "mcpName": "app.toolsnap/toolsnap-mcp",
   "keywords": [

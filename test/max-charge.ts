@@ -78,6 +78,7 @@ const events = () => d1.sqlite.prepare("SELECT payment_type, payer, revenue_usdc
 
 const kv = new Map<string, string>();
 let abuseBudget = true;
+const abuseKeys: string[] = [];
 const env = {
   PREPAID_DB: d1.db,
   X402_NONCES: {
@@ -86,7 +87,7 @@ const env = {
     delete: async (k: string) => void kv.delete(k),
     list: async () => ({ keys: [], list_complete: true, cursor: "" }),
   },
-  ABUSE_RL: { limit: async () => ({ success: abuseBudget }) },
+  ABUSE_RL: { limit: async ({ key }: { key: string }) => (abuseKeys.push(key), { success: abuseBudget }) },
   FREE_FETCH_RL: { limit: async () => ({ success: true }) },
   X402_NETWORK: "base",
   X402_PRICE_USDC: "0.02",
@@ -187,17 +188,25 @@ console.log("\nin the wrong place, or misspelled: refused, never ignored");
     ["_meta as text", { ...base, _meta: JSON.stringify(K) }],
     ["_meta as an array", { ...base, _meta: [K] }],
     ["a right one and another in arguments", { ...base, arguments: { ...KLING10, ...K }, _meta: { [MAX_CHARGE_META_KEY]: String(p) } }],
-    ...["toolsnap/max_charge", "toolsnap/Max-Charge", "toolsnap/maxCharge", "toolsnap.max-charge", "toolsnap/max-charge-usdc", "TOOLSNAP/MAX-CHARGE"].map((k): [string, Record<string, unknown>] => [`_meta["${k}"]`, { ...base, _meta: { [k]: "1" } }]),
+    ...["toolsnap/max_charge", "toolsnap/Max-Charge", "toolsnap/maxCharge", "toolsnap.max-charge", "toolsnap/max-charge-usdc", "TOOLSNAP/MAX-CHARGE", " toolsnap/max-charge", "toolsnap/maximum-charge", "toolsnap/maxAmount", "max-charge", "maxCharge", "max_charge_micro_usdc"].map((k): [string, Record<string, unknown>] => [`_meta["${k}"]`, { ...base, _meta: { [k]: "1" } }]),
+    ["_meta.toolsnap", { ...base, _meta: { toolsnap: { "max-charge": "1" } } }],
+    ["arguments.max_charge", { ...base, arguments: { ...KLING10, max_charge: "1" } }],
+    ["_meta as text, without the prefix", { ...base, _meta: '{"max-charge":"1"}' }],
   ];
   for (const [where, params, root] of wrong) {
     await reset();
     const r = await rpc("api_key", "tools/call", params, {}, root);
     assert(payment(r)?.error === "invalid_max_charge" && /params\._meta\["toolsnap\/max-charge"\]/.test(text(r)) && untouched(), `${where}: refused, nothing charged`, r);
   }
+  let deep: unknown = "x";
+  for (let i = 0; i < 100_000; i++) deep = [deep];
+  assert(readMaxCharge({ params: { name: "x", arguments: {}, _meta: deep } }).kind === "invalid", "_meta nested too deep to read: refused, no exception");
   // Nobody else notices: other metadata, and the key's name as plain content.
   for (const [what, args, meta] of [
     ["_meta: null", CSV, null],
     ["_meta as unrelated text", CSV, "x"],
+    ["_meta with another vendor's key as text", CSV, '{"x/max-charge":"1"}'],
+    ["_meta.toolsnap about something else", CSV, { toolsnap: { trace: "max" } }],
     ["other keys in _meta", CSV, { progressToken: 1, "toolsnap/other": "1", "x/max-charge": "1" }],
     ["the key as the value of an argument", { ...CSV, note: 'toolsnap/max-charge "1"' }, undefined],
   ] as const) {
@@ -362,6 +371,8 @@ console.log("\nthe other rails keep their own signed maximum");
   assert(payment(low)?.success === true && balance(addr) === START - 2 * p && !("max_charge_micro_usdc" in payment(low)), "prepaid with a valid maximum below the price: the signed one rules, and no echo pretends otherwise", low);
   const adm = await rpc("anon", "tools/call", { name: "csv_query_xl", arguments: CSV, _meta: { [MAX_CHARGE_META_KEY]: "1" } }, { "x-admin-key": "admin-test" });
   assert(!adm.result?.isError && /"a"/.test(text(adm)) && balance() === START, "admin with a maximum below the price: runs, charges nobody", adm);
+  const admBad = await rpc("anon", "tools/call", { name: "csv_query_xl", arguments: CSV, _meta: { [MAX_CHARGE_META_KEY]: "0.10" } }, { "x-admin-key": "admin-test" });
+  assert(payment(admBad)?.error === "invalid_max_charge", "admin with a malformed maximum: refused too", admBad);
   await reset();
   const quote = await call("anon", "csv_query_xl", CSV, "1");
   assert(!!(quote.error?.code === 402 || quote.result?.structuredContent?.x402Version) && untouched(), "no account and no signature: the usual payment notice, nothing charged", quote);
@@ -386,6 +397,7 @@ console.log("\nrefusals without an account: no alert and no flood of rows");
   for (let i = 0; i < 5; i++) assert(payment(await call("anon", "csv_query_xl", CSV, "0.10"))?.error === "invalid_max_charge", "over the logging budget: still refused");
   await Promise.allSettled(pending);
   assert(events().length === 0, "over the logging budget: no rows", events());
+  assert(/^maxcharge:/.test(abuseKeys.at(-1) ?? ""), "the budget is its own, not the one of unpaid 402s", abuseKeys.at(-1));
   await call("api_key", "csv_query_xl", CSV, "0.10");
   await Promise.allSettled(pending);
   assert(events().length === 1, "with an account it is always logged");
@@ -398,6 +410,10 @@ console.log("\nrefusals without an account: no alert and no flood of rows");
   const many = (detail: string) => ["a", "b", "c"].flatMap((x) => Array.from({ length: 10 }, () => row(x, detail)));
   assert(findBrokenTools(many("`url` must be a string")).length === 1, "control: 30 argument errors from 3 callers read as a broken tool");
   assert(findBrokenTools(many(INVALID_MAX_CHARGE_DETAIL)).length === 0, "30 refused maximums from 3 callers do not");
+  // They do not turn their senders into catalog sweepers either, which would hide real errors.
+  const other = (payer: string, tool_name: string) => ({ ...row(payer, INVALID_MAX_CHARGE_DETAIL), tool_name });
+  const noise = ["a", "b", "c"].flatMap((x) => ["t1", "t2", "t3", "t4", "t5", "t6"].map((t) => other(x, t)));
+  assert(findBrokenTools([...many("`url` must be a string"), ...noise]).length === 1, "real errors from the same callers still read as a broken tool");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nAll passed");

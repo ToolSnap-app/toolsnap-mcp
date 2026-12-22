@@ -882,9 +882,9 @@ export async function dispatch(
       // -----------------------------------------------------------------------
       const maxCharge = readMaxCharge(request);
       if (maxCharge.kind === "invalid") {
-        // Without an account, logged within the same budget as an unpaid 402:
+        // Without an account, logged within a budget like the unpaid 402's:
         // anyone can send it, and the answer is the same every time.
-        if (fiatIdentity || (await checkAbuseRateLimit(env, `402:${clientIp}`))) {
+        if (fiatIdentity || (await checkAbuseRateLimit(env, `maxcharge:${clientIp}`))) {
           log({
             toolName,
             // With an account, the type of its other refusals; without one, a

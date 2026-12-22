@@ -84,6 +84,12 @@ const PRICING_DATA = {
           "This signature is NOT a token transfer authorisation (no verifyingContract, ToolSnap-specific domain). Signing it cannot move on-chain funds — it only authorises debiting your own prepaid balance on this server.",
       },
     },
+    // API key / OAuth: same balance price; the client may bound each call.
+    account: {
+      how_to_spend: "Call a paid tool with an API key or an OAuth token: the account is debited at prepaid_price_usdc. A failed call is refunded. If the same call also carries a prepaid wallet authorization, the account pays and the authorization is not used.",
+      max_charge:
+        'Optional limit per call, set by the MCP client in tools/call: params._meta["toolsnap/max-charge"] (beside arguments, never inside them), a string with a whole number of micro-USDC ("100000" is 0.10 USDC). If the price for your arguments is higher, the call is refused before anything runs or is charged. A malformed or misplaced one is refused, never ignored. The response echoes the maximum applied as max_charge_micro_usdc.',
+    },
   },
   tools: [
     {
@@ -232,13 +238,18 @@ export const pricingTool: McpTool = {
   run() {
     return JSON.stringify(PRICING_DATA, null, 2);
   },
+  // The same menu as /.well-known/pricing.json: a client that bounds what it
+  // spends takes a tool missing from the list for a free one (PR #205).
+  async runWithEnv(_args, env) {
+    return JSON.stringify(pricingData(env), null, 2);
+  },
 };
 
 export { PRICING_DATA };
 
 /**
- * Fase 4 — the AI document tools, added to /.well-known/pricing.json only
- * while AI_TOOLS_ENABLED is on. Balance-only (review of PR #180, decisions 2
+ * Fase 4 — the AI document tools, added to the menu (`pricing` and
+ * /.well-known/pricing.json) only while AI_TOOLS_ENABLED is on. Balance-only (review of PR #180, decisions 2
  * and 8): no per-call x402, so they are not in /.well-known/x402.
  */
 const AI_PRICING_ENTRIES = ["doc_find", "doc_ask", "doc_extract"].map((name) => ({

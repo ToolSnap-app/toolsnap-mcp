@@ -3,6 +3,7 @@ import { tools, listTools } from "./tools/index.js";
 import { aiToolsEnabled, AI_TOOL_NAMES, aiJudge, resolveAiText, AI_SKILL_LOCAL, AI_SKILL_PRIVACY } from "./ai/config.js";
 
 import { requiresPayment, getToolPrice, firstCallFreeEligible, DYNAMIC_PRICERS } from "./x402/middleware.js";
+import { MAX_CHARGE_META_KEY } from "./x402/max-charge.js";
 import { pricingData } from "./tools/pricing.js";
 import { getDashboardData } from "./analytics/queries.js";
 import { PANEL_HTML } from "./analytics/panel.js";
@@ -590,6 +591,7 @@ const handler = {
             checkout: "/checkout",
             method: "Card via Polar, no crypto — returns an API key",
             usage: "Authorization: Bearer <key> header, or /mcp/<key> URL for clients without custom headers",
+            max_charge_meta_key: MAX_CHARGE_META_KEY,
             non_refundable: true,
           },
         },

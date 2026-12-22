@@ -49,6 +49,7 @@ import { reserveCallNonce, releaseCallNonce, resolveCallNonce, recordAcceptedTx,
 import { confirmAuthorizationPaid } from "../x402/onchain.js";
 import { maybeCheckRelayerBalance } from "../alerts/relayer-balance.js";
 import type { SettlementResult } from "../x402/middleware.js";
+import { INVALID_MAX_CHARGE_DETAIL, MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY, readMaxCharge } from "../x402/max-charge.js";
 
 /**
  * Fase 13.1b — attach payer/rail info to video_generate's args (under a
@@ -696,7 +697,7 @@ export async function dispatch(
 
       return successResponse(id, {
         protocolVersion,
-        capabilities: { tools: { listChanged: true } },
+        capabilities: { tools: { listChanged: true }, experimental: { [MAX_CHARGE_META_KEY]: MAX_CHARGE_CAPABILITY } },
         serverInfo: { name: "toolsnap-mcp", version: "0.1.0" },
         instructions: buildServerInstructions(env),
       });
@@ -873,6 +874,37 @@ export async function dispatch(
         : oauthIdentity
         ? { accountId: oauthIdentity.accountId, payerLabel: `oauth:${oauthIdentity.tokenId}`, source: "oauth" }
         : null;
+
+      // -----------------------------------------------------------------------
+      // Maximum charge sent by the client (x402/max-charge.ts). A malformed one
+      // is refused here, for any tool and any rail, before anything runs: the
+      // caller believes it has a limit. A valid one is enforced in PATH A.5.
+      // -----------------------------------------------------------------------
+      const maxCharge = readMaxCharge(request);
+      if (maxCharge.kind === "invalid") {
+        // Without an account, logged within a budget like the unpaid 402's:
+        // anyone can send it, and the answer is the same every time.
+        if (fiatIdentity || (await checkAbuseRateLimit(env, `maxcharge:${clientIp}`))) {
+          log({
+            toolName,
+            // With an account, the type of its other refusals; without one, a
+            // caller mistake (error-classification.ts) that findBrokenTools
+            // leaves out (alerts/health.ts): the tool never ran.
+            paymentType: fiatIdentity ? (fiatIdentity.source === "oauth" ? "oauth_rejected" : "api_key_rejected") : "tool_error",
+            payer: fiatIdentity?.payerLabel ?? anonPayer,
+            revenueUsdc: 0,
+            latencyMs: 0,
+            detail: INVALID_MAX_CHARGE_DETAIL,
+            client: clientUA,
+            internal: isInternal,
+          });
+        }
+        return successResponse(id, {
+          content: [{ type: "text", text: maxCharge.message }],
+          isError: true,
+          _meta: { [MCP_PAYMENT_RESPONSE_META_KEY]: { success: false, error: "invalid_max_charge" } },
+        });
+      }
 
       // -----------------------------------------------------------------------
       // Account tools (env-aware: payments + D1 ledger) — handled here, not
@@ -1069,6 +1101,43 @@ export async function dispatch(
           const payerLabel = fiatIdentity.payerLabel;
           const isOAuth = fiatIdentity.source === "oauth";
           const prepaidPriceMicro = price.prepaidMicro;
+
+          // The client's maximum, against the exact amount debited below.
+          // Nothing shared is read, so parallel calls cannot get past it.
+          if (maxCharge.kind === "ok" && prepaidPriceMicro > maxCharge.micro) {
+            log({
+              toolName,
+              paymentType: isOAuth ? "oauth_rejected" : "api_key_rejected",
+              payer: payerLabel,
+              revenueUsdc: 0,
+              latencyMs: Date.now() - t0,
+              detail: `max_charge_exceeded: price ${price.prepaidStr} USDC, max ${microToUsdc(maxCharge.micro)}`,
+              client: clientUA,
+              internal: isInternal,
+            });
+            return successResponse(id, {
+              content: [
+                {
+                  type: "text",
+                  text: `Not run: ${toolName} costs ${microToUsdc(prepaidPriceMicro)} USDC for these arguments, above the maximum of ${microToUsdc(maxCharge.micro)} USDC sent with this call. Nothing was run or charged.`,
+                },
+              ],
+              isError: true,
+              _meta: {
+                [MCP_PAYMENT_RESPONSE_META_KEY]: {
+                  success: false,
+                  ...(isOAuth ? { oauth: true } : { api_key: true }),
+                  error: "max_charge_exceeded",
+                  price_usdc: price.prepaidStr,
+                  price_micro_usdc: prepaidPriceMicro.toString(),
+                  max_charge_micro_usdc: maxCharge.micro.toString(),
+                },
+              },
+            });
+          }
+          /** Tells the client which maximum was applied to this call, if it sent one. */
+          const appliedMax = maxCharge.kind === "ok" ? { max_charge_micro_usdc: maxCharge.micro.toString() } : {};
+
           const spendNonce = crypto.randomUUID();
           const debit = await debitBalance(
             env.PREPAID_DB,
@@ -1139,6 +1208,7 @@ export async function dispatch(
                   ...(isOAuth ? { oauth: true } : { api_key: true }),
                   refunded: true,
                   balance_usdc: microToUsdc(bal),
+                  ...appliedMax,
                 },
               },
             });
@@ -1164,6 +1234,7 @@ export async function dispatch(
                 charged_usdc: price.prepaidStr,
                 balance_usdc: microToUsdc(debit.balanceAfter!),
                 balance_micro_usdc: debit.balanceAfter!.toString(),
+                ...appliedMax,
               },
             },
           });

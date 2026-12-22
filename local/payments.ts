@@ -44,8 +44,8 @@ export interface PaymentConfig {
   walletModule: string;
   /** The server's price list: balance price (micro-USDC) of each paid tool, and the free tools. */
   listPrices(): Promise<PriceList>;
-  /** Whether the server enforces a maximum charge sent with an API key call. Rejects if it cannot be reached. */
-  enforcesMaxCharge(): Promise<boolean>;
+  /** Whether the server enforces a maximum charge sent with an API key call, as it said at most `maxAgeMs` ago. Rejects if it cannot be reached. */
+  enforcesMaxCharge(maxAgeMs?: number): Promise<boolean>;
   log(msg: string): void;
 }
 
@@ -107,6 +107,15 @@ export const DYNAMIC_PRICE_TOOLS: ReadonlySet<string> = new Set(["image_generate
 /** The most the server accepts as a maximum (15 digits); a per-call limit above it is sent as this. */
 const MAX_SENDABLE = 999_999_999_999_999n;
 
+/** Before a call priced by its arguments, the server's announcement is read again if it is older than this. */
+export const ANNOUNCEMENT_MAX_AGE_MS = 5 * 60_000;
+
+/** JSON-RPC errors that say the call never ran: a bad message, an unknown method, bad parameters, or a companion too old. */
+const NOT_RUN = new Set([-32700, -32600, -32601, -32602]);
+const neverRan = (e: NonNullable<RpcResponse["error"]>) => NOT_RUN.has(e.code) || (e.data as { code?: unknown } | undefined)?.code === "client_too_old";
+
+const mayBeCharged = (micro: bigint) => `The server may have run and charged this call, so its ${microToUsdc(micro)} USDC stay counted in this session's limit until the companion restarts.`;
+
 const refusal = (text: string): RpcResponse => ({ result: { content: [{ type: "text", text }], isError: true } });
 
 export class Payer {
@@ -115,6 +124,8 @@ export class Payer {
   private deposited = false;
   /** The server charged a call without confirming its maximum: it is no longer trusted to enforce one. */
   private maxChargeUnconfirmed = false;
+  /** Tools whose price came from an answer of the server, not from its list. */
+  private learned = new Set<string>();
   /** Spent (or authorized) this session, micro-USDC. */
   spentMicro = 0n;
 
@@ -151,6 +162,17 @@ export class Payer {
     const list = await this.prices;
     if (!list) return null;
     return list.paid.get(tool) ?? 0n;
+  }
+
+  /** Takes the price the server gave for a tool over the one in its list; with none, the list is read again. */
+  private async learn(tool: string, price: bigint | null): Promise<void> {
+    const list = await this.prices;
+    if (price === null || !list) {
+      this.prices = null;
+      return;
+    }
+    list.paid.set(tool, price);
+    this.learned.add(tool);
   }
 
   /** Loads the wallet module only if a key exists. Never twice, never with an API key. */
@@ -195,21 +217,27 @@ export class Payer {
       if (price === null && !dynamic) known = false;
       const toReserve = price ?? this.cfg.maxPriceMicro;
       if (this.cfg.apiKey) {
-        const enforced = await this.cfg.enforcesMaxCharge();
+        const enforced = await this.cfg.enforcesMaxCharge(dynamic ? ANNOUNCEMENT_MAX_AGE_MS : undefined);
         if (enforced && !this.maxChargeUnconfirmed) {
-          // What is reserved; for a tool the list calls free, the per-call limit.
-          max = toReserve > 0n ? toReserve : this.cfg.maxPriceMicro;
-          if (max > MAX_SENDABLE) max = MAX_SENDABLE;
+          // Never more than what is reserved. For a tool the list does not
+          // price that is 0: if it charges after all, the server refuses it
+          // and says the price, and the next call reserves it (PR #205).
+          max = toReserve > MAX_SENDABLE ? MAX_SENDABLE : toReserve;
         } else if (dynamic) {
           return refusal(
             `Not run: ${tool} is priced by its arguments, and this server does not confirm that it holds a call to a maximum sent with an API key, so the companion cannot hold one call to TOOLSNAP_MAX_PRICE_USDC. ` +
-              `Use it with a prepaid wallet balance (TOOLSNAP_PREPAID=1, where each call carries a maximum), or connect to ToolSnap's server directly. Nothing was sent.`,
+              `Use it with a prepaid wallet balance (TOOLSNAP_PREPAID=1, where each call carries a maximum), or connect to ToolSnap's server directly. ${this.maxChargeUnconfirmed ? "Restart the companion to try again" : "The server is asked again every few minutes"}. Nothing was sent.`,
           );
         }
       }
       if (toReserve > 0n) {
         const why = this.overCap(toReserve, tool, dynamic ? "dynamic" : known ? "known" : "unknown");
-        if (why) return refusal(why);
+        if (why) {
+          // Over the per-call limit at a price learned from an answer: it may
+          // have come down since, so the list is read again for the next call.
+          if (toReserve > this.cfg.maxPriceMicro && this.learned.delete(tool)) this.prices = null;
+          return refusal(why);
+        }
         this.spentMicro += toReserve; // no await between the check and this line
         reserved = toReserve;
       }
@@ -232,12 +260,19 @@ export class Payer {
       }
       // Timeout, cut connection, unreadable answer: the server may have run
       // the call and charged it, so its reservation stays counted.
-      throw new Error(`${err instanceof Error ? err.message : String(err)}. The server may have run and charged this call, so its ${microToUsdc(reserved)} USDC stay counted in this session's limit.`);
+      throw new Error(`${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${mayBeCharged(reserved)}`);
     }
     const pr = paymentRequired(resp);
     if (!pr) {
+      if (resp.error && reserved > 0n && reportedCharge(resp) === null && !neverRan(resp.error)) {
+        // An error of the server itself (its database, say), which may come after the charge.
+        return { ...resp, error: { ...resp.error, message: `${String(resp.error.message).replace(/\.$/, "")}. ${mayBeCharged(reserved)}` } };
+      }
       // Silent about the charge: a known price, or the maximum a dynamic call carried, stays counted.
       this.settle(resp, reserved, known);
+      // Charged more than reserved (a server that enforces no maximum): from now on, that is its price.
+      const charged = reportedCharge(resp) ?? 0n;
+      if (!dynamic && known && charged > reserved) await this.learn(tool, charged);
       return max === null ? resp : this.afterMax(resp, max, tool);
     }
     // Asked to pay: nothing was charged on the balance.
@@ -279,13 +314,10 @@ export class Payer {
     if (max >= this.cfg.maxPriceMicro || max === MAX_SENDABLE) {
       return note(resp, `That maximum is the companion's per-call limit, TOOLSNAP_MAX_PRICE_USDC=${microToUsdc(this.cfg.maxPriceMicro)}. Raise it in the companion's environment to allow this call.`);
     }
-    // The maximum was the list price and the server now asks for more. The new
-    // price is taken for the next call, where both limits apply to it.
-    const now = typeof p.price_micro_usdc === "string" && /^[0-9]{1,15}$/.test(p.price_micro_usdc) ? BigInt(p.price_micro_usdc) : null;
-    const list = await this.prices;
-    if (now === null || !list) this.prices = null;
-    else list.paid.set(tool, now);
-    return note(resp, `That maximum was the price of ${tool} when the companion read the price list; it has changed. Call it again to accept the new price, if it is within TOOLSNAP_MAX_PRICE_USDC=${microToUsdc(this.cfg.maxPriceMicro)}.`);
+    // The maximum was the list price and the server asks for more. Its price is
+    // taken for the next call, where both limits apply to it.
+    await this.learn(tool, typeof p.price_micro_usdc === "string" && /^[0-9]{1,15}$/.test(p.price_micro_usdc) ? BigInt(p.price_micro_usdc) : null);
+    return note(resp, `That maximum was the price of ${tool} in the list the companion read${max === 0n ? " (it did not say that it is paid)" : ""}. Call it again to accept the server's price, if it is within TOOLSNAP_MAX_PRICE_USDC=${microToUsdc(this.cfg.maxPriceMicro)}.`);
   }
 
   /** Replaces the reservation by what the server reports it charged; if it says nothing, a known price stays and an unknown one is released. */

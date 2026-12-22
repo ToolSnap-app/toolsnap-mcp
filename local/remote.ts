@@ -109,6 +109,9 @@ export class Remote {
   private toolsCache: Promise<unknown[]> | null = null;
   /** The server of the current session said it enforces a maximum sent by the client (src/x402/max-charge.ts). */
   private maxCharge = false;
+  /** When it said so, and the re-reading of it under way. */
+  private announcedAt = 0;
+  private rereading: Promise<void> | null = null;
 
   constructor(private opts: RemoteOptions) {
     this.url = opts.url;
@@ -153,7 +156,10 @@ export class Remote {
       const message = `Could not reach ToolSnap at ${new URL(this.url).origin}: ${why}`;
       throw neverConnected(err) ? new NotDelivered(message) : new Error(message);
     }
-    if (res.status >= 300 && res.status < 400) throw new Error(`Could not reach ToolSnap at ${new URL(this.url).origin}: it answered with a redirect, which is not followed`);
+    // Refused at the door (a rate limit, a firewall, a body too large) without
+    // reaching the tools, which always answer in JSON-RPC. 408 and 5xx say nothing.
+    const Refused = res.status >= 400 && res.status < 500 && res.status !== 408 ? NotDelivered : Error;
+    if (res.status >= 300 && res.status < 400) throw new NotDelivered(`Could not reach ToolSnap at ${new URL(this.url).origin}: it answered with a redirect, which is not followed`);
     if (hadSession && res.status === 404) throw new SessionLost("session lost");
     const sid = res.headers.get("mcp-session-id");
     if (sid) this.sessionId = sid;
@@ -161,14 +167,14 @@ export class Remote {
     const body = await res.text();
     if (!body.trim()) {
       if (res.ok) return null;
-      throw new Error(`ToolSnap answered HTTP ${res.status} with no body.`);
+      throw new Refused(`ToolSnap answered HTTP ${res.status} with no body.`);
     }
     const json = (res.headers.get("content-type") ?? "").includes("text/event-stream") ? lastSseData(body) : body;
     let parsed: RpcResponse;
     try {
       parsed = JSON.parse(json) as RpcResponse;
     } catch {
-      throw new Error(`ToolSnap answered HTTP ${res.status} with something that is not JSON-RPC.`);
+      throw new Refused(`ToolSnap answered HTTP ${res.status} with something that is not JSON-RPC.`);
     }
     if (hadSession && parsed.error && /session/i.test(parsed.error.message) && /not found|unknown|expired/i.test(parsed.error.message)) throw new SessionLost("session lost");
     return parsed;
@@ -222,9 +228,24 @@ export class Remote {
     }
   }
 
-  /** Whether the server announced, in this session's handshake, that it enforces a maximum charge on the account rail. Rejects if it cannot be reached. */
-  async enforcesMaxCharge(): Promise<boolean> {
+  /**
+   * Whether the server announced, in its handshake, that it enforces a maximum
+   * charge on the account rail. Rejects if it cannot be reached. An answer
+   * older than `maxAgeMs` is asked for again, with a new session: the server
+   * does not end the sessions when its version changes.
+   */
+  async enforcesMaxCharge(maxAgeMs = Infinity): Promise<boolean> {
     await this.handshake();
+    if (this.rereading || Date.now() - this.announcedAt > maxAgeMs) {
+      this.rereading ??= (async () => {
+        this.init = null;
+        this.sessionId = null;
+        await this.handshake();
+      })().finally(() => {
+        this.rereading = null;
+      });
+      await this.rereading;
+    }
     return this.maxCharge;
   }
 
@@ -244,6 +265,7 @@ export class Remote {
         const caps = r.result?.capabilities as { experimental?: Record<string, { version?: unknown; unit?: unknown } | undefined> } | undefined;
         const announced = caps?.experimental?.[MAX_CHARGE_META_KEY];
         this.maxCharge = announced?.version === MAX_CHARGE_CAPABILITY.version && announced.unit === MAX_CHARGE_CAPABILITY.unit;
+        this.announcedAt = Date.now();
         await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, this.startupMs);
       })();
       // A failed handshake is retried on the next call, from scratch: a

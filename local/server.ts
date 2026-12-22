@@ -386,7 +386,8 @@ export function createServer(opts: ServerOptions) {
         const args = (params.arguments ?? {}) as Record<string, unknown>;
         // The server's own per-call maximum, sent by the client: only `name`
         // and `arguments` are forwarded, so it is refused, never dropped.
-        if (readMaxCharge(msg).kind !== "absent") {
+        // Offline nothing can be charged, so there it changes nothing.
+        if (!offline && readMaxCharge(msg).kind !== "absent") {
           opts.send(
             reply(id, {
               isError: true,

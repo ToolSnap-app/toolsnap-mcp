@@ -125,31 +125,36 @@ Limits, with the API key and with the wallet alike:
   refused here, before anything is sent.
 - `TOOLSNAP_MAX_SESSION_USDC` (default 1.00): once a session has spent that,
   paid calls are refused here until you raise it or restart the companion.
-  With an API key, each call first reserves its list price (from the server's
-  free `pricing` tool) against this limit, before anything is sent, so calls
-  made at once cannot pass it together; the reservation is then replaced by
-  what the server reports it charged, and given back whole when the server
-  answers that it charged nothing, or was never reached. When a call was sent
-  and no answer came back (a timeout, a cut connection), the server may have
-  charged it, so its reservation stays counted until you restart the
-  companion. The list names the
-  paid tools: a tool it does not name is free and reserves nothing. Only while
-  the list cannot be read does every call reserve the per-call limit.
+  Paying from a balance (an API key, or a prepaid wallet balance), each call
+  first reserves its list price (from the server's free `pricing` tool)
+  against this limit, before anything is sent, so calls made at once cannot
+  pass it together. The reservation is then replaced by what the server
+  reports it charged, and given back whole when the server answers that it
+  charged nothing, or never got the call. When a call was sent and the answer
+  does not say whether it was charged (a timeout, a cut connection, an error
+  of the server itself), the reservation stays counted until you restart the
+  companion. A tool the list does not price reserves nothing; if the server
+  charges it after all, its price is reserved from the next call on. While
+  the list cannot be read, every call reserves the per-call limit.
 - With an API key, each call also carries the most the server may charge for
-  it (`_meta["toolsnap/max-charge"]`): what the call reserved. The server
-  refuses a call that costs more before it runs or charges anything. The
-  companion sends it only to a server that announces that it enforces it.
-  The companion does not take that key from its own client: a call that
-  carries it is refused, and the two limits above are the ones to set.
+  it (`_meta["toolsnap/max-charge"]`): exactly what the call reserved, so 0
+  for a tool the list does not price. The server refuses a call that costs
+  more before it runs or charges anything. The companion sends it only to a
+  server that announces that it enforces it; with an older server, the price
+  list is all there is to go by. The companion does not take that key from its
+  own client: a call that carries it is refused (except with `--offline`), and
+  the two limits above are the ones to set.
 - The media tools priced by their arguments (`image_generate`,
   `image_upscale`, `audio_transcribe`, `text_to_speech`, `video_generate`)
   reserve, and carry as their maximum, the per-call limit: their list price is
   only a default quote. This holds with an API key and with a prepaid wallet
   balance (`TOOLSNAP_PREPAID=1`). With an API key they are refused here if the
-  server does not announce that it enforces the maximum, and, until a restart,
-  if it ever charges a call without confirming it. `video_generate` with
-  `kling-pro` costs more than the default 0.10: raise
-  `TOOLSNAP_MAX_PRICE_USDC` (and the session limit) to use it.
+  server does not announce that it enforces the maximum (it is asked again
+  every five minutes) and, until a restart, if it ever charges a call without
+  confirming it. Some calls cost more than the default 0.10, such as
+  `video_generate` with `kling-pro`, a long `text_to_speech` or several images
+  at once: the answer says the price, and raising `TOOLSNAP_MAX_PRICE_USDC`
+  (and the session limit) allows them.
 
 ToolSnap's credential files are never read by the tools, with any option
 (`--allow-hidden` included): `~/.toolsnap/` and `~/.config/toolsnap/`. A

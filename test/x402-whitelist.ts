@@ -90,11 +90,11 @@ function makeEnv(whitelist: string, extra: Record<string, unknown> = {}): { env:
 }
 const ctx = { waitUntil: () => {}, passThroughOnException() {} } as unknown as ExecutionContext;
 
-type AuthOpts = { to?: Address; value?: bigint; validAfter?: bigint; validBefore?: bigint; account?: PrivateKeyAccount };
+type AuthOpts = { to?: Address; value?: bigint; validAfter?: bigint; validBefore?: bigint; account?: PrivateKeyAccount; nonce?: Hex };
 async function signed(o: AuthOpts = {}): Promise<Record<string, any>> {
   const now = BigInt(Math.floor(Date.now() / 1000));
   const account = o.account ?? owner;
-  const nonce = ("0x" + Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString("hex")) as Hex;
+  const nonce = o.nonce ?? ("0x" + Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString("hex")) as Hex;
   const authorization = {
     from: account.address,
     to: getAddress(o.to ?? PAY_TO),
@@ -154,6 +154,9 @@ console.log("U. isWhitelistedPayer refuses what it used to accept");
   const badNonce = await signed();
   badNonce.payload.authorization.nonce = "0x1234";
   assert((await isWhitelistedPayer(badNonce, wl, PAY_TO)) === null, "malformed nonce: refused");
+  const cutNonce = await signed({ nonce: `0x${"ab".repeat(31)}a0` });
+  cutNonce.payload.authorization.nonce = cutNonce.payload.authorization.nonce.slice(0, -1); // the signature still matches
+  assert((await isWhitelistedPayer(cutNonce, wl, PAY_TO)) === null, "nonce without its final 0: refused");
   const good = await signed();
   const ok = await isWhitelistedPayer(good, wl.map((a) => a.toUpperCase().replace("0X", "0x")), PAY_TO.toLowerCase());
   assert(ok?.payer === owner.address.toLowerCase() && ok?.nonce === String(good.payload.authorization.nonce).toLowerCase(), "fresh, to us, signed by the listed wallet: accepted (case-insensitive), with its nonce");

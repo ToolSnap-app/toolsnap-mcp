@@ -425,9 +425,9 @@ function reset(mode: SettleMode = "chain") {
   rawTxSent = 0;
 }
 
-async function signedPayload(value: bigint, account: PrivateKeyAccount = privateKeyToAccount(generatePrivateKey()), validFor = 300): Promise<Record<string, any>> {
+const randomNonce = () => ("0x" + Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString("hex")) as Hex;
+async function signedPayload(value: bigint, account: PrivateKeyAccount = privateKeyToAccount(generatePrivateKey()), validFor = 300, nonce: Hex = randomNonce()): Promise<Record<string, any>> {
   const now = Math.floor(Date.now() / 1000);
-  const nonce = ("0x" + Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString("hex")) as Hex;
   const authorization = { from: account.address, to: getAddress(PAY_TO), value, validAfter: BigInt(now - 60), validBefore: BigInt(now + validFor), nonce };
   const signature = await account.signTypedData({
     domain: { name: USDC_EIP712_NAME, version: USDC_EIP712_VERSION, chainId: 8453, verifyingContract: USDC_ADDRESS },
@@ -536,6 +536,51 @@ console.log("A4. Same authorization with the nonce and the payer in different ca
   q.payload.authorization.from = q.payload.authorization.from.toLowerCase();
   await Promise.all([p, q, p, q].map((x) => queryCall(h.env, x)));
   assert(dataFetches === 1 && cdpSettleOk === 1, "one row, one execution", `ran ${dataFetches}`);
+}
+
+console.log("A4b. Same authorization with the nonce written without its final 0");
+{
+  // The missing character is padded back when hashing, so both spellings carry
+  // a valid signature and are one nonce on-chain, but two different rows in D1.
+  const pair = async (value: bigint) => {
+    const full = await signedPayload(value, undefined, 300, (randomNonce().slice(0, 65) + "0") as Hex);
+    const cut = JSON.parse(JSON.stringify(full));
+    cut.payload.authorization.nonce = cut.payload.authorization.nonce.slice(0, 65);
+    return { full, cut };
+  };
+  const rejected = (r: Record<string, any>) => isPaymentRequired(r) && /Invalid nonce/.test(JSON.stringify(r.result.structuredContent));
+  for (const settler of ["relayer", "cdp"] as const) {
+    reset();
+    const h = makeHarness({ settler });
+    const { full, cut } = await pair(QUERY_PRICE);
+    const [a, b] = await Promise.all([queryCall(h.env, cut), queryCall(h.env, full)]);
+    assert(dataFetches === 1, `${settler}: both at once, the tool runs once`, `ran ${dataFetches} times`);
+    assert(rejected(a) && hasData(b) && meta(b)?.success === true, `${settler}: the short one is refused, the exact one is paid and delivered`, text(a).slice(0, 160));
+    assert(h.d1.sqlite.prepare("SELECT nonce FROM x402_call_nonces").all().length === 1, `${settler}: one row`);
+  }
+
+  reset();
+  let h = makeHarness({ settler: "relayer" });
+  let { full, cut } = await pair(QUERY_PRICE);
+  const viaTool = await call(h.env, TOOL, QUERY_ARGS, cut, true);
+  const viaHttp = await handleX402HttpTool(
+    new Request(`https://mcp.toolsnap.app/x402/tools/${TOOL}`, {
+      method: "POST",
+      headers: { "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(cut)).toString("base64"), "content-type": "application/json" },
+      body: JSON.stringify(QUERY_ARGS),
+    }),
+    h.env,
+    ctx
+  );
+  assert(rejected(viaTool) && viaHttp.status === 402 && dataFetches === 0 && rawTxSent === 0, "refused through use_tool and the HTTP door too, nothing runs", `status ${viaHttp.status}, ran ${dataFetches}`);
+  assert(hasData(await queryCall(h.env, full)), "and the authorization is still good for its exact nonce");
+
+  reset();
+  h = makeHarness({ settler: "relayer" });
+  ({ full, cut } = await pair(500_000n));
+  const deposits = await Promise.all([cut, full].map((p) => call(h.env, "account_deposit", {}, p)));
+  const balance = Number((h.d1.sqlite.prepare("SELECT COALESCE(SUM(balance_micro), 0) AS n FROM balances").get() as { n: number }).n);
+  assert(/Invalid nonce/.test(String(deposits[0].error?.message)) && balance === 500_000 && rawTxSent === 1, "two deposits at once: one transaction, credited once", `sent ${rawTxSent}, balance ${balance}`);
 }
 
 console.log("A5. Five different authorizations from one wallet in parallel");

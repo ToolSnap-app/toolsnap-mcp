@@ -136,14 +136,35 @@ const NOT_RUN = new Set([-32700, -32600, -32601, -32602]);
 const neverRan = (e: NonNullable<RpcResponse["error"]>) => NOT_RUN.has(e.code) || (e.data as { code?: unknown } | undefined)?.code === "client_too_old";
 
 const staysCounted = (micro: bigint) => `${microToUsdc(micro)} USDC stay counted in this session's limit until the companion restarts.`;
-const mayBeCharged = (micro: bigint) => `The server may have run and charged this call, so its ${staysCounted(micro)}`;
+const mayBeCharged = (micro: bigint) => (micro > 0n ? `The server may have run and charged this call, so its ${staysCounted(micro)}` : "The server may have run and charged this call.");
+
+/** About a deposit nobody confirmed: a balance of 0 does not prove that it was not paid. */
+const checkFirst = (address: string | undefined) => `The money may have left the wallet even if account_balance does not show it. Before you deposit again or restart the companion, look at the USDC transfers of ${address ?? "the wallet"} on Base.`;
+
+/** A call that was sent, and what it holds of the session limit. */
+interface Sent {
+  tool: string;
+  /** Its price, or the per-call limit: the most it may cost. */
+  reserved: bigint;
+  /** Its price was read (or it is priced by its arguments and carries a maximum). */
+  known: boolean;
+  dynamic: boolean;
+  /** With an API key: the maximum the server is asked to enforce, or null if it does not. */
+  max: bigint | null;
+  /** A deposit made for this call and already counted: only what the call costs above it counts too. */
+  deposit: bigint;
+}
+const counts = (c: Sent, micro: bigint) => (micro > c.deposit ? micro - c.deposit : 0n);
 
 const refusal = (text: string): RpcResponse => ({ result: { content: [{ type: "text", text }], isError: true } });
 
 export class Payer {
   private wallet: Promise<Wallet | null> | null = null;
   private prices: Promise<PriceList | null> | null = null;
-  private deposited = false;
+  /** The one automatic deposit of the run. "unconfirmed": signed, and ToolSnap did not say that it was credited. */
+  private autoDeposit: "none" | "under way" | "unconfirmed" | "made" = "none";
+  /** What ToolSnap answered to a deposit it did not confirm (it may carry the transaction), as ": text", or nothing. */
+  private depositFailure = "";
   /** The server charged a call without confirming its maximum: it is no longer trusted to enforce one. */
   private maxChargeUnconfirmed = false;
   /** Tools whose price came from an answer of the server, not from its list. */
@@ -273,44 +294,16 @@ export class Payer {
       const w = await this.getWallet();
       if (w) meta = { "x402/prepaid-spend": await w.signSpend(tool, reserved) };
     }
-    let resp: RpcResponse;
-    try {
-      resp = await send(meta);
-    } catch (err) {
-      if (reserved === 0n) throw err;
-      if (err instanceof NotDelivered) {
-        this.spentMicro -= reserved;
-        throw err;
-      }
-      // Timeout, cut connection, unreadable answer: the server may have run
-      // the call and charged it, so its reservation stays counted.
-      throw new Error(`${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${mayBeCharged(reserved)}`);
-    }
-    const charge = reportedCharge(resp);
-    const pr = paymentRequired(resp);
-    // An answer that asks for payment and also reports a charge, or that it cannot tell, is not paid again.
-    if (!pr || charge === "unknown" || (charge ?? 0n) > 0n) {
-      if (resp.error && reserved > 0n && (charge === "unknown" || (charge === null && !neverRan(resp.error)))) {
-        // An error of the server itself (its database, say), which may come after the charge.
-        // One that says "unknown" explains itself; only the session's limit is left to tell.
-        const why = charge === null ? mayBeCharged(reserved) : `Its ${staysCounted(reserved)}`;
-        return { ...resp, error: { ...resp.error, message: `${String(resp.error.message).replace(/\.$/, "")}. ${why}` } };
-      }
-      // Silent about the charge: a known price, or the maximum a dynamic call carried, stays counted.
-      const counted = this.settle(resp, charge, reserved, known);
-      // Charged more than reserved (a server that enforces no maximum): from now on, that is its price.
-      if (!dynamic && known && typeof charge === "bigint" && charge > reserved) await this.learn(tool, charge);
-      const answer = max === null ? resp : await this.afterMax(resp, charge, max, tool);
-      // Failed and still charged: a refund that comes later is not seen here.
-      return resp.result?.isError && counted > 0n ? note(answer, `Even if it is refunded later, its ${staysCounted(counted)}`) : answer;
-    }
+    const c: Sent = { tool, reserved, known, dynamic, max, deposit: 0n };
+    const { resp, asked: pr } = await this.run(send, meta, c);
+    if (!pr) return resp;
     // Asked to pay: nothing was charged on the balance.
     this.spentMicro -= reserved;
     if (this.cfg.apiKey) return resp; // insufficient balance: shown as is, never paid by a wallet
     const accept = pr.accepts?.[0];
     if (!accept) return resp;
     const isDeposit = String(pr.resource?.url ?? "").includes("account_deposit");
-    if (isDeposit) return this.deposit(resp, accept, send, tool);
+    if (isDeposit) return this.deposit(resp, accept, send, c);
 
     if (!this.cfg.walletEnabled) return resp;
     const bad = rejectAccept(accept, this.cfg.allowedPayTo);
@@ -329,6 +322,46 @@ export class Payer {
     const payment = await w.signPayment({ amount, payTo, validSeconds: Number(accept.maxTimeoutSeconds ?? 300) || PAY_MAX_VALID_SECONDS });
     this.cfg.log(`paying ${microToUsdc(amount)} USDC for ${tool} (session total ${microToUsdc(this.spentMicro)})`);
     return send({ "x402/payment": payment });
+  }
+
+  /**
+   * Sends a call that has reserved what it may cost, and settles that with the
+   * answer. When the server asks to be paid instead, nothing was charged:
+   * `asked` says so, and the caller gives the reservation back.
+   */
+  private async run(send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, meta: Record<string, unknown> | undefined, c: Sent): Promise<{ resp: RpcResponse; asked: ReturnType<typeof paymentRequired> }> {
+    const { tool, reserved, known, dynamic, max } = c;
+    const held = counts(c, reserved);
+    let resp: RpcResponse;
+    try {
+      resp = await send(meta);
+    } catch (err) {
+      if (reserved === 0n) throw err;
+      if (err instanceof NotDelivered) {
+        this.spentMicro -= held;
+        throw err;
+      }
+      // Timeout, cut connection, unreadable answer: the server may have run
+      // the call and charged it, so its reservation stays counted.
+      throw new Error(`${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${mayBeCharged(held)}`);
+    }
+    const charge = reportedCharge(resp);
+    const asked = paymentRequired(resp);
+    // An answer that asks for payment and also reports a charge, or that it cannot tell, is not paid again.
+    if (asked && charge !== "unknown" && (charge ?? 0n) === 0n) return { resp, asked };
+    if (resp.error && reserved > 0n && (charge === "unknown" || (charge === null && !neverRan(resp.error)))) {
+      // An error of the server itself (its database, say), which may come after the charge.
+      // One that says "unknown" explains itself; only the session's limit is left to tell.
+      const why = charge === null ? ` ${mayBeCharged(held)}` : held > 0n ? ` Its ${staysCounted(held)}` : "";
+      return { resp: { ...resp, error: { ...resp.error, message: `${String(resp.error.message).replace(/\.$/, "")}.${why}` } }, asked: null };
+    }
+    // Silent about the charge: a known price, or the maximum a dynamic call carried, stays counted.
+    const counted = this.settle(resp, charge, c);
+    // Charged more than reserved (a server that enforces no maximum): from now on, that is its price.
+    if (!dynamic && known && typeof charge === "bigint" && charge > reserved) await this.learn(tool, charge);
+    const answer = max === null ? resp : await this.afterMax(resp, charge, max, tool);
+    // Failed and still charged: a refund that comes later is not seen here.
+    return { resp: resp.result?.isError && counted > 0n ? note(answer, `Even if it is refunded later, its ${staysCounted(counted)}`) : answer, asked: null };
   }
 
   /** With an API key and a maximum sent: checks that the server applied it, and explains a refusal over it. */
@@ -352,56 +385,119 @@ export class Payer {
 
   /**
    * Replaces the reservation by what the server reports it charged, and returns
-   * what stays counted. If the server cannot tell, the reservation stays; if it
+   * what stays counted for the call. If the server cannot tell, the reservation stays; if it
    * says nothing, a known price stays and an unknown one is released.
    */
-  private settle(resp: RpcResponse, charge: Charge, reserved: bigint, known: boolean): bigint {
+  private settle(resp: RpcResponse, charge: Charge, c: Sent): bigint {
     let actual: bigint;
     if (typeof charge === "bigint") actual = charge;
-    else if (charge === "unknown") actual = reserved;
+    else if (charge === "unknown") actual = c.reserved;
     else if (resp.error || resp.result?.isError) actual = 0n;
-    else actual = known ? reserved : 0n;
-    this.spentMicro += actual - reserved;
-    return actual;
+    else actual = c.known ? c.reserved : 0n;
+    this.spentMicro += counts(c, actual) - counts(c, c.reserved);
+    return counts(c, actual);
   }
 
-  private async deposit(resp: RpcResponse, accept: AcceptLike, send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, tool: string): Promise<RpcResponse> {
+  /**
+   * The balance does not cover a call: makes the one automatic deposit of the
+   * run and sends the call again. The deposit counts whole, and the call only
+   * in what it costs above it: together they never count less than what left
+   * the wallet, nor less than what the calls cost.
+   */
+  private async deposit(resp: RpcResponse, accept: AcceptLike, send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, call: Sent): Promise<RpcResponse> {
     if (!this.cfg.prepaid || this.cfg.autoDepositMicro === 0n || !this.cfg.walletEnabled) return resp;
-    if (this.deposited) return note(resp, "Not deposited: the companion makes at most one automatic deposit per run. Top up yourself or restart it.");
+    const amount = this.cfg.autoDepositMicro; // set by the person, never by the server
+    if (this.autoDeposit === "under way") return note(resp, `Not deposited again: an automatic deposit of ${microToUsdc(amount)} USDC is under way. Call it again in a moment.`);
+    if (this.autoDeposit === "unconfirmed") return note(resp, `Not deposited again: ToolSnap did not confirm the automatic deposit of ${microToUsdc(amount)} USDC signed before${this.depositFailure}. ${checkFirst((await this.getWallet())?.address)}`);
+    if (this.autoDeposit === "made") {
+      const once = `the companion makes at most one automatic deposit per run, and it already made one of ${microToUsdc(amount)} USDC`;
+      // The answer may have crossed with that deposit: the balance may cover the call by now.
+      return note(resp, call.tool === "account_deposit" ? `Not deposited: ${once}. Top up yourself or restart it.` : `Not deposited: ${once}. Call it again, and top up yourself only if the balance still does not cover it.`);
+    }
     const bad = rejectAccept(accept, this.cfg.allowedPayTo);
     if (bad) return note(resp, `Not deposited: ${bad}.`);
     const need = BigInt(accept.amount as string);
-    const amount = this.cfg.autoDepositMicro; // set by the person, never by the server
     if (amount < need) {
       this.cfg.log(`auto-deposit ${microToUsdc(amount)} is below the minimum ${microToUsdc(need)}: not depositing`);
       return resp;
     }
-    if (this.spentMicro + amount > this.cfg.maxSessionMicro) {
-      return note(resp, `Not deposited: ${microToUsdc(amount)} USDC would pass the session limit TOOLSNAP_MAX_SESSION_USDC=${microToUsdc(this.cfg.maxSessionMicro)}.`);
+    // Asked for by name: the deposit is the call, and there is nothing to send after it.
+    // It goes to the wallet's own balance: a credit_to in the call is not passed on.
+    const only = call.tool === "account_deposit";
+    if (!only && call.reserved === 0n) return note(resp, `Not deposited: ToolSnap's price list does not price ${call.tool}, so there is no maximum to sign for it.`);
+    const c: Sent = { ...call, reserved: only ? 0n : call.reserved, deposit: amount };
+    const extra = counts(c, c.reserved);
+    if (this.spentMicro + amount + extra > this.cfg.maxSessionMicro) {
+      return note(resp, `Not deposited: ${microToUsdc(amount + extra)} USDC would pass the session limit TOOLSNAP_MAX_SESSION_USDC=${microToUsdc(this.cfg.maxSessionMicro)}.`);
     }
-    this.deposited = true;
-    this.spentMicro += amount; // reserved before any await
-    const w = await this.getWallet();
-    if (!w) {
-      this.deposited = false;
-      this.spentMicro -= amount;
-      return resp;
+    this.autoDeposit = "under way"; // with the next line, before any await
+    this.spentMicro += amount + extra;
+    let w: Wallet | null = null;
+    let payment: unknown;
+    try {
+      w = await this.getWallet();
+      if (w) payment = await w.signPayment({ amount, payTo: accept.payTo as string, validSeconds: PAY_MAX_VALID_SECONDS });
+    } finally {
+      if (!payment) {
+        // No wallet, or it failed: nothing was signed.
+        this.autoDeposit = "none";
+        this.spentMicro -= amount + extra;
+      }
     }
+    if (!w) return resp;
     this.cfg.log(`prepaid balance empty: depositing ${microToUsdc(amount)} USDC (non-refundable)`);
-    const dep = await this.depositCall(await w.signPayment({ amount, payTo: accept.payTo as string, validSeconds: PAY_MAX_VALID_SECONDS }));
-    if (!dep || paymentRequired(dep) || dep.result?.isError) {
-      this.cfg.log("deposit failed");
-      return resp;
+    let dep: RpcResponse | null = null;
+    let failure = "";
+    try {
+      dep = await this.depositCall(payment);
+    } catch (err) {
+      failure = err instanceof Error ? err.message : String(err);
     }
-    const list = await this.listPrice(tool);
-    return send({ "x402/prepaid-spend": await w.signSpend(tool, list && list > 0n ? list : this.cfg.maxPriceMicro) });
+    if (!dep || dep.error || dep.result?.isError) {
+      // What was signed can still be settled, so the deposit stays counted. The call is not sent again.
+      this.autoDeposit = "unconfirmed";
+      this.spentMicro -= extra;
+      failure ||= dep?.error ? str(dep.error.message) : textOf(dep);
+      // The transaction, if any, comes first; what follows may be a long internal error.
+      failure = failure.split("\n")[0].slice(0, 300).trim();
+      this.depositFailure = failure ? `: ${failure.replace(/\.$/, "")}` : "";
+      this.cfg.log(`deposit not confirmed${failure ? `: ${failure}` : ""}`);
+      return note(resp, `An automatic deposit of ${microToUsdc(amount)} USDC was signed, but ToolSnap did not confirm it${this.depositFailure}. ${checkFirst(w.address)} Its ${staysCounted(amount)}`);
+    }
+    this.autoDeposit = "made";
+    if (only) return dep;
+    // Whatever becomes of the call, its answer says that this money left the wallet.
+    const made = `An automatic deposit of ${microToUsdc(amount)} USDC (non-refundable) was made for this call, to the balance of ${w.address}.`;
+    try {
+      // Signed for what the call reserved, as the first time: never for more.
+      const { resp: again, asked } = await this.run(send, { "x402/prepaid-spend": await w.signSpend(c.tool, c.reserved) }, c);
+      if (asked) this.spentMicro -= extra;
+      return note(again, made);
+    } catch (err) {
+      const text = `${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${made}`;
+      throw err instanceof NotDelivered ? new NotDelivered(text) : new Error(text);
+    }
   }
 }
 
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+/** The text of a result, whatever its shape. */
+const textOf = (resp: RpcResponse | null) => {
+  const content: unknown = resp?.result?.content;
+  return Array.isArray(content) ? content.map((p) => str(p?.text)).join(" ").trim() : "";
+};
+
+/** Adds a line of the companion to an answer. In an error it goes in the message too: clients rarely show `data`. */
 function note(resp: RpcResponse, text: string): RpcResponse {
-  if (resp.error) return { ...resp, error: { ...resp.error, data: { ...(resp.error.data as object), proxy_note: text } } };
+  if (resp.error) {
+    const data: unknown = resp.error.data;
+    return { ...resp, error: { ...resp.error, message: `${String(resp.error.message).replace(/\.$/, "")}. ${text}`, data: { ...(typeof data === "object" ? data : { data }), proxy_note: text } } };
+  }
   const result = resp.result ?? {};
-  return { ...resp, result: { ...result, content: [...(result.content ?? []), { type: "text", text }] } };
+  // A content that is not a list is kept as text: this may be the answer of a call already paid.
+  const content: unknown = result.content ?? [];
+  const before = Array.isArray(content) ? content : [{ type: "text", text: typeof content === "string" ? content : JSON.stringify(content) }];
+  return { ...resp, result: { ...result, content: [...before, { type: "text", text }] } };
 }
 
 /** Reads the server's free `pricing` tool: balance price in micro-USDC of each paid tool, and the free tools. */

@@ -115,7 +115,9 @@ In this order:
    code is a separate file (`dist/wallet.mjs`) loaded only then: a start
    without a wallet loads no crypto code at all. `TOOLSNAP_PREPAID=1` signs a
    spending authorization for paid tools instead; `TOOLSNAP_AUTO_DEPOSIT_USDC`
-   (an amount you choose, non-refundable) deposits at most once per run.
+   (an amount you choose, non-refundable) deposits at most once per run, to
+   that wallet's own balance, when the balance does not cover a call or when
+   `account_deposit` is called by name.
 3. **None:** free tools work; a paid tool returns the server's payment notice
    as is.
 
@@ -139,7 +141,8 @@ Limits, with the API key and with the wallet alike:
   charges it after all, its price is reserved from the next call on. While
   the list cannot be read, every call reserves the per-call limit. A payment
   the wallet signs for one call counts from the moment it is signed, even if
-  the server then turns it down.
+  the server then turns it down. So does an automatic deposit; of the call it
+  was made for, only what it costs above the deposit counts on top.
 - With an API key, each call also carries the most the server may charge for
   it (`_meta["toolsnap/max-charge"]`): exactly what the call reserved, so 0
   for a tool the list does not price. The server refuses a call that costs

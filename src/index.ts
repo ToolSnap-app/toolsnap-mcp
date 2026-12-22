@@ -14,9 +14,10 @@ import { recordCronOk, recordCronError } from "./alerts/cron-status.js";
 import { sendTelegram } from "./alerts/telegram.js";
 import { page, handleAgentVerdict } from "./alerts/agent.js";
 import { checkDeployWatch } from "./alerts/deploy-watch.js";
-import { looksLikeApiKey, issueKey, revokeKey, accountExists } from "./fiat/keys.js";
+import { looksLikeApiKey, issueKey, revokeKey } from "./fiat/keys.js";
 import { handleCmsAuthStart, handleCmsAuthCallback } from "./cms-auth.js";
-import { verifyPolarSignature, debugPolarSignature, getOrCreateAccountByEmail, creditOrder } from "./fiat/polar.js";
+import { verifyPolarSignature, debugPolarSignature, getOrCreateAccountByEmail } from "./fiat/polar.js";
+import { answerPaidOrder } from "./fiat/order-paid.js";
 import { writeEvent } from "./analytics/logger.js";
 import { handleRestTool } from "./rest-tools.js";
 import { CORS_HEADERS, withCors, jsonResponse } from "./http.js";
@@ -843,7 +844,7 @@ const handler = {
 
     // POST /webhooks/polar — the SOLE source of crediting for the fiat rail.
     // Verifies the Standard Webhooks signature, then idempotently credits
-    // order.paid events (polar_orders PK on order_id guards against replay).
+    // order.paid events (fiat/order-paid.ts).
     if (method === "POST" && url.pathname === "/webhooks/polar") {
       const rawBody = await request.text();
       const verified = await verifyPolarSignature(rawBody, request.headers, env.POLAR_WEBHOOK_SECRET ?? "");
@@ -870,7 +871,7 @@ const handler = {
         return jsonResponse({ error: "Invalid JSON" }, 400);
       }
 
-      if (payload.type !== "order.paid" || !payload.data) {
+      if (payload.type !== "order.paid") {
         // Benign — Polar sends other event types too (order.created, etc.)
         // and we only act on order.paid. Logged (not alerted) so a missing
         // order.paid subscription is at least visible in analytics.
@@ -886,66 +887,7 @@ const handler = {
         return jsonResponse({ ok: true, ignored: payload.type ?? "unknown" });
       }
 
-      const data = payload.data;
-      const orderId = String(data.id ?? "");
-      const totalAmountCents = Number(data.total_amount ?? data.amount ?? 0);
-      const metadata = (data.metadata ?? {}) as Record<string, unknown>;
-      const metaAccountId = typeof metadata.account_id === "string" ? metadata.account_id : null;
-      const customer = (data.customer ?? {}) as Record<string, unknown>;
-      const email =
-        (typeof data.customer_email === "string" && data.customer_email) ||
-        (typeof customer.email === "string" && customer.email) ||
-        null;
-      const customerId = typeof data.customer_id === "string" ? data.customer_id : undefined;
-
-      if (!orderId || !Number.isFinite(totalAmountCents) || totalAmountCents <= 0) {
-        writeEvent(env, {
-          toolName: "fiat_webhook",
-          paymentType: "fiat_deposit_failed",
-          payer: "anon",
-          revenueUsdc: 0,
-          latencyMs: 0,
-          detail: `malformed order.paid payload (order_id=${orderId})`,
-          internal: false,
-        }, ctx);
-        return jsonResponse({ ok: false, error: "malformed payload" }, 200);
-      }
-
-      try {
-        const accountId =
-          metaAccountId && (await accountExists(env.PREPAID_DB, metaAccountId))
-            ? metaAccountId
-            : email
-            ? await getOrCreateAccountByEmail(env.PREPAID_DB, email, customerId)
-            : null;
-        if (!accountId) {
-          throw new Error(`No account_id in metadata and no customer email (order ${orderId})`);
-        }
-        const amountMicro = BigInt(Math.round(totalAmountCents)) * 10_000n; // cents -> micro-USD
-        const result = await creditOrder(env.PREPAID_DB, { orderId, amountMicro, accountId });
-        writeEvent(env, {
-          toolName: "fiat_webhook",
-          paymentType: "fiat_deposit_success",
-          payer: `account:${accountId}`,
-          revenueUsdc: result.credited ? Number(amountMicro) / 1_000_000 : 0,
-          latencyMs: 0,
-          detail: result.credited ? undefined : "replay (already credited)",
-          internal: false,
-        }, ctx);
-        return jsonResponse({ ok: true, credited: result.credited });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        writeEvent(env, {
-          toolName: "fiat_webhook",
-          paymentType: "fiat_deposit_failed",
-          payer: "anon",
-          revenueUsdc: 0,
-          latencyMs: 0,
-          detail: message,
-          internal: false,
-        }, ctx);
-        return jsonResponse({ ok: false, error: message }, 200);
-      }
+      return answerPaidOrder(payload.data ?? {}, request.headers.get("webhook-id"), env, ctx);
     }
 
     // TEMPORARY (2026-07-09) — Fase 26 incident diagnostic. A real $1 Polar

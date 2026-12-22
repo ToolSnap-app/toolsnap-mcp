@@ -420,45 +420,6 @@ export async function refundDebit(
   }
 }
 
-/**
- * Credit a settled deposit to an address (upsert) and write a deposit ledger
- * entry. Called AFTER the on-chain settle succeeds.
- */
-export async function creditDeposit(
-  db: D1Database,
-  address: string,
-  amountMicro: bigint,
-  txHash: string,
-  nonce: string
-): Promise<bigint> {
-  const addr = address.toLowerCase();
-  const now = Math.floor(Date.now() / 1000);
-  const amount = Number(amountMicro);
-
-  await db
-    .prepare(
-      `INSERT INTO balances (address, balance_micro, total_deposited_micro, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(address) DO UPDATE SET
-         balance_micro = balance_micro + excluded.balance_micro,
-         total_deposited_micro = total_deposited_micro + excluded.total_deposited_micro,
-         updated_at = excluded.updated_at`
-    )
-    .bind(addr, amount, amount, now, now)
-    .run();
-
-  const balanceAfter = await getBalanceMicro(db, addr);
-
-  await db
-    .prepare(
-      "INSERT INTO ledger (address, kind, amount_micro, balance_after, tx_hash, nonce, created_at) VALUES (?, 'deposit', ?, ?, ?, ?, ?)"
-    )
-    .bind(addr, amount, Number(balanceAfter), txHash, nonce, now)
-    .run();
-
-  return balanceAfter;
-}
-
 export type DepositCreditResult =
   | { kind: "credited"; balanceAfter: bigint }
   | { kind: "already_credited" }

@@ -16,10 +16,11 @@ const { num, title, id } = Astro.props;
 
 <style>
   .doc-section {
+    scroll-margin-top: 56px; /* the sticky header is 69px and covered the heading */
     padding-block: 36px;
     border-top: 1px solid var(--border);
   }
-  .doc-section:first-of-type { border-top: none; padding-top: 0; }
+  .doc-section:first-of-type { border-top: none; padding-top: 0; scroll-margin-top: 92px; }
   .doc-section h2 {
     display: flex;
     align-items: baseline;

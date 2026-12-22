@@ -10,8 +10,12 @@ const dir = await tmpDir();
 await writeFile(path.join(dir, "a.csv"), "a,b\n1,2\n");
 await writeFile(path.join(dir, "a.txt"), "hello world\nsecond line\n");
 
-const c = startClient(["--offline", "--root", dir], { nodeArgs: ["--import", pathToFileURL(path.join(here, "net-spy.mjs")).href] });
-await initialized(c);
+const spy = { nodeArgs: ["--import", pathToFileURL(path.join(here, "net-spy.mjs")).href] };
+const netAttempts = (lines: string[]) => lines.join("").split("\n").filter((l) => l.startsWith("NETATTEMPT"));
+const c = startClient(["--offline", "--root", dir], spy);
+const init = await c.call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+check(JSON.stringify(init.result.capabilities) === '{"tools":{}}', "offline the list never changes: tools.listChanged is not declared");
+c.notify("notifications/initialized");
 
 const list = await c.call("tools/list");
 const names = list.result.tools.map((t: { name: string }) => t.name);
@@ -28,18 +32,22 @@ for (const [t, a] of [["csv_query", { path: path.join(dir, "a.csv") }], ["doc_ou
   const r = await c.tool(t, a);
   check(!r.isError, `${t} works on a local path`);
 }
+// Longer than the first background retries of the online mode (1 s, then 2 s).
+await new Promise((r) => setTimeout(r, 3500));
+check(!c.stdout.some((l) => l.includes("list_changed")), "offline: no list_changed");
 await c.close();
-const attempts = c.stderr.join("").split("\n").filter((l) => l.startsWith("NETATTEMPT"));
+const attempts = netAttempts(c.stderr);
 check(attempts.length === 0, `no network attempt recorded (${attempts.length}${attempts.length ? ": " + attempts.join("; ") : ""})`);
 
 // Phase 3: online is the default. Without --offline the companion starts and
 // answers even when the server cannot be reached (here, a closed port): the
 // local tools are listed, the remote ones are not.
-const online = startClient(["--root", dir], { env: onlineEnv(await tmpDir(), { TOOLSNAP_REMOTE: "http://127.0.0.1:9/mcp" }) });
+const online = startClient(["--root", dir], { ...spy, env: onlineEnv(await tmpDir(), { TOOLSNAP_REMOTE: "http://127.0.0.1:9/mcp" }) });
 await initialized(online);
 const onlineList = await online.call("tools/list");
 check(onlineList.result.tools.length === 8, "without --offline it starts online; with the server unreachable it lists the local tools");
 const unreachable = await online.tool("fetch_extract", { url: "https://example.com" });
 check(unreachable.isError && /Could not reach ToolSnap/.test(unreachable.text), "a remote tool with the server unreachable gives a clear error");
 await online.close();
+check(netAttempts(online.stderr).length > 0, "the spy does record the online mode's attempts (so its silence offline means something)");
 done();

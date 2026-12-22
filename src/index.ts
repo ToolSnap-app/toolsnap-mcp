@@ -1,6 +1,6 @@
 import { handleMcpRequest } from "./mcp/server.js";
 import { tools, listTools } from "./tools/index.js";
-import { aiToolsEnabled, AI_TOOL_NAMES, aiJudge, resolveAiText, AI_SKILL_PRIVACY } from "./ai/config.js";
+import { aiToolsEnabled, AI_TOOL_NAMES, aiJudge, resolveAiText, AI_SKILL_LOCAL, AI_SKILL_PRIVACY } from "./ai/config.js";
 
 import { requiresPayment, getToolPrice, firstCallFreeEligible, DYNAMIC_PRICERS } from "./x402/middleware.js";
 import { pricingData } from "./tools/pricing.js";
@@ -260,8 +260,8 @@ function buildSkillMd(env: Env): string {
 
   return `---
 name: toolsnap
-description: Deterministic web/data extraction via the ToolSnap MCP server — exact parsing instead of LLM summarization, at near-zero context cost. Reach for it before fetching any URL, PDF, CSV/JSON, feed, or sitemap into context, or whenever a task needs scraping, search, or structured data extraction. Trigger for: web scraping, page-to-clean-text, PDF/CSV/JSON queries, SEO metadata, link/sitemap audits, or any mention of "toolsnap".
-version: 1.3.0
+description: Deterministic web/data extraction via the ToolSnap MCP server — exact parsing instead of LLM summarization, at near-zero context cost. Reach for it before fetching any URL, PDF, CSV/JSON, feed, or sitemap into context, or whenever a task needs scraping, search, or structured data extraction. Trigger for: web scraping, page-to-clean-text, PDF/CSV/JSON queries, SEO metadata, link/sitemap audits, large local PDFs/CSVs/documents (through the local companion), or any mention of "toolsnap".
+version: 1.4.0
 license: MIT
 ---
 
@@ -311,17 +311,42 @@ in the loop, reproducible, zero added inference cost.
 
 ## Local files (no URL?)
 
-Never paste a large local file inline (\`csv\`/\`json\`/\`data\` args) — the bytes are tokens
-you already generated, so that spends your context BEFORE the tool even runs. If you have
-shell access, upload out-of-band instead and pass the returned URL:
+Never paste a large local file inline (\`csv\`/\`json\`/\`data\` args): the bytes are tokens
+you already generated, so that spends your context BEFORE the tool even runs.
+
+**Best: the local companion.** \`toolsnap\` on npm is an MCP server over stdio (Node.js 20 or
+later) that reads files on the user's machine and forwards every other tool to this server.
+It takes the place of the URL above: one connector, not two. It runs on the user's machine,
+so ask before adding it, and remove an existing \`toolsnap\` entry first.
+
+\`\`\`
+claude mcp add toolsnap -- npx -y toolsnap
+\`\`\`
+
+Any other client: command \`npx\`, args \`-y toolsnap --root <folder>\` (one \`--root\` per folder
+it may read), transport stdio. Then pass \`path\` instead of \`url\`:
+
+- \`pdf_text_extract\`, \`csv_query\`, \`json_query\`, \`html_to_markdown\` and \`html_table_extract\`
+  run on that machine, and the file is not uploaded.
+- For a long document or a folder: \`doc_outline\`, then \`doc_search\`, then \`doc_read\`.
+- \`output_path\` writes a long result to a file instead of your context.
+
+Two modes. **Online** (the default): local tools plus this server's. An agent that reads local
+files and can also ask the server to fetch a URL can put what it read into that URL.
+**\`--offline\`**: only the local tools, with no network connection of any kind. Use it for
+sensitive data.${aiToolsEnabled(env) ? AI_SKILL_LOCAL : ""} Full reference:
+https://github.com/ToolSnap-app/toolsnap-mcp/blob/main/local/README.md
+
+**No Node.js, or no way to add a local server?** With shell access, upload the file out-of-band
+and pass the returned URL:
 
 \`\`\`
 curl -X POST -H "Content-Type: text/csv" --data-binary @data.csv https://mcp.toolsnap.app/upload
 \`\`\`
 
-→ \`{ "url": "https://mcp.toolsnap.app/files/..." }\` — pass that \`url\` to \`csv_query\`,
+→ \`{ "url": "https://mcp.toolsnap.app/files/..." }\`: pass that \`url\` to \`csv_query\`,
 \`json_query\`, \`pdf_text_extract\`, or \`html_to_markdown\`. Free ≤25 MB; 25–100 MB costs
-$0.02 with an API key (\`Authorization: Bearer sk_...\`). Auto-deletes ≤24h either way — this
+$0.02 with an API key (\`Authorization: Bearer sk_...\`). Auto-deletes ≤24h either way. This
 is the ONLY path that touches storage.
 
 No shell, or a small file and maximum privacy matter more than context? Inline args

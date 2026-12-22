@@ -1,120 +1,117 @@
-# Registry submission guide — toolsnap-mcp
+# Registry guide: toolsnap-mcp
 
-Generated: 2026-06-23. Do these in order.
+Updated: 2026-12-22. How to publish to the official MCP registry, and how the
+other directories get their data. What each listing is checked for lives in
+`registry/listings.json` and runs with `npx tsx scripts/listings-check.mts`.
 
----
-
-## ⚠️ Blocker: repo privado
-
-Glama y mcp.directory requieren repo **público**. Opciones:
-- (a) Hacer el repo público antes de enviar (recomendado a largo plazo).
-- (b) Contactar a Glama en su Discord pidiendo excepción para repos privados.
+The repository is public: `https://github.com/ToolSnap-app/toolsnap-mcp`.
 
 ---
 
-## 1. Official MCP Registry — PRIORIDAD CRÍTICA
-Alimenta a PulseMCP y muchos clientes MCP automáticamente.
+## 1. Official MCP Registry
 
-**Auth recomendada: HTTP verification (más fácil, ya tienes `.well-known/`)**
+Entry: `app.toolsnap/toolsnap-mcp`. It feeds PulseMCP, the Glama connector and
+many MCP clients. It declares the remote server (`remotes`) and the local
+companion (`packages`, npm `toolsnap`), both from `server.json` at the root of
+this repository.
+
+### Before publishing
+
+- Raise the top-level `version` of `server.json`: the registry refuses a
+  version it already has. No script checks this one.
+- If the npm package has a new version, `packages[0].version` must name one that
+  is already public on npm. `local/version-check.mjs` checks that it agrees with
+  `local/package.json` and `local/version.ts`.
+- The npm package must carry `"mcpName": "app.toolsnap/toolsnap-mcp"`
+  (`local/package.json`): the registry looks for it.
+- `mcp-publisher validate` checks `server.json` without publishing.
+
+### Publish
+
+`registry-key.pem` is an Ed25519 private key. It is in `.gitignore`: never
+commit it, print it or paste it anywhere. Only the person who holds it runs
+these commands, from the folder that has both `registry-key.pem` and
+`server.json`:
 
 ```bash
-# Instalar mcp-publisher
-curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher && sudo mv mcp-publisher /usr/local/bin/
+mcp-publisher login http --domain toolsnap.app --private-key "$(openssl pkey -in registry-key.pem -outform DER | tail -c 32 | xxd -p -c 64)"
+```
 
-# Generar keypair Ed25519
-openssl genpkey -algorithm Ed25519 -out registry-key.pem
-PUBLIC_KEY="$(openssl pkey -in registry-key.pem -pubout -outform DER | tail -c 32 | base64)"
-echo "v=MCPv1; k=ed25519; p=${PUBLIC_KEY}"
-# → Pon este valor en un fichero y despliégalo en:
-#   https://toolsnap.app/.well-known/mcp-registry-auth
-#   (en el repo utility_websites → public/.well-known/mcp-registry-auth)
-
-# Login y publicar
-PRIVATE_KEY="$(openssl pkey -in registry-key.pem -noout -text | grep -A3 'priv:' | tail -n +2 | tr -d ' :\n')"
-mcp-publisher login http --domain "toolsnap.app" --private-key "${PRIVATE_KEY}"
-# Ejecutar desde el directorio que contiene server.json:
+```bash
 mcp-publisher publish
 ```
 
-**Fichero server.json:** ya existe en la raíz del repo (`toolsnap-mcp/server.json`).
+The key is the last 32 bytes of the DER file, as 64 hexadecimal characters. An
+older version of this guide cut it out of `openssl pkey -text` with `grep -A3`.
+That breaks with OpenSSL 4, which prints 16 bytes per line instead of 15, so
+the `pub:` line got into the key.
 
-**Namespace resultante:** `app.toolsnap/toolsnap-mcp`
+### Check
 
-**Verificar:**
 ```bash
 curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=app.toolsnap/toolsnap-mcp"
 ```
 
----
+### Install `mcp-publisher`
 
-## 2. Smithery — cerrado como plataforma (2026-10-31)
-Smithery apagó su MCP Proxy (run.tools, server.smithery.ai), su API, sus cuentas y su CLI el 2026-10-31
-(https://smithery.ai/future). smithery.ai sigue como registro público, sin proxy, mantenido por Arcade.dev;
-ya no se puede dar de alta ni editar fichas. Nuestra ficha (`icosaedro/toolsnap-mcp`) se quedó anunciando
-el endpoint de run.tools; para corregirla, escribir a ani@smithery.ai pidiendo `https://mcp.toolsnap.app/mcp`.
-
----
-
-## 3. x402 Bazaar (Coinbase CDP) — PRIORIDAD ALTA para x402
-**No requiere formulario — se indexa automáticamente tras el primer pago real.**
-
-El primer ingreso ya fue confirmado ($0.02 on-chain, 2026-06-23).
-Verifica que el pago pasó por el CDP Facilitator de Coinbase para aparecer en el Bazaar.
-
-Si no, generar una transacción real vía CDP Facilitator activa el índice.
-
----
-
-## 4. awesome-x402 (GitHub PR) — PRIORIDAD MEDIA
-Lista curada de la comunidad x402.
-
-**Repo:** https://github.com/xpaysh/awesome-x402 (verificar que existe)
-
-**Contenido del PR** — añadir bajo "MCP Servers" o "Examples":
-```markdown
-- [ToolSnap MCP](https://toolsnap.app/agents) — Context-efficient microtools for AI agents.
-  `fetch_extract` achieves 98.1% median token reduction ($0.02 USDC/call on Base via x402).
-  First call free per wallet. Endpoint: `https://mcp.toolsnap.app/mcp`.
+```bash
+curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher && sudo mv mcp-publisher /usr/local/bin/
 ```
 
----
+### Only to replace the key
 
-## 5. Glama — PRIORIDAD MEDIA (requiere repo público)
-47,000+ servidores indexados. Scoring automático de calidad.
+The registry trusts the public key served at
+`https://toolsnap.app/.well-known/mcp-registry-auth`, a file of the
+`utility-websites` repository (`public/.well-known/mcp-registry-auth`).
 
-**URL form:** https://glama.ai/mcp/servers → "Add MCP Server"
+```bash
+openssl genpkey -algorithm Ed25519 -out registry-key.pem
+echo "v=MCPv1; k=ed25519; p=$(openssl pkey -in registry-key.pem -pubout -outform DER | tail -c 32 | base64)"
+```
 
-Campos:
-- GitHub repo: `https://github.com/ToolSnap-app/toolsnap-mcp` *(debe ser público)*
-- **Fichero glama.json** ya existe en la raíz del repo.
-
-Si el repo se hace público, Glama lo indexa automáticamente tras el form.
-
----
-
-## 6. mcp.directory — PRIORIDAD MEDIA (requiere repo público)
-**URL form:** https://mcp.directory/submit
-
-Campos:
-- GitHub repo URL: `https://github.com/ToolSnap-app/toolsnap-mcp`
-- Short description: `Context-efficient MCP microtools. fetch_extract: 98.1% token reduction. $0.02 USDC/call. First call free. 10 free tools.`
-- Email: unairodriguez@proton.me
+Put that line in the file, deploy it, and then log in again.
 
 ---
 
-## 7. PulseMCP — Automático
-Se indexa solo después de publicar en el Official MCP Registry.
-No requiere acción.
+## 2. Glama
 
----
+Two separate listings:
 
-## Resumen de acción mínima (sin hacer repo público)
+- [Server](https://glama.ai/mcp/servers/ToolSnap-app/toolsnap-mcp): reads this
+  repository (`README.md` and `glama.json`) and is edited in its `/admin` page.
+  Reference texts in `registry/glama-submission.md`. Glama builds with
+  `pnpm install` and `pnpm run start`; CI runs the same two commands.
+- [Connector](https://glama.ai/mcp/connectors/app.toolsnap/toolsnap-mcp): fed by
+  the official registry.
 
-| Paso | Acción | Lo hace |
-|------|--------|---------|
-| 1 | Desplegar `mcp-registry-auth` en `toolsnap.app/.well-known/` | Usuario (utility_websites) |
-| 2 | `mcp-publisher publish` con `server.json` | Usuario (CLI, 5 min) |
-| 3 | PR a awesome-x402 | Usuario (2 min) |
+## 3. PulseMCP
 
-Con estos 3 pasos el servidor aparece en: Official Registry y PulseMCP (auto).
-Glama y mcp.directory quedan para cuando el repo sea público.
+Reads the official registry on its own. Nothing to send.
+
+## 4. ClawHub
+
+Publishes `skills/toolsnap/SKILL.md`. When its `version` changes:
+
+```bash
+npx clawhub publish skills/toolsnap --slug toolsnap --version X.Y.Z --source-repo ToolSnap-app/toolsnap-mcp --source-commit <sha>
+```
+
+## 5. Smithery: closed as a platform (2026-10-31)
+
+Smithery shut down its MCP proxy (run.tools, server.smithery.ai), its API, its
+accounts and its CLI on 2026-10-31 (https://smithery.ai/future). It is now a
+public registry without a proxy, run by Arcade.dev, and listings can no longer
+be created or edited. Ours (`icosaedro/toolsnap-mcp`) still announces the
+run.tools endpoint; the correction to `https://mcp.toolsnap.app/mcp` was
+requested by email.
+
+## 6. x402 Bazaar (Coinbase CDP)
+
+No form. A resource is listed after a payment settled through the CDP
+facilitator with the `bazaar` extension
+(https://docs.cdp.coinbase.com/x402/seller/get-discovered).
+
+## 7. Pull requests in lists we do not own
+
+awesome-x402, Docker MCP Catalog, Hermes, mcp.so and others: their pull requests
+and issues are in `registry/listings.json`.

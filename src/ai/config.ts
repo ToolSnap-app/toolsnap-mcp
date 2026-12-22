@@ -174,6 +174,10 @@ export function hasAiMark(text: string): boolean {
 /** SKILL.md privacy addendum (src/index.ts), only while the AI tools are on; resolve it with resolveAiText. */
 export const AI_SKILL_PRIVACY = `\nThe AI document tools (doc_find, doc_ask, doc_extract) are the other exception:\n${aiMark("skill_privacy")}\nToolSnap stores none of it; see tool_catalog(family='ai') for the full data_handling note.`;
 
+/** SKILL.md, local companion section (src/index.ts), only while the AI tools are on: the one case where a local file's text leaves the machine. */
+export const AI_SKILL_LOCAL = ` In online mode, \`doc_find\`, \`doc_ask\` and \`doc_extract\` with a \`path\` send the
+document's text to this server, never the file.`;
+
 /** doc_extract never uses the judge: the same text whatever AI_FIND_JUDGE says. */
 export const AI_EXTRACT_PRIVACY_LINE = `Privacy: the document (or the pages you pass, up to 90,000 tokens) and your field list are sent to Anthropic (Claude Haiku); ToolSnap does not store them. ${ANTHROPIC_RETENTION}`;
 

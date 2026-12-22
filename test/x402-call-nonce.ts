@@ -119,6 +119,19 @@ const key = (from: string, nonce: string) => `${from.toLowerCase()}:${nonce.toLo
 const spent = (from: string, nonce: string) => chain.spentBy.has(key(from, nonce)) || chain.canceledBy.has(key(from, nonce));
 const txHashOf = (tag: string) => keccak256(("0x" + Buffer.from(tag).toString("hex")) as Hex);
 
+/** USDC's ECRecover, checked against the real contract: v is 27 or 28 and s is in the lower half of the curve order. */
+const HALF_ORDER = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
+function ecrecoverError(v: number, s: Hex): string | null {
+  if (BigInt(s) > HALF_ORDER) return "ECRecover: invalid signature 's' value";
+  if (v !== 27 && v !== 28) return "ECRecover: invalid signature 'v' value";
+  return null;
+}
+/** A facilitator that forwards the signature as it came. */
+function rawSignatureError(sig: string): string | null {
+  if (sig.length !== 132) return "FiatTokenV2: invalid signature";
+  return ecrecoverError(parseInt(sig.slice(130), 16), `0x${sig.slice(66, 130)}`);
+}
+
 function usedLog(a: Auth): Log {
   return { address: USDC_ADDRESS, topics: encodeEventTopics({ abi: [AUTHORIZATION_USED_EVENT], eventName: "AuthorizationUsed", args: { authorizer: getAddress(a.from), nonce: a.nonce as Hex } }) as Hex[], data: "0x" };
 }
@@ -213,6 +226,8 @@ function rpcResult(method: string, params: any[]): unknown {
     case "eth_estimateGas": {
       const { args } = decodeFunctionData({ abi: TWA_ABI, data: params[0].data ?? params[0].input });
       if (spent(args[0], args[5])) throw new Error("execution reverted: FiatTokenV2: authorization is used or canceled");
+      const bad = ecrecoverError(args[6], args[8]);
+      if (bad) throw new Error(`execution reverted: ${bad}`);
       return "0x186a0";
     }
     case "eth_maxPriorityFeePerGas": return "0x1";
@@ -308,6 +323,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     await sleep(5);
     const cdpTx = txHashOf(`cdp:${a.nonce}:${cdpSettleCalls}`);
     if (settleMode === "unreachable") throw new TypeError("fetch failed");
+    const bad = rawSignatureError(body.paymentPayload.payload.signature);
+    if (bad) return json({ success: false, errorReason: "invalid_exact_evm_transaction_failed", errorMessage: bad, transaction: "", network: "eip155:8453" }, 400);
     if (settleMode === "fail") return json({ success: false, errorReason: "insufficient_funds", transaction: "", network: "eip155:8453" }, 400);
     if (settleMode === "pending_then_nonce_used") {
       if (!spent(a.from, a.nonce) && mineTwa(cdpTx, auth, CDP_SUFFIX)) {
@@ -581,6 +598,61 @@ console.log("A4b. Same authorization with the nonce written without its final 0"
   const deposits = await Promise.all([cut, full].map((p) => call(h.env, "account_deposit", {}, p)));
   const balance = Number((h.d1.sqlite.prepare("SELECT COALESCE(SUM(balance_micro), 0) AS n FROM balances").get() as { n: number }).n);
   assert(/Invalid nonce/.test(String(deposits[0].error?.message)) && balance === 500_000 && rawTxSent === 1, "two deposits at once: one transaction, credited once", `sent ${rawTxSent}, balance ${balance}`);
+}
+
+console.log("A4c. A signature USDC does not accept is refused before anything runs");
+{
+  // This mock of CDP's verify never looks at the signature: the check is ours.
+  const ORDER = 2n * HALF_ORDER + 1n;
+  const withSignature = (p: Record<string, any>, change: (sig: string) => string) => ({ ...p, payload: { ...p.payload, signature: change(p.payload.signature) } });
+  const highS = (sig: string) => `${sig.slice(0, 66)}${(ORDER - BigInt(`0x${sig.slice(66, 130)}`)).toString(16).padStart(64, "0")}${sig.slice(130) === "1b" ? "1c" : "1b"}`;
+  const shortV = (sig: string) => sig.slice(0, 130) + (sig.slice(130) === "1b" ? "0" : "1");
+  const refusal = /Invalid signature/;
+  const rejected = (r: Record<string, any>) => isPaymentRequired(r) && refusal.test(JSON.stringify(r.result.structuredContent));
+  const rows = (h: Harness) => h.d1.sqlite.prepare("SELECT nonce FROM x402_call_nonces").all().length;
+
+  for (const settler of ["relayer", "cdp"] as const) {
+    for (const [label, change] of [["high s", highS], ["one-character v", shortV]] as const) {
+      reset();
+      let h = makeHarness({ settler });
+      const p = await signedPayload(IMAGE_PRICE);
+      const r = await imageCall(h.env, withSignature(p, change));
+      assert(rejected(r) && falCalls === 0, `${settler}, ${label}: image_generate does not run`, `fal ${falCalls}: ${text(r).slice(0, 160)}`);
+      assert(cdpSettleCalls === 0 && rawTxSent === 0 && rows(h) === 0, `${settler}, ${label}: nothing settles and the nonce is not taken`);
+      assert(hasImage(await imageCall(h.env, p)), `${settler}, ${label}: the same authorization, signed properly, still pays`);
+
+      reset();
+      h = makeHarness({ settler });
+      const q = withSignature(await signedPayload(QUERY_PRICE), change);
+      const viaTool = await call(h.env, TOOL, QUERY_ARGS, q, true);
+      const viaHttp = await handleX402HttpTool(
+        new Request(`https://mcp.toolsnap.app/x402/tools/${TOOL}`, {
+          method: "POST",
+          headers: { "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(q)).toString("base64"), "content-type": "application/json" },
+          body: JSON.stringify(QUERY_ARGS),
+        }),
+        h.env,
+        ctx
+      );
+      assert(rejected(viaTool) && viaHttp.status === 402 && dataFetches === 0, `${settler}, ${label}: nor through use_tool or the HTTP door`, `status ${viaHttp.status}, ran ${dataFetches}`);
+
+      reset();
+      h = makeHarness({ settler });
+      let relayerAsked = false;
+      onRelayerPrepare = () => { relayerAsked = true; };
+      const d = await call(h.env, "account_deposit", {}, withSignature(await signedPayload(500_000n), change));
+      assert(refusal.test(String(d.error?.message)) && !relayerAsked && rows(h) === 0, `${settler}, ${label}: a deposit is refused before settling`, JSON.stringify(d).slice(0, 160));
+    }
+
+    // Signers that write v as 0 or 1 are legitimate: USDC gets 27 or 28.
+    reset();
+    const h = makeHarness({ settler });
+    const zeroOne = (sig: string) => sig.slice(0, 130) + (sig.slice(130) === "1b" ? "00" : "01");
+    const r = await imageCall(h.env, withSignature(await signedPayload(IMAGE_PRICE), zeroOne));
+    assert(hasImage(r) && meta(r)?.success === true, `${settler}, v as 0 or 1: paid and delivered`, text(r).slice(0, 200));
+    const d = await call(h.env, "account_deposit", {}, withSignature(await signedPayload(500_000n), zeroOne));
+    assert(d.result && !d.result.isError, `${settler}, v as 0 or 1: a deposit is credited`, JSON.stringify(d).slice(0, 200));
+  }
 }
 
 console.log("A5. Five different authorizations from one wallet in parallel");

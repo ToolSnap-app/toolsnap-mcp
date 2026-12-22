@@ -401,6 +401,69 @@ async function runTests(): Promise<void> {
   }
 
   // -------------------------------------------------------------------------
+  // Test 6d: only signatures USDC accepts → 65 bytes, v 0/1/27/28 (returned as
+  // 27/28) and s in the lower half of the curve order.
+  // -------------------------------------------------------------------------
+  {
+    const HALF = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
+    const word = (n: bigint) => n.toString(16).padStart(64, "0");
+    const balanceHex = (50_000n).toString(16).padStart(64, "0");
+    // One signature of each parity, so both spellings of v are covered.
+    const byV = new Map<string, X402PaymentPayload>();
+    for (let i = 0; byV.size < 2; i++) {
+      const p = await buildPayload(account, { nonce: `0x${word(BigInt(i))}` });
+      byV.set(p.payload.signature.slice(130), p);
+    }
+    for (const [v, payload] of byV) {
+      const sig = payload.payload.signature;
+      const r = sig.slice(2, 66);
+      const s = sig.slice(66, 130);
+      const bit = v === "1b" ? "0" : "1";
+      const flipped = v === "1b" ? "1c" : "1b";
+      const highS = word(2n * HALF + 1n - BigInt(`0x${s}`));
+      for (const [label, signature, expected] of [
+        ["as signed", sig, "ok"],
+        ["v as 0 or 1", `0x${r}${s}0${bit}`, "ok"],
+        ["upper-case hex", `0x${(r + s + v).toUpperCase()}`, "ok"],
+        ["high s", `0x${r}${highS}${flipped}`, "form"],
+        ["high s, v as 0 or 1", `0x${r}${highS}0${bit === "0" ? "1" : "0"}`, "form"],
+        ["s one above half the order", `0x${r}${word(HALF + 1n)}${v}`, "form"],
+        ["s exactly half the order", `0x${r}${word(HALF)}${v}`, "signer"],
+        ["v in one character", `0x${r}${s}${bit}`, "form"],
+        ["no v", `0x${r}${s}`, "form"],
+        ["r one character short", `0x${r.slice(1)}${s}${v}`, "form"],
+        ["s one character short", `0x${r}${s.slice(1)}${v}`, "form"],
+        ["one character too long", `0x0${r}${s}${v}`, "form"],
+        ["v 2", `0x${r}${s}02`, "form"],
+        ["v 26", `0x${r}${s}1a`, "form"],
+        ["v 29", `0x${r}${s}1d`, "form"],
+        ["66 bytes", `${sig}00`, "form"],
+        ["trailing newline", `${sig}\n`, "form"],
+        ["leading space", ` ${sig}`, "form"],
+        ["no 0x", sig.slice(2), "form"],
+        ["not hex", `0x${"zz".repeat(64)}${v}`, "form"],
+        // Contract wallets never worked: USDC only takes them as bytes.
+        ["EIP-1271, longer than 65 bytes", `0x${"00".repeat(31)}20${r}${s}${v}`, "form"],
+        ["EIP-6492 wrapper", `${sig}${"6492".repeat(16)}`, "form"],
+      ] as const) {
+        mockFetchWithBalance(balanceHex);
+        const result = await verifyPayment(
+          { ...payload, payload: { ...payload.payload, signature: signature as Hex } },
+          config,
+          mockEnv,
+          TOOL_PRICE.payPerCallMicro
+        );
+        restoreFetch();
+        const want =
+          expected === "ok"
+            ? result.ok === true && result.signature?.toLowerCase() === sig
+            : result.ok === false && (expected === "form" ? /Invalid signature/ : /Signer mismatch|recovery failed/).test(result.reason ?? "");
+        assert(`signature (v ${v}): ${label} → ${expected}`, want, result.ok ? `accepted as ${result.signature?.slice(-4)}` : `reason=${result.reason}`);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // Test 7: insufficient balance → ok: false
   // -------------------------------------------------------------------------
   {

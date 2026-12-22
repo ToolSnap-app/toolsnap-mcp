@@ -5,7 +5,8 @@
  *  - price == maximum runs and is charged; one micro-USDC less is refused
  *    before the tool runs and before any write to the balance;
  *  - no maximum: the same answer and the same charge as before;
- *  - a malformed maximum is refused on every tools/call, never ignored;
+ *  - a malformed, misspelled or misplaced maximum is refused on every
+ *    tools/call, never ignored;
  *  - a failed call is refunded in full, also with a maximum;
  *  - parallel calls: the ones over their maximum never run nor charge.
  *
@@ -19,7 +20,8 @@ import "./_support/text-modules.js";
 import { webcrypto } from "node:crypto";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import type { Hex } from "viem";
-import { MAX_CHARGE_META_KEY, readMaxCharge } from "../src/x402/max-charge.js";
+import { INVALID_MAX_CHARGE_DETAIL, MAX_CHARGE_META_KEY, readMaxCharge } from "../src/x402/max-charge.js";
+import { findBrokenTools } from "../src/alerts/health.js";
 import { getToolPrice } from "../src/x402/middleware.js";
 import { hashKey } from "../src/fiat/keys.js";
 import type { Env } from "../src/index.js";
@@ -75,6 +77,7 @@ const count = (sql: string) => Number((d1.sqlite.prepare(sql).get() as { n: numb
 const events = () => d1.sqlite.prepare("SELECT payment_type, payer, revenue_usdc, detail FROM analytics_events ORDER BY rowid").all() as { payment_type: string; payer: string; revenue_usdc: number; detail: string | null }[];
 
 const kv = new Map<string, string>();
+let abuseBudget = true;
 const env = {
   PREPAID_DB: d1.db,
   X402_NONCES: {
@@ -83,7 +86,7 @@ const env = {
     delete: async (k: string) => void kv.delete(k),
     list: async () => ({ keys: [], list_complete: true, cursor: "" }),
   },
-  ABUSE_RL: { limit: async () => ({ success: true }) },
+  ABUSE_RL: { limit: async () => ({ success: abuseBudget }) },
   FREE_FETCH_RL: { limit: async () => ({ success: true }) },
   X402_NETWORK: "base",
   X402_PRICE_USDC: "0.02",
@@ -103,13 +106,13 @@ const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThro
 
 type Rail = "api_key" | "key_in_url" | "oauth" | "anon";
 type Rpc = { result?: any; error?: any };
-async function rpc(rail: Rail, method: string, params: Record<string, unknown>, headers: Record<string, string> = {}): Promise<Rpc> {
+async function rpc(rail: Rail, method: string, params: Record<string, unknown>, headers: Record<string, string> = {}, root: Record<string, unknown> = {}): Promise<Rpc> {
   const auth: Record<string, string> = rail === "api_key" ? { authorization: `Bearer ${KEY}` } : rail === "oauth" ? { authorization: `Bearer ${TOKEN}` } : {};
   const res = await worker.fetch(
     new Request(`https://mcp.toolsnap.app/mcp${rail === "key_in_url" ? `/${KEY}` : ""}`, {
       method: "POST",
       headers: { "content-type": "application/json", ...auth, ...headers },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params, ...root }),
     }),
     env,
     ctx
@@ -156,13 +159,53 @@ const CASES: [string, Record<string, unknown>][] = [
 
 // -----------------------------------------------------------------------------
 console.log("\nformat");
+const readMeta = (_meta: unknown) => readMaxCharge({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "x", arguments: {}, _meta } });
 for (const [raw, micro] of [["0", 0n], ["1", 1n], ["100000", 100_000n], ["999999999999999", 999_999_999_999_999n]] as const) {
-  const r = readMaxCharge({ [MAX_CHARGE_META_KEY]: raw });
+  const r = readMeta({ [MAX_CHARGE_META_KEY]: raw });
   assert(r.kind === "ok" && r.micro === micro, `"${raw}" is ${micro} micro-USDC`);
 }
-for (const meta of [undefined, null, "x", 3, [], {}, { other: 1 }]) assert(readMaxCharge(meta).kind === "absent", `_meta ${JSON.stringify(meta)}: absent`);
+for (const meta of [undefined, null, "x", 3, [], {}, { other: 1 }]) assert(readMeta(meta).kind === "absent", `_meta ${JSON.stringify(meta)}: absent`);
 const BAD: unknown[] = ["", " ", "0.10", "0,10", "1e5", "0x10", "-1", "+1", "01", "00", " 100", "100 ", "100\n", "١٠٠", "$1", "NaN", "Infinity", "1_000", "100n", "1000000000000000", "9".repeat(400), 100000, 0, -1, 0.1, null, true, false, [], ["100000"], {}, { amount: "100000" }];
-for (const raw of BAD) assert(readMaxCharge({ [MAX_CHARGE_META_KEY]: raw }).kind === "invalid", `${JSON.stringify(raw)?.slice(0, 30)}: invalid`);
+for (const raw of BAD) assert(readMeta({ [MAX_CHARGE_META_KEY]: raw }).kind === "invalid", `${JSON.stringify(raw)?.slice(0, 30)}: invalid`);
+
+console.log("\nin the wrong place, or misspelled: refused, never ignored");
+{
+  const K = { [MAX_CHARGE_META_KEY]: "1" };
+  const p = price("video_generate", KLING10);
+  const base = { name: "video_generate", arguments: KLING10 };
+  const inner = { name: "video_generate", args: KLING10 };
+  const wrong: [string, Record<string, unknown>, Record<string, unknown>?][] = [
+    ["arguments", { ...base, arguments: { ...KLING10, ...K } }],
+    ["arguments._meta", { ...base, arguments: { ...KLING10, _meta: K } }],
+    ["params", { ...base, ...K }],
+    ["the root", base, K],
+    ["_meta of the root", base, { _meta: K }],
+    ["use_tool: arguments", { name: "use_tool", arguments: { ...inner, ...K } }],
+    ["use_tool: arguments._meta", { name: "use_tool", arguments: { ...inner, _meta: K } }],
+    ["use_tool: args", { name: "use_tool", arguments: { ...inner, args: { ...KLING10, ...K } } }],
+    ["use_tool: args._meta", { name: "use_tool", arguments: { ...inner, args: { ...KLING10, _meta: K } } }],
+    ["_meta as text", { ...base, _meta: JSON.stringify(K) }],
+    ["_meta as an array", { ...base, _meta: [K] }],
+    ["a right one and another in arguments", { ...base, arguments: { ...KLING10, ...K }, _meta: { [MAX_CHARGE_META_KEY]: String(p) } }],
+    ...["toolsnap/max_charge", "toolsnap/Max-Charge", "toolsnap/maxCharge", "toolsnap.max-charge", "toolsnap/max-charge-usdc", "TOOLSNAP/MAX-CHARGE"].map((k): [string, Record<string, unknown>] => [`_meta["${k}"]`, { ...base, _meta: { [k]: "1" } }]),
+  ];
+  for (const [where, params, root] of wrong) {
+    await reset();
+    const r = await rpc("api_key", "tools/call", params, {}, root);
+    assert(payment(r)?.error === "invalid_max_charge" && /params\._meta\["toolsnap\/max-charge"\]/.test(text(r)) && untouched(), `${where}: refused, nothing charged`, r);
+  }
+  // Nobody else notices: other metadata, and the key's name as plain content.
+  for (const [what, args, meta] of [
+    ["_meta: null", CSV, null],
+    ["_meta as unrelated text", CSV, "x"],
+    ["other keys in _meta", CSV, { progressToken: 1, "toolsnap/other": "1", "x/max-charge": "1" }],
+    ["the key as the value of an argument", { ...CSV, note: 'toolsnap/max-charge "1"' }, undefined],
+  ] as const) {
+    await reset();
+    const r = await rpc("api_key", "tools/call", { name: "csv_query_xl", arguments: args, ...(meta === undefined ? {} : { _meta: meta }) });
+    assert(payment(r)?.success === true && !("max_charge_micro_usdc" in payment(r)), `${what}: runs as without a maximum`, r);
+  }
+}
 
 console.log("\ninitialize announces it");
 {
@@ -298,23 +341,63 @@ console.log("\nthe other rails keep their own signed maximum");
 {
   const p = price("csv_query_xl", CSV);
   const addr = wallet.address.toLowerCase();
-  const authorization = { address: wallet.address, tool: "csv_query_xl", maxAmount: BigInt(p), nonce: ("0x" + Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString("hex")) as Hex, validBefore: BigInt(now + 300) };
-  const signature = await wallet.signTypedData({
-    domain: { name: "ToolSnap Prepaid", version: "1", chainId: 8453 },
-    types: { SpendAuthorization: [{ name: "address", type: "address" }, { name: "tool", type: "string" }, { name: "maxAmount", type: "uint256" }, { name: "nonce", type: "bytes32" }, { name: "validBefore", type: "uint256" }] },
-    primaryType: "SpendAuthorization",
-    message: authorization,
-  });
-  const proof = { authorization: Object.fromEntries(Object.entries(authorization).map(([k, v]) => [k, String(v)])), signature };
+  const sign = async () => {
+    const authorization = { address: wallet.address, tool: "csv_query_xl", maxAmount: BigInt(p), nonce: ("0x" + Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString("hex")) as Hex, validBefore: BigInt(now + 300) };
+    const signature = await wallet.signTypedData({
+      domain: { name: "ToolSnap Prepaid", version: "1", chainId: 8453 },
+      types: { SpendAuthorization: [{ name: "address", type: "address" }, { name: "tool", type: "string" }, { name: "maxAmount", type: "uint256" }, { name: "nonce", type: "bytes32" }, { name: "validBefore", type: "uint256" }] },
+      primaryType: "SpendAuthorization",
+      message: authorization,
+    });
+    return { authorization: Object.fromEntries(Object.entries(authorization).map(([k, v]) => [k, String(v)])), signature };
+  };
+  const proof = await sign();
   await reset();
   setBalance(addr, START);
   const bad = await call("anon", "csv_query_xl", CSV, "0.10", { "x402/prepaid-spend": proof });
   assert(payment(bad)?.error === "invalid_max_charge" && balance(addr) === START, "prepaid with a malformed maximum: refused, authorization not spent");
   const ok = await call("anon", "csv_query_xl", CSV, NONE, { "x402/prepaid-spend": proof });
   assert(payment(ok)?.success === true && balance(addr) === START - p && !("max_charge_micro_usdc" in payment(ok)), "prepaid: same as before", text(ok));
+  const low = await call("anon", "csv_query_xl", CSV, "1", { "x402/prepaid-spend": await sign() });
+  assert(payment(low)?.success === true && balance(addr) === START - 2 * p && !("max_charge_micro_usdc" in payment(low)), "prepaid with a valid maximum below the price: the signed one rules, and no echo pretends otherwise", low);
+  const adm = await rpc("anon", "tools/call", { name: "csv_query_xl", arguments: CSV, _meta: { [MAX_CHARGE_META_KEY]: "1" } }, { "x-admin-key": "admin-test" });
+  assert(!adm.result?.isError && /"a"/.test(text(adm)) && balance() === START, "admin with a maximum below the price: runs, charges nobody", adm);
   await reset();
   const quote = await call("anon", "csv_query_xl", CSV, "1");
   assert(!!(quote.error?.code === 402 || quote.result?.structuredContent?.x402Version) && untouched(), "no account and no signature: the usual payment notice, nothing charged", quote);
+}
+
+console.log("\nother ways to send the key");
+{
+  const p = price("csv_query_xl", CSV);
+  for (const [how, headers] of [["x-api-key", { "x-api-key": KEY }], ["Authorization without Bearer", { authorization: KEY }]] as const) {
+    await reset();
+    const no = await rpc("anon", "tools/call", { name: "csv_query_xl", arguments: CSV, _meta: { [MAX_CHARGE_META_KEY]: String(p - 1) } }, headers);
+    assert(payment(no)?.error === "max_charge_exceeded" && untouched(), `${how}: one less is refused`, no);
+    const yes = await rpc("anon", "tools/call", { name: "csv_query_xl", arguments: CSV, _meta: { [MAX_CHARGE_META_KEY]: String(p) } }, headers);
+    assert(payment(yes)?.success === true && balance() === START - p, `${how}: the exact price runs`, yes);
+  }
+}
+
+console.log("\nrefusals without an account: no alert and no flood of rows");
+{
+  await reset();
+  abuseBudget = false;
+  for (let i = 0; i < 5; i++) assert(payment(await call("anon", "csv_query_xl", CSV, "0.10"))?.error === "invalid_max_charge", "over the logging budget: still refused");
+  await Promise.allSettled(pending);
+  assert(events().length === 0, "over the logging budget: no rows", events());
+  await call("api_key", "csv_query_xl", CSV, "0.10");
+  await Promise.allSettled(pending);
+  assert(events().length === 1, "with an account it is always logged");
+  abuseBudget = true;
+  await reset();
+  await call("anon", "csv_query_xl", CSV, "0.10");
+  await Promise.allSettled(pending);
+  assert(events()[0]?.detail === INVALID_MAX_CHARGE_DETAIL, "the stored detail is the one the health check looks for", events());
+  const row = (payer: string, detail: string | null, payment_type = "tool_error") => ({ tool_name: "csv_query_xl", payment_type, payer, detail, client_name: payer, client: "agent" }) as unknown as Parameters<typeof findBrokenTools>[0][number];
+  const many = (detail: string) => ["a", "b", "c"].flatMap((x) => Array.from({ length: 10 }, () => row(x, detail)));
+  assert(findBrokenTools(many("`url` must be a string")).length === 1, "control: 30 argument errors from 3 callers read as a broken tool");
+  assert(findBrokenTools(many(INVALID_MAX_CHARGE_DETAIL)).length === 0, "30 refused maximums from 3 callers do not");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nAll passed");

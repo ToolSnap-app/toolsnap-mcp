@@ -49,7 +49,7 @@ import { reserveCallNonce, releaseCallNonce, resolveCallNonce, recordAcceptedTx,
 import { confirmAuthorizationPaid } from "../x402/onchain.js";
 import { maybeCheckRelayerBalance } from "../alerts/relayer-balance.js";
 import type { SettlementResult } from "../x402/middleware.js";
-import { MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY, readMaxCharge } from "../x402/max-charge.js";
+import { INVALID_MAX_CHARGE_DETAIL, MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY, readMaxCharge } from "../x402/max-charge.js";
 
 /**
  * Fase 13.1b — attach payer/rail info to video_generate's args (under a
@@ -880,20 +880,25 @@ export async function dispatch(
       // is refused here, for any tool and any rail, before anything runs: the
       // caller believes it has a limit. A valid one is enforced in PATH A.5.
       // -----------------------------------------------------------------------
-      const maxCharge = readMaxCharge(params._meta);
+      const maxCharge = readMaxCharge(request);
       if (maxCharge.kind === "invalid") {
-        log({
-          toolName,
-          // With an account, the type of its other refusals; without one, a
-          // caller mistake (error-classification.ts), which pages nobody.
-          paymentType: fiatIdentity ? (fiatIdentity.source === "oauth" ? "oauth_rejected" : "api_key_rejected") : "tool_error",
-          payer: fiatIdentity?.payerLabel ?? anonPayer,
-          revenueUsdc: 0,
-          latencyMs: 0,
-          detail: "invalid_max_charge: it must be a whole number of micro-USDC",
-          client: clientUA,
-          internal: isInternal,
-        });
+        // Without an account, logged within the same budget as an unpaid 402:
+        // anyone can send it, and the answer is the same every time.
+        if (fiatIdentity || (await checkAbuseRateLimit(env, `402:${clientIp}`))) {
+          log({
+            toolName,
+            // With an account, the type of its other refusals; without one, a
+            // caller mistake (error-classification.ts) that findBrokenTools
+            // leaves out (alerts/health.ts): the tool never ran.
+            paymentType: fiatIdentity ? (fiatIdentity.source === "oauth" ? "oauth_rejected" : "api_key_rejected") : "tool_error",
+            payer: fiatIdentity?.payerLabel ?? anonPayer,
+            revenueUsdc: 0,
+            latencyMs: 0,
+            detail: INVALID_MAX_CHARGE_DETAIL,
+            client: clientUA,
+            internal: isInternal,
+          });
+        }
         return successResponse(id, {
           content: [{ type: "text", text: maxCharge.message }],
           isError: true,

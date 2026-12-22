@@ -63,7 +63,7 @@ options, transport stdio. To keep everything on your machine, add `--offline`.
 Check it from a terminal: `npx -y toolsnap --version`.
 
 `npx -y toolsnap` takes the latest version each time it starts. To stay on one
-version (it can sign payments if you give it a wallet), write `toolsnap@0.1.0`
+version (it can sign payments if you give it a wallet), write `toolsnap@0.1.1`
 instead and update on purpose. Every version is published from this
 repository's workflow with npm provenance: `npm audit signatures` checks it.
 
@@ -80,7 +80,12 @@ In both modes the tools that run here have no network access: a URL is
 fetched by the server, behind its own SSRF guard, not from your IP. Requests
 to the server never follow a redirect, and a server that does not answer the
 handshake or `tools/list` within 5 s leaves only the local tools listed
-(with a note); local tools never wait for it.
+(with a note); local tools never wait for it. A connection that fails at once
+is tried one more time before that list is sent. After it, the companion
+keeps trying in the background (after 1 s, 2 s, 4 s, up to every 5 minutes)
+and, when the server answers, sends `notifications/tools/list_changed` so
+that your client asks for the full list. If your client ignores that notice,
+restart it. The note and stderr say why the connection failed, never your key.
 
 **Online, the session as a whole can move local content out.** An agent
 that can both read local files and ask the server to fetch a URL can put what

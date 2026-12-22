@@ -75,18 +75,20 @@ function convertToMarkdown(html: string): string {
         .join("\n") + "\n"
   );
 
+  // A short tag name must end where it says: (?=[\s/>]) keeps <b> from
+  // matching <body>, <br> or <b-icon>, <i> from <img>, <a> from <area>...
   // Strong / bold
-  md = md.replace(/<(?:strong|b)[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, "**$1**");
+  md = md.replace(/<(?:strong|b)(?=[\s/>])[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, "**$1**");
 
   // Em / italic
-  md = md.replace(/<(?:em|i)[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, "*$1*");
+  md = md.replace(/<(?:em|i)(?=[\s/>])[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, "*$1*");
 
   // Inline code (not inside pre — already replaced above)
   md = md.replace(/<code[^>]*>([^<]*?)<\/code>/gi, "`$1`");
 
   // Links
   md = md.replace(
-    /<a[^>]+href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi,
+    /<a(?=[\s/>])[^>]+href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi,
     (_, href: string, text: string) => {
       const clean = stripTags(text);
       return clean ? `[${clean}](${href})` : href;
@@ -94,7 +96,7 @@ function convertToMarkdown(html: string): string {
   );
   // Links with single quotes
   md = md.replace(
-    /<a[^>]+href='([^']*)'[^>]*>([\s\S]*?)<\/a>/gi,
+    /<a(?=[\s/>])[^>]+href='([^']*)'[^>]*>([\s\S]*?)<\/a>/gi,
     (_, href: string, text: string) => {
       const clean = stripTags(text);
       return clean ? `[${clean}](${href})` : href;
@@ -109,7 +111,7 @@ function convertToMarkdown(html: string): string {
   md = md.replace(/<ul[^>]*>([\s\S]*?)<\/ul>/gi, (_, items: string) => {
     return (
       items.replace(
-        /<li[^>]*>([\s\S]*?)<\/li>/gi,
+        /<li(?=[\s/>])[^>]*>([\s\S]*?)<\/li>/gi,
         (__, item: string) => `- ${stripTags(item)}\n`
       ) + "\n"
     );
@@ -119,7 +121,7 @@ function convertToMarkdown(html: string): string {
   md = md.replace(/<ol[^>]*>([\s\S]*?)<\/ol>/gi, (_, items: string) => {
     let counter = 0;
     return (
-      items.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (__, item: string) => {
+      items.replace(/<li(?=[\s/>])[^>]*>([\s\S]*?)<\/li>/gi, (__, item: string) => {
         counter++;
         return `${counter}. ${stripTags(item)}\n`;
       }) + "\n"
@@ -134,7 +136,7 @@ function convertToMarkdown(html: string): string {
 
   // Paragraphs
   md = md.replace(
-    /<p[^>]*>([\s\S]*?)<\/p>/gi,
+    /<p(?=[\s/>])[^>]*>([\s\S]*?)<\/p>/gi,
     (_, content: string) => `\n${content.trim()}\n`
   );
 

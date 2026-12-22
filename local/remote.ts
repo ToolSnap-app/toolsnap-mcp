@@ -47,6 +47,40 @@ export function checkRemoteUrl(raw: string): { ok: true; url: string } | { ok: f
   return { ok: false, error: `TOOLSNAP_REMOTE must be https (plain http only to localhost): ${u.origin}` };
 }
 
+/**
+ * Why a fetch failed, for the person who has to fix it. fetch only says
+ * "fetch failed"; the reason (DNS, refused, timed out, TLS) is in err.cause,
+ * which for a host with several addresses is an AggregateError with an empty
+ * message and one error per address. The API key is taken out, whatever the
+ * text says, and so is this machine's own address.
+ */
+export function fetchFailure(err: unknown, apiKey?: string): string {
+  type Cause = { message?: unknown; code?: unknown; errors?: unknown; cause?: unknown };
+  const reasons: string[] = [];
+  const add = (e: unknown) => {
+    const { message, code } = (typeof e === "object" && e ? e : { message: e }) as Cause;
+    const m = typeof message === "string" ? message : "";
+    const c = typeof code === "string" ? code : "";
+    const reason = c && !m.includes(c) ? (m ? `${c}: ${m}` : c) : m;
+    if (reason && !reasons.includes(reason)) reasons.push(reason);
+  };
+  let cause = (err as Cause | null)?.cause;
+  for (let depth = 0; cause && depth < 3; depth++) {
+    const { errors, cause: next } = cause as Cause;
+    if (Array.isArray(errors) && errors.length) errors.forEach(add);
+    else add(cause);
+    cause = next;
+  }
+  let out = err instanceof Error ? err.message : String(err);
+  if (reasons.length) out += ` (${reasons.join("; ")})`;
+  if (apiKey) out = out.split(apiKey).join("[API key]");
+  return out
+    .replace(/\bsk_[\w-]+/g, "[API key]")
+    .replace(/ - Local \([^)]*\)/g, "")
+    .replace(/\s+/g, " ")
+    .slice(0, 500);
+}
+
 export class Remote {
   readonly url: string;
   private sessionId: string | null = null;
@@ -92,8 +126,8 @@ export class Remote {
       onSent?.();
       res = await pending;
     } catch (err) {
-      const e = err as Error & { cause?: { message?: string } };
-      const why = e?.name === "TimeoutError" ? `no answer in ${Math.round(timeoutMs / 1000)} s` : /redirect/i.test(`${e?.message} ${e?.cause?.message ?? ""}`) ? "it answered with a redirect, which is not followed" : (e?.message ?? String(err));
+      const failure = fetchFailure(err, this.opts.apiKey);
+      const why = (err as Error)?.name === "TimeoutError" ? `no answer in ${Math.round(timeoutMs / 1000)} s` : /redirect/i.test(failure) ? "it answered with a redirect, which is not followed" : failure;
       throw new Error(`Could not reach ToolSnap at ${new URL(this.url).origin}: ${why}`);
     }
     if (res.status >= 300 && res.status < 400) throw new Error(`Could not reach ToolSnap at ${new URL(this.url).origin}: it answered with a redirect, which is not followed`);
@@ -157,9 +191,11 @@ export class Remote {
         if (r.error) throw new Error(`ToolSnap refused the connection: ${r.error.message}`);
         await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, this.startupMs);
       })();
-      // A failed handshake is retried on the next call.
+      // A failed handshake is retried on the next call, from scratch: a
+      // session id from its first half is not sent again.
       this.init.catch(() => {
         this.init = null;
+        this.sessionId = null;
       });
     }
     return this.init;

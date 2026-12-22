@@ -4,6 +4,7 @@
 // server with the user's credentials (routing.ts decides which is which).
 // Offline it lists and runs only the local tools and opens no connection.
 
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { McpTool } from "../src/mcp/types.js";
 import { pdfTextExtractTool } from "../src/tools/pdf-text-extract.js";
@@ -27,6 +28,17 @@ import type { Payer } from "./payments.js";
 export const LOCAL_FILE_BYTES = 50_000_000;
 /** PDFs may be bigger. */
 export const LOCAL_PDF_BYTES = 200_000_000;
+
+// When the server cannot be reached for tools/list. A failure this fast is
+// tried once more before answering, since some clients keep the first list
+// they get; together these stay under the 5 s a silent server may take.
+const FAST_FAILURE_MS = 1500;
+const FAST_RETRY_AFTER_MS = 250;
+const FAST_RETRY_LIMIT_MS = 2000;
+// After a list without the server's tools: tried again in the background,
+// waiting twice as long each time.
+const RETRY_FIRST_MS = 1000;
+const RETRY_MAX_MS = 300_000;
 
 const FILE_TOOLS: McpTool[] = [pdfTextExtractTool, csvQueryTool, jsonQueryTool, htmlToMarkdownTool, htmlTableExtractTool];
 
@@ -88,6 +100,8 @@ export interface ServerOptions {
   payer?: Payer;
   /** How long a tool call waits for the client's roots (ms). */
   rootsWaitMs?: number;
+  /** First wait before the server's tools are asked for again in the background (ms); it doubles up to 5 min. */
+  retryFirstMs?: number;
 }
 
 const reply = (id: unknown, result: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result });
@@ -261,17 +275,63 @@ export function createServer(opts: ServerOptions) {
     return callRemote(d);
   }
 
-  /** The joined list. A remote that does not answer within its startup limit leaves only the local tools, with a note. */
+  /** The server's tools; one more try if the first failed at once. */
+  async function listRemote(): Promise<unknown[]> {
+    const t0 = Date.now();
+    try {
+      return await opts.remote!.listTools();
+    } catch (err) {
+      if (Date.now() - t0 > FAST_FAILURE_MS) throw err;
+      await sleep(FAST_RETRY_AFTER_MS);
+      const limit = sleep(FAST_RETRY_LIMIT_MS, undefined, { ref: false }).then(() => {
+        throw err;
+      });
+      return await Promise.race([opts.remote!.listTools(), limit]);
+    }
+  }
+
+  /** The client's last list lacks the server's tools. */
+  let partialList = false;
+  let completing = false;
+
+  /** Gets the missing tools in the background and tells the client to ask for the list again. Never keeps the process alive. */
+  async function completeList(reason: string): Promise<void> {
+    if (completing) return;
+    completing = true;
+    for (let wait = opts.retryFirstMs ?? RETRY_FIRST_MS; partialList; wait = Math.min(wait * 2, RETRY_MAX_MS)) {
+      await sleep(wait, undefined, { ref: false });
+      if (!partialList) break; // the client asked again meanwhile and got the whole list
+      try {
+        await opts.remote!.listTools();
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        if (why !== reason) process.stderr.write(`[toolsnap] ${why}. Still retrying.\n`);
+        reason = why;
+        continue;
+      }
+      if (!partialList) break;
+      partialList = false;
+      process.stderr.write("[toolsnap] ToolSnap answered: the client is told that the tool list changed.\n");
+      opts.send(JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }));
+    }
+    completing = false;
+  }
+
+  /** The joined list. A remote that does not answer within its startup limit leaves only the local tools, with a note, until it does. */
   async function listTools(): Promise<{ tools: unknown[]; _meta?: Record<string, unknown> }> {
     if (offline) return { tools: defs };
     let remoteTools: unknown[] = [];
     try {
-      remoteTools = await opts.remote!.listTools();
+      remoteTools = await listRemote();
     } catch (err) {
-      const note = `${err instanceof Error ? err.message : String(err)}. Only the tools that run on this machine are listed; ask for the list again to retry.`;
+      const reason = err instanceof Error ? err.message : String(err);
+      const note = `${reason}. Only the tools that run on this machine are listed for now; the server is retried in the background and the full list is announced when it answers.`;
       process.stderr.write(`[toolsnap] ${note}\n`);
+      partialList = true;
+      void completeList(reason);
       return { tools: defs, _meta: { "toolsnap/note": note } };
     }
+    partialList = false;
     const local = new Set(defs.map((t) => t.name));
     return { tools: [...defs, ...remoteTools.filter((t) => !local.has(String((t as { name?: unknown }).name))).map((t) => remoteDefinition(t as Record<string, unknown>))] };
   }
@@ -304,7 +364,8 @@ export function createServer(opts: ServerOptions) {
         opts.send(
           reply(id, {
             protocolVersion: version,
-            capabilities: { tools: {} },
+            // Offline the list never changes.
+            capabilities: { tools: offline ? {} : { listChanged: true } },
             serverInfo: { name: "toolsnap", version: VERSION },
             instructions: offline
               ? "ToolSnap local companion (offline). Reads files only inside the shared folders (--root, or your client's roots). Use doc_outline, then doc_search, then doc_read on large documents instead of loading them; pass output_path to write a result to a file in toolsnap-out/."

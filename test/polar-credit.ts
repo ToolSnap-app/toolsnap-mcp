@@ -357,6 +357,10 @@ console.log("\nD1 takes longer than Polar waits");
   w.d1.db.batch = batch;
   const again = await w.deliver({ id: "ord-1" });
   assert(again.status === 200 && same(money(w, "ord-1"), FIVE), "and Polar's retry changes nothing", again);
+  const quick = makeWorld();
+  await quick.deliver({ id: "ord-1" });
+  await new Promise((resolve) => realSetTimeout(resolve, 60));
+  assert(telegram.length === 1 && telegram[0].includes("compra de créditos"), "an order credited in time raises no alarm later", telegram);
   globalThis.setTimeout = realSetTimeout;
 }
 

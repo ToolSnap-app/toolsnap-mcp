@@ -63,7 +63,7 @@ options, transport stdio. To keep everything on your machine, add `--offline`.
 Check it from a terminal: `npx -y toolsnap --version`.
 
 `npx -y toolsnap` takes the latest version each time it starts. To stay on one
-version (it can sign payments if you give it a wallet), write `toolsnap@0.1.1`
+version (it can sign payments if you give it a wallet), write `toolsnap@0.2.0`
 instead and update on purpose. Every version is published from this
 repository's workflow with npm provenance: `npm audit signatures` checks it.
 

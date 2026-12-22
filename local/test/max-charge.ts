@@ -342,6 +342,20 @@ console.log("\n[8d] the server changes version with the companion open");
     check(back.every((r) => r.isError) && srv.charged() === before, "a server that went back to a version without it: none of 5 at once is sent");
     await srv.fake.close();
 
+    // A slow answer from the previous session arrives after the new one is open.
+    later(0);
+    const slow = await server();
+    const l = companion(slow.fake.url);
+    await l.call("paid_tool");
+    slow.st.answer = ((b: { id: unknown; params: { name: string } }) => (b.params.name === "fetch_metadata" ? new Promise((r) => setTimeout(() => r({ ...(rpcResult(b.id, { content: [{ type: "text", text: "late" }] }) as object), headers: { "Mcp-Session-Id": "s1" } }), 200)) : undefined)) as never;
+    later(ANNOUNCEMENT_MAX_AGE_MS + 1000);
+    const late = l.call("fetch_metadata", { url: "https://example.com" });
+    await l.call("video_generate", { prompt: "x" });
+    await late;
+    await l.call("paid_tool");
+    check(slow.inits() === 2 && slow.fake.seen.at(-1)?.headers["mcp-session-id"] === "s2", "a late answer of the previous session does not bring it back");
+    await slow.fake.close();
+
     // The server stops answering `initialize`: only the calls that need the announcement fail.
     later(0);
     const half = await server();

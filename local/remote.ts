@@ -165,7 +165,8 @@ export class Remote {
     if (res.status >= 300 && res.status < 400) throw new NotDelivered(`Could not reach ToolSnap at ${new URL(this.url).origin}: it answered with a redirect, which is not followed`);
     if (hadSession && res.status === 404) throw new SessionLost("session lost");
     const sid = res.headers.get("mcp-session-id");
-    if (sid) this.sessionId = sid;
+    // Only `initialize` gives a session: a slow answer from the previous one must not bring it back.
+    if (sid && message.method === "initialize") this.sessionId = sid;
     if (res.status === 202) return null;
     const body = await res.text();
     if (!body.trim()) {

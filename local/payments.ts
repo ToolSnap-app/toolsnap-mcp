@@ -235,7 +235,9 @@ export class Payer {
         if (why) {
           // Over the per-call limit at a price learned from an answer: it may
           // have come down since, so the list is read again for the next call.
-          if (toReserve > this.cfg.maxPriceMicro && this.learned.delete(tool)) this.prices = null;
+          // Not without a maximum: a list that does not name the tool would let
+          // that call go out, and be charged, as a free one.
+          if (max !== null && toReserve > this.cfg.maxPriceMicro && this.learned.delete(tool)) this.prices = null;
           return refusal(why);
         }
         this.spentMicro += toReserve; // no await between the check and this line

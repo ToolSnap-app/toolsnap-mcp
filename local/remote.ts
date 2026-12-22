@@ -121,14 +121,14 @@ export class Remote {
     return !!this.opts.apiKey;
   }
 
-  private headers(): Record<string, string> {
+  private headers(sessionId: string | null): Record<string, string> {
     const h: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       "User-Agent": `${CLIENT_NAME}/${this.opts.version}`,
     };
     if (this.opts.apiKey) h.Authorization = `Bearer ${this.opts.apiKey}`;
-    if (this.sessionId) h["Mcp-Session-Id"] = this.sessionId;
+    if (sessionId) h["Mcp-Session-Id"] = sessionId;
     return h;
   }
 
@@ -139,11 +139,13 @@ export class Remote {
    */
   async post(message: Record<string, unknown>, timeoutMs = this.opts.timeoutMs ?? 120_000, onSent?: () => void): Promise<RpcResponse | null> {
     let res: Response;
-    const hadSession = this.sessionId !== null;
+    // `initialize` opens a session: it never goes inside another one.
+    const sessionId = message.method === "initialize" ? null : this.sessionId;
+    const hadSession = sessionId !== null;
     try {
       const pending = this.opts.fetch(this.url, {
         method: "POST",
-        headers: this.headers(),
+        headers: this.headers(sessionId),
         body: JSON.stringify(message),
         redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
@@ -152,9 +154,10 @@ export class Remote {
       res = await pending;
     } catch (err) {
       const failure = fetchFailure(err, this.opts.apiKey);
-      const why = (err as Error)?.name === "TimeoutError" ? `no answer in ${Math.round(timeoutMs / 1000)} s` : /redirect/i.test(failure) ? "it answered with a redirect, which is not followed" : failure;
+      const redirected = /redirect/i.test(failure);
+      const why = (err as Error)?.name === "TimeoutError" ? `no answer in ${Math.round(timeoutMs / 1000)} s` : redirected ? "it answered with a redirect, which is not followed" : failure;
       const message = `Could not reach ToolSnap at ${new URL(this.url).origin}: ${why}`;
-      throw neverConnected(err) ? new NotDelivered(message) : new Error(message);
+      throw redirected || neverConnected(err) ? new NotDelivered(message) : new Error(message);
     }
     // Refused at the door (a rate limit, a firewall, a body too large) without
     // reaching the tools, which always answer in JSON-RPC. 408 and 5xx say nothing.
@@ -174,6 +177,11 @@ export class Remote {
     try {
       parsed = JSON.parse(json) as RpcResponse;
     } catch {
+      throw new Refused(`ToolSnap answered HTTP ${res.status} with something that is not JSON-RPC.`);
+    }
+    // JSON, but not an answer to this message (an edge's own error page, say).
+    const isObject = (v: unknown) => typeof v === "object" && v !== null;
+    if (message.id !== undefined && !(isObject(parsed) && (isObject(parsed.result) || isObject(parsed.error)))) {
       throw new Refused(`ToolSnap answered HTTP ${res.status} with something that is not JSON-RPC.`);
     }
     if (hadSession && parsed.error && /session/i.test(parsed.error.message) && /not found|unknown|expired/i.test(parsed.error.message)) throw new SessionLost("session lost");
@@ -231,22 +239,38 @@ export class Remote {
   /**
    * Whether the server announced, in its handshake, that it enforces a maximum
    * charge on the account rail. Rejects if it cannot be reached. An answer
-   * older than `maxAgeMs` is asked for again, with a new session: the server
-   * does not end the sessions when its version changes.
+   * older than `maxAgeMs` is asked for again, by opening another session: the
+   * server does not end the sessions when its version changes. Until the new
+   * one is open, and if it cannot be opened, other calls go on in the old one.
    */
   async enforcesMaxCharge(maxAgeMs = Infinity): Promise<boolean> {
     await this.handshake();
-    if (this.rereading || Date.now() - this.announcedAt > maxAgeMs) {
-      this.rereading ??= (async () => {
-        this.init = null;
-        this.sessionId = null;
-        await this.handshake();
-      })().finally(() => {
+    if (Date.now() - this.announcedAt > maxAgeMs) {
+      this.rereading ??= this.open().finally(() => {
         this.rereading = null;
       });
-      await this.rereading;
+      try {
+        await this.rereading;
+      } catch (err) {
+        throw new NotDelivered(err instanceof Error ? err.message : String(err));
+      }
     }
     return this.maxCharge;
+  }
+
+  /** The handshake: opens a session and reads what the server announces. */
+  private async open(): Promise<void> {
+    const r = await this.raw(
+      "initialize",
+      { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: CLIENT_NAME, version: this.opts.version } },
+      this.startupMs,
+    );
+    if (r.error) throw new Error(`ToolSnap refused the connection: ${r.error.message}`);
+    const caps = r.result?.capabilities as { experimental?: Record<string, { version?: unknown; unit?: unknown } | undefined> } | undefined;
+    const announced = caps?.experimental?.[MAX_CHARGE_META_KEY];
+    this.maxCharge = announced?.version === MAX_CHARGE_CAPABILITY.version && announced.unit === MAX_CHARGE_CAPABILITY.unit;
+    this.announcedAt = Date.now();
+    await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, this.startupMs);
   }
 
   private get startupMs(): number {
@@ -255,19 +279,7 @@ export class Remote {
 
   ensureInit(): Promise<void> {
     if (!this.init) {
-      this.init = (async () => {
-        const r = await this.raw(
-          "initialize",
-          { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: CLIENT_NAME, version: this.opts.version } },
-          this.startupMs,
-        );
-        if (r.error) throw new Error(`ToolSnap refused the connection: ${r.error.message}`);
-        const caps = r.result?.capabilities as { experimental?: Record<string, { version?: unknown; unit?: unknown } | undefined> } | undefined;
-        const announced = caps?.experimental?.[MAX_CHARGE_META_KEY];
-        this.maxCharge = announced?.version === MAX_CHARGE_CAPABILITY.version && announced.unit === MAX_CHARGE_CAPABILITY.unit;
-        this.announcedAt = Date.now();
-        await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, this.startupMs);
-      })();
+      this.init = this.open();
       // A failed handshake is retried on the next call, from scratch: a
       // session id from its first half is not sent again.
       this.init.catch(() => {

@@ -265,6 +265,12 @@ console.log("\n[8b] a paid tool the price list does not name (finding 1 of the r
   const o = companion(old.fake.url);
   for (let i = 0; i < 100; i++) await o.call("doc_ask", { question: "q" });
   check(old.charged() === 990_000n && o.payer.spentMicro === 990_000n, `a server that enforces no maximum: the first charge gives the price, and the session limit holds in series (${old.charged()})`);
+  for (const [price, session] of [["0.01", "1.00"], ["0.01", "0.05"], ["0", "0"]]) {
+    const before = old.charged();
+    const low = companion(old.fake.url, { price, session });
+    for (let i = 0; i < 20; i++) await low.call("doc_ask", { question: "q" });
+    check(old.charged() - before === 15_000n, `the same with limits of ${price} and ${session}: one charge, and never again (${old.charged() - before})`);
+  }
   await old.fake.close();
 }
 
@@ -277,10 +283,14 @@ console.log("\n[8c] answers that do not say what was charged");
   const cases: [string, FakeAnswer, bigint][] = [
     ["HTTP 429 from the edge, not JSON-RPC", html(429), 0n],
     ["HTTP 403 from the edge", html(403), 0n],
+    ["HTTP 429 in JSON that is not JSON-RPC", { status: 429, json: { title: "Error 1015", status: 429 } }, 0n],
+    ["HTTP 429 in JSON with an error that is only text", { status: 429, json: { error: "rate_limited" } }, 0n],
+    ["HTTP 200 in JSON that is not JSON-RPC", { json: { title: "hello" } }, 10_000n],
+    ["a redirect", { status: 302, headers: { Location: "http://127.0.0.1:9/" } }, 0n],
     ["HTTP 502", html(502), 10_000n],
     ["HTTP 408", html(408), 10_000n],
     ["a JSON-RPC error of the server (-32000)", rpcError(-32000), 10_000n],
-    ["invalid parameters (-32602)", rpcError(-32602), 0n],
+    ...[-32700, -32600, -32601, -32602].map((code): [string, FakeAnswer, bigint] => [`a JSON-RPC error before running (${code})`, rpcError(code), 0n]),
     ["companion too old", rpcError(-32000, { code: "client_too_old", min_version: "9.9.9" }), 0n],
     ["insufficient balance (402)", rpcError(402, { x402Version: 2, accepts: [] }), 0n],
     ["an error of the tool", rpcResult("x", { isError: true, content: [{ type: "text", text: "bad" }] }), 0n],
@@ -293,6 +303,7 @@ console.log("\n[8c] answers that do not say what was charged");
     const r = await c.call("paid_tool");
     srv.st.answer = undefined;
     const says = /may have run and charged/.test(r.text);
+    check(r.isError || what === "a result without the charge", `${what}: shown as ${r.isError ? "an error" : "a result"}`);
     check(c.payer.spentMicro === counted && says === (counted > 0n && r.isError) && !/\.\./.test(r.text), `${what}: ${counted} counted (${c.payer.spentMicro}; ${r.text.slice(0, 60)})`);
   }
   const c = companion(srv.fake.url);
@@ -321,12 +332,30 @@ console.log("\n[8d] the server changes version with the companion open");
     later(ANNOUNCEMENT_MAX_AGE_MS + 1000);
     const rs = await Promise.all(Array.from({ length: 5 }, () => c.call("video_generate", { prompt: "x" })));
     check(rs.every((r) => !r.isError) && srv.inits() === 2, `after that, 5 at once ask once and run (${srv.inits()} handshakes)`);
+    await c.call("video_generate", { prompt: "x" });
+    check(srv.inits() === 2, "and it is not asked again until another 5 minutes pass");
+    check(srv.fake.seen.filter((x) => x.body?.method === "initialize").every((x) => x.headers["mcp-session-id"] === undefined), "each handshake opens a session of its own, outside the previous one");
     srv.st.announce = srv.st.enforce = false;
     later(2 * ANNOUNCEMENT_MAX_AGE_MS + 2000);
     const before = srv.charged();
     const back = await Promise.all(Array.from({ length: 5 }, () => c.call("video_generate", { prompt: "x" })));
     check(back.every((r) => r.isError) && srv.charged() === before, "a server that went back to a version without it: none of 5 at once is sent");
     await srv.fake.close();
+
+    // The server stops answering `initialize`: only the calls that need the announcement fail.
+    later(0);
+    const half = await server();
+    let mute = false;
+    const h = companion(half.fake.url, { timeoutMs: 3000, fetch: ((u: string, i: RequestInit) => (mute && /"initialize"/.test(String(i.body)) ? new Promise((_, no) => setTimeout(() => no(new TypeError("fetch failed")), 300)) : fetch(u, i))) as typeof fetch });
+    await h.call("paid_tool");
+    mute = true;
+    later(ANNOUNCEMENT_MAX_AGE_MS + 1000);
+    const [video, paid, free] = await Promise.all([h.call("video_generate", { prompt: "x" }), h.call("paid_tool"), h.call("fetch_metadata", { url: "https://example.com" })]);
+    check(video.isError && /Could not reach/.test(video.text) && !paid.isError && !free.isError && h.payer.spentMicro === 20_000n, "the announcement cannot be read again: the call that needs it fails without counting, the others go on in the old session");
+    check(!(await h.call("paid_tool")).isError, "and they still do afterwards");
+    mute = false;
+    check(!(await h.call("video_generate", { prompt: "x" })).isError, "when it answers again, everything runs");
+    await half.fake.close();
   } finally {
     Date.now = realNow;
   }

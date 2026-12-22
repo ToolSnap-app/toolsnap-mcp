@@ -169,11 +169,14 @@ console.log("\n[3] after the deposit, the call is signed for what it reserved");
 console.log("\n[4] a deposit that is not confirmed");
 {
   const failures: [string, Special, RegExp][] = [
-    ["a JSON-RPC error", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: -32000, message: "boom." } } }), /: boom\. Before/],
-    ["an error with no message", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: -32603 } } }) as FakeAnswer, /did not confirm it\. Before/],
-    ["the server's database down", (b) => ({ json: d1UnavailableRpc(b.id, new Date(), { charged: false }) }), /did not confirm it: .+\. Before/],
-    ["asked to deposit again", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: 402, message: "Insufficient USDC", data: { x402Version: 2, accepts: [] } } } }), /: Insufficient USDC\. Before/],
+    ["a JSON-RPC error", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: -32000, message: "boom." } } }), /: boom\. The money may/],
+    ["an error with no message", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: -32603 } } }) as FakeAnswer, /did not confirm it\. The money may/],
+    ["the server's database down", (b) => ({ json: d1UnavailableRpc(b.id, new Date(), { charged: false }) }), /did not confirm it: .+\. The money may/],
+    ["asked to deposit again", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: 402, message: "Insufficient USDC", data: { x402Version: 2, accepts: [] } } } }), /: Insufficient USDC\. The money may/],
     ["sent but not confirmed on-chain", (b) => rpcResult(b.id, { content: [{ type: "text", text: "Deposit submitted in tx 0xabc but not confirmed on-chain yet." }], isError: true }), /tx 0xabc/],
+    ["a message that is not text", (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: -32000, message: { a: 1 } } } }) as FakeAnswer, /did not confirm it\. The money may/],
+    ["content that is not a list", (b) => rpcResult(b.id, { content: "no", isError: true }), /did not confirm it\. The money may/],
+    ["content with a null", (b) => rpcResult(b.id, { content: [null, { type: "text", text: "tx 0x123" }], isError: true }), /: tx 0x123\. The money may/],
     ["paid but not credited", (b) => rpcResult(b.id, { content: [{ type: "text", text: "Deposit settled on-chain (tx 0xdef) but crediting the balance failed" }], isError: true }), /tx 0xdef/],
   ];
   const expect = async (label: string, says: RegExp, o: Opts, onDeposit?: Special) => {
@@ -181,17 +184,17 @@ console.log("\n[4] a deposit that is not confirmed");
       const srv = await ledger({ balance: tool === "dear" ? 600_000n : 0n, cost: { [tool]: cost }, onDeposit });
       const c = companion(srv.url, { price: "1.00", session: "2.00", list: { [tool]: cost }, ...o });
       const r = await c.call(tool);
-      const told = r.isError && says.test(r.text) && r.text.includes(`Before you deposit again or restart the companion, look at the balance of ${ADDRESS} with account_balance. Its 0.5 USDC stay counted`) && /^Insufficient prepaid balance/.test(r.text);
+      const told = r.isError && says.test(r.text) && r.text.includes(`even if account_balance does not show it. Before you deposit again or restart the companion, look at the transactions of ${ADDRESS} on Base. Its 0.5 USDC stay counted`) && /^Insufficient prepaid balance/.test(r.text);
       check(told && srv.st.signed.length === 1 && c.payer.spentMicro === 500_000n, `${label} (${tool}): told, not sent again, ${c.payer.spentMicro} counted`);
       const again = await c.call(tool);
-      check(/Not deposited again: ToolSnap did not confirm/.test(again.text) && again.text.includes(ADDRESS) && !/Top up yourself or restart/.test(again.text) && srv.st.deposits.length <= 1 && c.payer.spentMicro === 500_000n, `${label} (${tool}): no second deposit`);
+      check(/Not deposited again: ToolSnap did not confirm/.test(again.text) && says.test(again.text.replace("signed before", "did not confirm it")) && again.text.includes(ADDRESS) && !/Top up yourself or restart/.test(again.text) && srv.st.deposits.length <= 1 && c.payer.spentMicro === 500_000n, `${label} (${tool}): no second deposit`);
       await srv.close();
     }
   };
   for (const [label, answer, says] of failures) await expect(label, says, {}, answer);
-  await expect("no answer", /did not confirm it\. Before/, { depositCall: async () => null });
-  await expect("a timeout", /: timed out\. Before/, { depositCall: async () => { throw new Error("timed out."); } });
-  await expect("never delivered", /: no route\. Before/, { depositCall: async () => { throw new NotDelivered("no route"); } });
+  await expect("no answer", /did not confirm it\. The money may/, { depositCall: async () => null });
+  await expect("a timeout", /: timed out\. The money may/, { depositCall: async () => { throw new Error("timed out."); } });
+  await expect("never delivered", /: no route\. The money may/, { depositCall: async () => { throw new NotDelivered("no route"); } });
 }
 
 console.log("\n[5] what the call sent after the deposit counts");
@@ -220,6 +223,23 @@ console.log("\n[5] what the call sent after the deposit counts");
       check(srv.st.deposits.length === 1 && srv.st.signed.length === 2 && c.payer.spentMicro === want && text && r.text.endsWith(MADE), `${label} (${tool}): ${c.payer.spentMicro} counted${text ? "" : `, and it says: ${r.text}`}`);
       await srv.close();
     }
+  }
+  // Broken shapes in an answer already paid: kept, with the note after it.
+  for (const [label, content, starts] of [["text", "plain", "plain\n"], ["an object", { a: 1 }, '{"a":1}\n'], ["nothing", undefined, "An automatic"]] as const) {
+    const srv = await ledger({ cost: COST, onPaid: (b) => rpcResult(b.id, { content, _meta: { "x402/payment-response": { success: true, charged_usdc: "0.01" } } }) });
+    const c = companion(srv.url, { list: COST });
+    const r = await c.call("cheap");
+    check(!r.isError && r.text.startsWith(starts) && r.text.endsWith(MADE), `an answer whose content is ${label}: kept, and the deposit is told`);
+    await srv.close();
+  }
+  {
+    const srv = await ledger({ cost: COST, onPaid: (b) => ({ json: { jsonrpc: "2.0", id: b.id, error: { code: -32602, message: "no.", data: "why" } } }) });
+    const c = companion(srv.url, { list: COST });
+    let raw: any;
+    const send = async (meta?: Record<string, unknown>) => (raw = await new Remote({ url: srv.url, version: "test", fetch }).callTool("cheap", {}, meta));
+    const r = await c.payer.call(send, "cheap");
+    check(raw.error.data === "why" && JSON.stringify(r.error!.data) === JSON.stringify({ data: "why", proxy_note: MADE }) && r.error!.message === `no. ${MADE}`, "an error whose data is text: kept too");
+    await srv.close();
   }
   // The connection: cut after sending, or never open.
   for (const [label, err, high] of [["a cut connection", new Error("cut."), 900_000n], ["never delivered", new NotDelivered("no route"), 500_000n]] as const) {
@@ -277,6 +297,8 @@ console.log("\n[6b] one deposit, however many ask at once");
   const rs = await Promise.all(Array.from({ length: 8 }, () => c.call("account_deposit")));
   check(srv.st.deposits.length === 1 && c.payer.spentMicro === 500_000n && rs.filter((r) => !r.isError).length === 1, `account_deposit 8 times at once: ${srv.st.deposits.length} deposit, ${c.payer.spentMicro} counted`);
   check(rs.filter((r) => /Not deposited again: .* is under way\. Call it again in a moment\.$/.test(r.text)).length === 7, "the others are told to wait, not to deposit");
+  const crossed = await c.payer.call(async () => ({ error: { code: 402, message: "Insufficient", data: { x402Version: 2, resource: { url: "mcp://tool/account_deposit" }, accepts: [{ ...ACCEPT, amount: "500000" }] } } }) as never, "cheap");
+  check(/it already made one of 0\.5 USDC\. Call it again, and top up yourself only if the balance still does not cover it\.$/.test(crossed.error!.message) && c.payer.spentMicro === 500_000n, "a call whose answer crossed with the deposit: told to repeat it first");
   const last = await c.call("account_deposit");
   check(/it already made one of 0\.5 USDC\. Top up yourself or restart it\.$/.test(last.text) && srv.st.deposits.length === 1, "afterwards: it already made one");
   await srv.close();

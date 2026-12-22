@@ -138,8 +138,8 @@ const neverRan = (e: NonNullable<RpcResponse["error"]>) => NOT_RUN.has(e.code) |
 const staysCounted = (micro: bigint) => `${microToUsdc(micro)} USDC stay counted in this session's limit until the companion restarts.`;
 const mayBeCharged = (micro: bigint) => (micro > 0n ? `The server may have run and charged this call, so its ${staysCounted(micro)}` : "The server may have run and charged this call.");
 
-/** What to do about a deposit nobody confirmed. Without an API key, account_balance needs the address. */
-const checkFirst = (address: string | undefined) => `Before you deposit again or restart the companion, look at the balance${address ? ` of ${address}` : ""} with account_balance.`;
+/** About a deposit nobody confirmed: a balance of 0 does not prove that it was not paid. */
+const checkFirst = (address: string | undefined) => `The money may have left the wallet even if account_balance does not show it. Before you deposit again or restart the companion, look at the transactions of ${address ?? "the wallet"} on Base.`;
 
 /** A call that was sent, and what it holds of the session limit. */
 interface Sent {
@@ -163,6 +163,8 @@ export class Payer {
   private prices: Promise<PriceList | null> | null = null;
   /** The one automatic deposit of the run. "unconfirmed": signed, and ToolSnap did not say that it was credited. */
   private autoDeposit: "none" | "under way" | "unconfirmed" | "made" = "none";
+  /** What ToolSnap answered to a deposit it did not confirm (it may carry the transaction), as ": text", or nothing. */
+  private depositFailure = "";
   /** The server charged a call without confirming its maximum: it is no longer trusted to enforce one. */
   private maxChargeUnconfirmed = false;
   /** Tools whose price came from an answer of the server, not from its list. */
@@ -406,8 +408,12 @@ export class Payer {
     if (!this.cfg.prepaid || this.cfg.autoDepositMicro === 0n || !this.cfg.walletEnabled) return resp;
     const amount = this.cfg.autoDepositMicro; // set by the person, never by the server
     if (this.autoDeposit === "under way") return note(resp, `Not deposited again: an automatic deposit of ${microToUsdc(amount)} USDC is under way. Call it again in a moment.`);
-    if (this.autoDeposit === "unconfirmed") return note(resp, `Not deposited again: ToolSnap did not confirm the automatic deposit of ${microToUsdc(amount)} USDC signed before. ${checkFirst((await this.getWallet())?.address)}`);
-    if (this.autoDeposit === "made") return note(resp, `Not deposited: the companion makes at most one automatic deposit per run, and it already made one of ${microToUsdc(amount)} USDC. Top up yourself or restart it.`);
+    if (this.autoDeposit === "unconfirmed") return note(resp, `Not deposited again: ToolSnap did not confirm the automatic deposit of ${microToUsdc(amount)} USDC signed before${this.depositFailure}. ${checkFirst((await this.getWallet())?.address)}`);
+    if (this.autoDeposit === "made") {
+      const once = `the companion makes at most one automatic deposit per run, and it already made one of ${microToUsdc(amount)} USDC`;
+      // The answer may have crossed with that deposit: the balance may cover the call by now.
+      return note(resp, call.tool === "account_deposit" ? `Not deposited: ${once}. Top up yourself or restart it.` : `Not deposited: ${once}. Call it again, and top up yourself only if the balance still does not cover it.`);
+    }
     const bad = rejectAccept(accept, this.cfg.allowedPayTo);
     if (bad) return note(resp, `Not deposited: ${bad}.`);
     const need = BigInt(accept.amount as string);
@@ -451,9 +457,10 @@ export class Payer {
       // What was signed can still be settled, so the deposit stays counted. The call is not sent again.
       this.autoDeposit = "unconfirmed";
       this.spentMicro -= extra;
-      failure ||= dep?.error?.message ?? (dep?.result?.content ?? []).map((p) => p.text ?? "").join(" ").trim();
+      failure ||= dep?.error ? str(dep.error.message) : textOf(dep);
+      this.depositFailure = failure ? `: ${failure.replace(/\.$/, "")}` : "";
       this.cfg.log(`deposit not confirmed${failure ? `: ${failure}` : ""}`);
-      return note(resp, `An automatic deposit of ${microToUsdc(amount)} USDC was signed, but ToolSnap did not confirm it${failure ? `: ${failure.replace(/\.$/, "")}` : ""}. ${checkFirst(w.address)} Its ${staysCounted(amount)}`);
+      return note(resp, `An automatic deposit of ${microToUsdc(amount)} USDC was signed, but ToolSnap did not confirm it${this.depositFailure}. ${checkFirst(w.address)} Its ${staysCounted(amount)}`);
     }
     this.autoDeposit = "made";
     if (only) return dep;
@@ -471,11 +478,24 @@ export class Payer {
   }
 }
 
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+/** The text of a result, whatever its shape. */
+const textOf = (resp: RpcResponse | null) => {
+  const content: unknown = resp?.result?.content;
+  return Array.isArray(content) ? content.map((p) => str(p?.text)).join(" ").trim() : "";
+};
+
 /** Adds a line of the companion to an answer. In an error it goes in the message too: clients rarely show `data`. */
 function note(resp: RpcResponse, text: string): RpcResponse {
-  if (resp.error) return { ...resp, error: { ...resp.error, message: `${String(resp.error.message).replace(/\.$/, "")}. ${text}`, data: { ...(resp.error.data as object), proxy_note: text } } };
+  if (resp.error) {
+    const data: unknown = resp.error.data;
+    return { ...resp, error: { ...resp.error, message: `${String(resp.error.message).replace(/\.$/, "")}. ${text}`, data: { ...(typeof data === "object" ? data : { data }), proxy_note: text } } };
+  }
   const result = resp.result ?? {};
-  return { ...resp, result: { ...result, content: [...(result.content ?? []), { type: "text", text }] } };
+  // A content that is not a list is kept as text: this may be the answer of a call already paid.
+  const content: unknown = result.content ?? [];
+  const before = Array.isArray(content) ? content : [{ type: "text", text: typeof content === "string" ? content : JSON.stringify(content) }];
+  return { ...resp, result: { ...result, content: [...before, { type: "text", text }] } };
 }
 
 /** Reads the server's free `pricing` tool: balance price in micro-USDC of each paid tool, and the free tools. */

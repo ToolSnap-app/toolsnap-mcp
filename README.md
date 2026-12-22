@@ -23,7 +23,7 @@ ToolSnap is built around three ideas:
 
 **1. Deterministic — no LLM in the loop.** Most agent stacks now "clean" web pages by paying a second model to summarize them. ToolSnap's extraction is pure parsing: exact quotes, stable output, zero added inference cost, reproducible runs. What you extract is what the page said.
 
-**2. Context-efficient by design.** The biggest cost for AI agents isn't generation — it's context. Loading a raw webpage can burn 50,000+ tokens on HTML boilerplate; connecting a fat MCP server can burn as many in tool definitions. ToolSnap moves the work server-side *and* keeps discovery compact: `tools/list` shows a small curated core, and the full catalog of 47 microtools (web, PDFs, CSV/JSON, sitemaps, RSS, images, media generation…) sits one free `tool_catalog()` call away, executed via `use_tool`.
+**2. Context-efficient by design.** The biggest cost for AI agents isn't generation — it's context. Loading a raw webpage can burn 50,000+ tokens on HTML boilerplate; connecting a fat MCP server can burn as many in tool definitions. ToolSnap moves the work server-side *and* keeps discovery compact: `tools/list` shows a small curated core, and the full catalog of 50 microtools (web, PDFs, CSV/JSON, sitemaps, RSS, images, media generation…) sits one free `tool_catalog()` call away, executed via `use_tool`.
 
 **Benchmark (11 real pages, June 2026):**
 
@@ -84,6 +84,22 @@ Or install the [Claude Code plugin](https://github.com/ToolSnap-app/toolsnap-cla
 /plugin install toolsnap
 ```
 
+### Files on your machine
+
+The server cannot see your disk. To work with local PDFs, CSVs and documents, run the
+local companion, the [`toolsnap`](https://www.npmjs.com/package/toolsnap) package on npm
+(Node.js 20 or later). It reads files by path on your machine and forwards every other
+tool to the server, so use it in place of the URL above, not next to it:
+
+```bash
+claude mcp add toolsnap -- npx -y toolsnap
+```
+
+Online is the default mode: an agent that can read local files and also ask the server to
+fetch a URL could put what it read into that URL. For sensitive data, add `--offline`: only
+the local tools, with no network connection. Other clients, folders and limits:
+[`local/README.md`](local/README.md).
+
 ### Paid tools — connect through the pay-proxy
 
 `scripts/pay-proxy.mjs` is a local stdio MCP server that wraps the remote
@@ -143,7 +159,7 @@ curl -X POST https://mcp.toolsnap.app/mcp \
 
 ## Tools
 
-47 tools total. `tools/list` shows a curated core of 17; discover everything else with the free `tool_catalog` tool and run it with `use_tool(name, args)`.
+50 tools total. `tools/list` shows a curated core of 17; discover everything else with the free `tool_catalog` tool and run it with `use_tool(name, args)`.
 
 ### Paid (x402)
 

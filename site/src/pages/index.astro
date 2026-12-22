@@ -154,6 +154,18 @@ const description =
         </div>
       </div>
 
+      <div class="card connect-local reveal" id="local">
+        <div class="local-text">
+          <h3>Working with files on your machine?</h3>
+          <p class="text-soft">Run ToolSnap locally. Your agent reads PDFs, CSVs and documents by path, and every other tool works as before. Use it in place of the URL above.</p>
+        </div>
+        <div class="local-code">
+          <CodeBlock lang="bash" code={`claude mcp add toolsnap -- npx -y toolsnap`} />
+          <p class="caption text-soft">Needs Node.js 20 or later. For sensitive data, add <code class="inline">--offline</code>: only local tools, no network connection.</p>
+        </div>
+        <a href="/docs#local" class="btn btn--ghost btn--sm">Local setup for every client &rarr;</a>
+      </div>
+
       <div class="connect-paid reveal">
         <p class="paid-intro text-soft">Want the paid tools (JS rendering, screenshots, keyword data, background removal, oversized files)? Pay per call from $0.02 — pick a rail:</p>
         <div class="paid-cards">
@@ -402,6 +414,19 @@ const description =
   .tab-panel { margin-top: 28px; }
   .client-step { margin-bottom: 12px; font-size: 0.92rem; color: var(--text); }
   .caption { margin-top: 16px; font-size: 0.88rem; }
+  .connect-local {
+    scroll-margin-top: 96px;
+    margin-top: 48px;
+    display: grid;
+    grid-template: "text code" auto "link code" auto / 1fr 1fr;
+    gap: 18px 40px;
+  }
+  .local-text { grid-area: text; min-width: 0; }
+  .local-code { grid-area: code; min-width: 0; align-self: center; }
+  .connect-local h3 { font-size: 1.05rem; margin-bottom: 10px; }
+  .connect-local > .btn { grid-area: link; justify-self: start; }
+  .connect-local .caption { margin-top: 12px; }
+  @media (max-width: 860px) { .connect-local { grid-template: "text" "code" "link" / 1fr; } }
   .connect-paid {
     margin-top: 56px;
     padding-top: 40px;

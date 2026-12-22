@@ -3,6 +3,7 @@ import DocsLayout from '../layouts/DocsLayout.astro';
 import DocSection from '../components/DocSection.astro';
 import CodeBlock from '../components/CodeBlock.astro';
 import toolsData from '../data/tools.json';
+import ai from '../data/ai.json';
 
 const title = 'Docs — connect, pay, build | ToolSnap MCP';
 const description = 'Technical reference: connecting from Claude Code, Claude Desktop, claude.ai, Cursor, Grok Build, Antigravity and Gemini CLI; OAuth sign-in; API keys; x402 payments; prepaid balance; pay-proxy.';
@@ -10,6 +11,7 @@ const description = 'Technical reference: connecting from Claude Code, Claude De
 const toc = [
   { id: 'endpoint', label: 'Endpoint' },
   { id: 'connect', label: 'Connect by client' },
+  { id: 'local', label: 'Local files' },
   { id: 'oauth', label: 'Sign in with OAuth' },
   { id: 'api-keys', label: 'API keys' },
   { id: 'x402', label: 'Paying with x402' },
@@ -55,7 +57,23 @@ const toc = [
     <p class="text-mute">Troubleshooting: if your client is old and can't add a remote streamable-HTTP server directly, wrap it with <a href="https://github.com/geelen/mcp-remote"><code class="inline">mcp-remote</code></a> as a stdio bridge. It's not the recommended path — every current client (Claude Desktop, Claude Code, Cursor, VS Code) supports the direct URL.</p>
   </DocSection>
 
-  <DocSection num="03" title="Sign in with OAuth" id="oauth">
+  <DocSection num="03" title="Local files" id="local">
+    <p>The server can't see your disk. For PDFs, CSVs and documents on your machine, run the local companion: the <a href="https://www.npmjs.com/package/toolsnap"><code class="inline">toolsnap</code></a> package on npm. It reads files by path where they are and forwards every other tool to the server. Use it in place of the URL above, not next to it. It needs Node.js 20 or later.</p>
+    <p><strong>Claude Code</strong></p>
+    <CodeBlock lang="bash" code={`claude mcp add toolsnap -- npx -y toolsnap`} />
+    <p class="text-soft">It can read the project folder you have open. Already connected by URL? Run <code class="inline">claude mcp remove toolsnap</code> first.</p>
+    <p><strong>Claude Desktop / Cursor</strong></p>
+    <CodeBlock lang="json" code={`{ "mcpServers": { "toolsnap": { "command": "npx", "args": ["-y", "toolsnap", "--root", "/Users/you/Documents/contracts"] } } }`} />
+    <p class="text-soft">Goes in <code class="inline">claude_desktop_config.json</code> (Settings &rarr; Developer &rarr; Edit Config) or in <code class="inline">.cursor/mcp.json</code>. Add one <code class="inline">--root</code> for each folder it may read. On Windows, use <code class="inline">"command": "cmd"</code> and start the arguments with <code class="inline">"/c", "npx"</code>.</p>
+    <p><strong>Two modes</strong></p>
+    <ul>
+      <li><strong>Online (default).</strong> Local tools plus everything on the server. Files you open by path are read on your machine. {ai.enabled ? 'Two things to know: doc_find, doc_ask and doc_extract send the document\'s text to the server, and an agent that can read files and fetch URLs could put what it read into a URL.' : 'One thing to know: an agent that can read files and fetch URLs could put what it read into a URL.'}</li>
+      <li><strong><code class="inline">--offline</code>.</strong> Only the local tools. No network connection of any kind. Use it for sensitive data.</li>
+    </ul>
+    <p>For a long document, your agent can call doc_outline, then doc_search, then doc_read instead of loading it whole. What each tool sends, where it may write and how to add an API key: <a href="https://github.com/ToolSnap-app/toolsnap-mcp/blob/main/local/README.md">full reference</a>.</p>
+  </DocSection>
+
+  <DocSection num="04" title="Sign in with OAuth" id="oauth">
     <p>The simplest way to pay with a card: no key to generate, copy or paste. Use this URL as your MCP server instead of the plain one:</p>
     <CodeBlock lang="" code={`https://mcp.toolsnap.app/mcp/oauth`} />
     <p>An OAuth-capable client (Claude Desktop, claude.ai, Cursor…) detects that sign-in is required, opens your browser to the ToolSnap Portal, and asks you to log in (GitHub or email) and approve the connection. From then on your client holds a token that renews itself — nothing to copy, nothing that can leak into a URL or a log.</p>
@@ -67,7 +85,7 @@ const toc = [
     <p class="text-mute">Building your own client? This server implements OAuth 2.1 with Dynamic Client Registration (RFC 7591) and PKCE — discovery at <code class="inline">/.well-known/oauth-protected-resource</code> (resource server) and <code class="inline">https://portal.toolsnap.app/.well-known/oauth-authorization-server</code> (authorization server). No manual registration needed.</p>
   </DocSection>
 
-  <DocSection num="04" title="API keys (credits rail)" id="api-keys">
+  <DocSection num="05" title="API keys (credits rail)" id="api-keys">
     <p>Sign in, then buy credits at <a href="/checkout">/checkout</a> ($5, $10 or $25 — card checkout by Polar). You get an API key shown exactly once: <code class="inline">sk_live_…</code>. We store only its hash.</p>
     <ul>
       <li>Send it as <code class="inline">Authorization: Bearer &lt;key&gt;</code> or <code class="inline">x-api-key: &lt;key&gt;</code> — or embed it in the path (<code class="inline">/mcp/&lt;key&gt;</code>) for clients without header support.</li>
@@ -76,12 +94,12 @@ const toc = [
     </ul>
   </DocSection>
 
-  <DocSection num="05" title="Paying with x402 (crypto rail)" id="x402">
+  <DocSection num="06" title="Paying with x402 (crypto rail)" id="x402">
     <p>Paid tools answer an unpaid call with the x402 v2 payment requirements, in the shape of the spec's MCP transport: a tool result with <code class="inline">isError: true</code>, the requirements in <code class="inline">structuredContent</code> and the same JSON in the first text block. A capable client signs an EIP-3009 USDC authorization (Base mainnet) and retries; we verify and settle on-chain. No account, no key — the wallet is the identity.</p>
     <p>Most MCP clients can't sign x402 out of the box. That's what the pay-proxy is for:</p>
   </DocSection>
 
-  <DocSection num="06" title="The pay-proxy" id="pay-proxy">
+  <DocSection num="07" title="The pay-proxy" id="pay-proxy">
     <p>A tiny local stdio MCP server that wraps the remote endpoint. On a 402 it signs with your agent's wallet and retries automatically. The key never leaves your machine; only signatures travel.</p>
     <p>The 402 now follows the spec (<code class="inline">isError</code> + <code class="inline">structuredContent</code>, no longer a JSON-RPC error). Download <code class="inline">pay-proxy</code> again if your copy is older: it still reads both shapes, but copies from before 2026-10 only know the old one.</p>
     <CodeBlock lang="json" code={`{ "mcpServers": { "toolsnap": { "command": "node", "args": ["/ABS/PATH/toolsnap-mcp/scripts/pay-proxy.mjs"] } } }`} />
@@ -89,11 +107,11 @@ const toc = [
     <p>No wallet yet? &rarr; <a href="/wallet-guide">Wallet guide</a>.</p>
   </DocSection>
 
-  <DocSection num="07" title="Prepaid balance (crypto)" id="prepaid">
+  <DocSection num="08" title="Prepaid balance (crypto)" id="prepaid">
     <p>Deposit once (&ge; $0.50 USDC), spend per call at the discounted prepaid price (25&ndash;35% off depending on the tool). Your agent signs a SpendAuthorization per call — off-chain, instant, no gas. Check anytime with the free account_balance tool. Deposits are non-refundable; spend them down.</p>
   </DocSection>
 
-  <DocSection num="08" title="Accounts & balance" id="accounts">
+  <DocSection num="09" title="Accounts & balance" id="accounts">
     <p><strong>One account, many agents.</strong> ToolSnap has two independent balances, one per payment rail:</p>
     <ul>
       <li><strong>Account balance (card credits).</strong> Attached to your ToolSnap account. Every way of authenticating as that account — OAuth sign-in from an interactive client, an <code class="inline">sk_</code> API key in a header or URL — spends from this same balance. You can be connected from several clients simultaneously; debits are atomic, so concurrent use is safe.</li>
@@ -102,8 +120,8 @@ const toc = [
     <p>Both are fully portable: switching platforms never means starting over or moving money. The two balances are separate today — card credits and wallet deposits don't merge.</p>
   </DocSection>
 
-  <DocSection num="09" title="File upload (out-of-band)" id="upload">
-    <p>The file tools (csv_query, json_query, pdf_text_extract, html_to_markdown) accept an inline argument for small files, but inline content still counts against your context &mdash; the bytes are tokens the model already generated by the time the tool sees them. For a local file with no public URL, upload it out-of-band instead: your shell sends the raw bytes directly, outside the model's token stream, and only the short URL that comes back ever enters context.</p>
+  <DocSection num="10" title="File upload (out-of-band)" id="upload">
+    <p>The file tools (csv_query, json_query, pdf_text_extract, html_to_markdown) accept an inline argument for small files, but inline content still counts against your context &mdash; the bytes are tokens the model already generated by the time the tool sees them. For a local file, the simplest way is the <a href="#local">local companion</a>, which reads it by path with nothing to upload. If you can't run it, upload the file out-of-band instead: your shell sends the raw bytes directly, outside the model's token stream, and only the short URL that comes back ever enters context.</p>
     <CodeBlock lang="bash" code={`curl -X POST -H "Content-Type: text/csv" --data-binary @data.csv https://mcp.toolsnap.app/upload`} />
     <p>Response: <code class="inline">{'{'} "url": "https://mcp.toolsnap.app/files/...", "key": "...", "content_type": "...", "file_size_bytes": ..., "tier": "free", "expires": "≤24h (auto-delete)" {'}'}</code>. Pass that <code class="inline">url</code> to any file tool.</p>
     <ul>
@@ -114,7 +132,7 @@ const toc = [
     </ul>
   </DocSection>
 
-  <DocSection num="10" title="Limits & good citizenship" id="limits">
+  <DocSection num="11" title="Limits & good citizenship" id="limits">
     <p>Free tools are genuinely free; don't hammer them from a load tester. Practical limits: link_check batches &le;20 URLs, csv_query &le;5000 rows returned, fetch tools read up to ~512 KB–2 MB depending on the tool. If you need more, talk to us.</p>
   </DocSection>
 </DocsLayout>

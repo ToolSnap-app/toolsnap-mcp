@@ -13,6 +13,7 @@ import type { Env } from "../src/index.js";
 import { resolveOwnFilesResponse } from "../src/tools/safe-fetch.js";
 import { pdfTextExtractTool } from "../src/tools/pdf-text-extract.js";
 import { hashKey } from "../src/fiat/keys.js";
+import { makeSqliteD1, type SqliteD1 } from "./_support/sqlite-d1.js";
 import { handleFileUpload, UPLOAD_ALLOWED_TYPES, FREE_UPLOAD_MAX_BYTES, PAID_UPLOAD_MAX_BYTES } from "../src/upload.js";
 
 let failures = 0;
@@ -75,68 +76,17 @@ function makeFakeR2(): { bucket: R2Bucket; store: Map<string, StoredObject> } {
 }
 
 // ---------------------------------------------------------------------------
-// Mock D1Database — enough surface for verifyApiKey/debitBalance/refundDebit/
-// touchKey/getBalanceMicro against a single in-memory account.
+// D1: a real in-memory SQLite with the migrations, and one funded account
 // ---------------------------------------------------------------------------
 
-function makeFakeD1(opts: { keyHash: string; accountId: string; balanceMicro: number }): D1Database {
-  const nonces = new Set<string>();
-  let balance = opts.balanceMicro;
-
-  function stmt(sql: string) {
-    let boundArgs: unknown[] = [];
-    return {
-      bind(...args: unknown[]) {
-        boundArgs = args;
-        return this;
-      },
-      async first<T>() {
-        if (sql.includes("FROM api_keys WHERE key_hash")) {
-          const [keyHash] = boundArgs as [string];
-          if (keyHash !== opts.keyHash) return null;
-          return { key_id: "testkey1", account_id: opts.accountId } as unknown as T;
-        }
-        if (sql.includes("FROM spend_nonces WHERE nonce")) {
-          const [nonce] = boundArgs as [string];
-          return nonces.has(nonce) ? ({ 1: 1 } as unknown as T) : null;
-        }
-        if (sql.includes("SELECT balance_micro FROM balances")) {
-          return { balance_micro: balance } as unknown as T;
-        }
-        return null;
-      },
-      async run() {
-        if (sql.startsWith("UPDATE balances SET balance_micro = balance_micro -")) {
-          const [price, , , , minBalance] = boundArgs as [number, number, number, string, number];
-          if (balance >= (minBalance as number)) {
-            balance -= price;
-            return { meta: { changes: 1 } } as unknown as D1Result;
-          }
-          return { meta: { changes: 0 } } as unknown as D1Result;
-        }
-        if (sql.startsWith("UPDATE balances SET balance_micro = balance_micro +")) {
-          const [price] = boundArgs as [number];
-          balance += price;
-          return { meta: { changes: 1 } } as unknown as D1Result;
-        }
-        if (sql.startsWith("INSERT INTO spend_nonces")) {
-          const [nonce] = boundArgs as [string, string, number];
-          nonces.add(nonce);
-          return { meta: { changes: 1 } } as unknown as D1Result;
-        }
-        if (sql.startsWith("INSERT INTO ledger")) {
-          return { meta: { changes: 1 } } as unknown as D1Result;
-        }
-        if (sql.startsWith("UPDATE api_keys SET last_used_at")) {
-          return { meta: { changes: 1 } } as unknown as D1Result;
-        }
-        return { meta: { changes: 0 } } as unknown as D1Result;
-      },
-    };
-  }
-
-  return { prepare: (sql: string) => stmt(sql) } as unknown as D1Database;
+function makeAccountD1(opts: { keyHash: string; accountId: string; balanceMicro: number }): SqliteD1 {
+  const d1 = makeSqliteD1();
+  d1.sqlite.prepare("INSERT INTO accounts (account_id, email, created_at) VALUES (?, 'test@example.invalid', 0)").run(opts.accountId);
+  d1.sqlite.prepare("INSERT INTO api_keys (key_id, key_hash, account_id, created_at) VALUES ('testkey1', ?, ?, 0)").run(opts.keyHash, opts.accountId);
+  d1.sqlite.prepare("INSERT INTO balances (address, balance_micro, created_at, updated_at) VALUES (?, ?, 0, 0)").run(`acct:${opts.accountId}`, opts.balanceMicro);
+  return d1;
 }
+const makeFakeD1 = (opts: Parameters<typeof makeAccountD1>[0]): D1Database => makeAccountD1(opts).db;
 
 function fakeCtx(): ExecutionContext {
   return { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;

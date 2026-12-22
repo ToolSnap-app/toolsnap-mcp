@@ -90,6 +90,9 @@ const PRICING_DATA = {
       max_charge:
         'Optional limit per call, set by the MCP client in tools/call: params._meta["toolsnap/max-charge"] (beside arguments, never inside them), a string with a whole number of micro-USDC ("100000" is 0.10 USDC). If the price for your arguments is higher, the call is refused before anything runs or is charged. A malformed or misplaced one is refused, never ignored. The response echoes the maximum applied as max_charge_micro_usdc.',
     },
+    // Both balances: deposited wallet, and API key / OAuth.
+    server_failure:
+      'A balance is only debited for a call that runs. If the database fails, the error says it in data.charged: false (nothing was run or charged) or "unknown" (not run; if it was charged, it is refunded automatically when data.refund_pending is true). A call that ran and failed is refunded; when that has to wait, its x402/payment-response has refund_pending: true.',
   },
   tools: [
     {

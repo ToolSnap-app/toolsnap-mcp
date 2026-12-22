@@ -10,7 +10,8 @@ import {
   markMediaJobRefunded,
   type MediaJobRow,
 } from "../fal/media-jobs.js";
-import { refundDebit, microToUsdc } from "../x402/prepaid.js";
+import { microToUsdc } from "../x402/prepaid.js";
+import { refundOrQueue } from "../x402/pending-refunds.js";
 
 /**
  * media_job (Fase 13.1b) — free polling tool for video_generate's async
@@ -44,11 +45,12 @@ import { refundDebit, microToUsdc } from "../x402/prepaid.js";
  * back as a transient_error without touching the job's status, so the next
  * poll tries again.
  *
- * DOUBLE-REFUND GUARD: markMediaJobFailed only transitions a job that is
- * still 'queued'/'running' and reports whether it won that transition
- * (D1's meta.changes). Two concurrent polls both discovering the same
- * failure will only have ONE of them return true — only that caller
- * refunds; the loser re-reads and reports the job's already-resolved state.
+ * DOUBLE-REFUND GUARD: refundDebit writes at most one refund per debit nonce,
+ * in the same transaction as the balance, however many polls ask for it. On
+ * top of that, markMediaJobFailed only transitions a job that is still
+ * 'queued'/'running' and reports whether it won that transition (D1's
+ * meta.changes): of two concurrent polls discovering the same failure, only
+ * the winner refunds; the loser re-reads and reports the job's state.
  */
 
 const REFUNDABLE_PAYMENT_TYPES = new Set(["prepaid", "api_key", "oauth"]);
@@ -65,7 +67,7 @@ async function refundIfApplicable(
   env: Env,
   jobId: string,
   job: { payment_type: string; refund_address: string | null; refund_nonce: string | null; price_micro: number; tool: string }
-): Promise<{ refunded: boolean; balanceUsdc?: string }> {
+): Promise<{ refunded: boolean; balanceUsdc?: string; refund_pending?: boolean }> {
   if (
     !REFUNDABLE_PAYMENT_TYPES.has(job.payment_type) ||
     !job.refund_address ||
@@ -74,21 +76,23 @@ async function refundIfApplicable(
   ) {
     return { refunded: false };
   }
+  // A refund D1 would not take never crashes the status response: the job
+  // stays "failed" and the refund is retried (x402/pending-refunds.ts).
+  const outcome = await refundOrQueue(env, {
+    address: job.refund_address,
+    priceMicro: BigInt(job.price_micro),
+    tool: job.tool,
+    nonce: job.refund_nonce,
+    jobId,
+  });
+  if (!outcome.refunded) return { refunded: false, refund_pending: outcome.pending };
   try {
-    const balanceAfter = await refundDebit(
-      env.PREPAID_DB,
-      job.refund_address,
-      BigInt(job.price_micro),
-      job.tool,
-      job.refund_nonce
-    );
     await markMediaJobRefunded(env.PREPAID_DB, jobId);
-    return { refunded: true, balanceUsdc: microToUsdc(balanceAfter) };
-  } catch {
-    // Refund failure must never crash the status response — the job stays
-    // "failed" (not "refunded"), visible for manual reconciliation.
-    return { refunded: false };
+  } catch (err) {
+    // The money is back; the next poll finds the job "failed" and marks it.
+    console.warn("media job not marked as refunded:", err instanceof Error ? err.message : String(err));
   }
+  return { refunded: true, balanceUsdc: microToUsdc(outcome.balanceMicro) };
 }
 
 /**
@@ -143,7 +147,14 @@ async function runMediaJob(args: Record<string, unknown>, env: Env): Promise<str
   if (job.status === "done") {
     return JSON.stringify({ job_id: jobId, status: "done", result_url: job.result_url });
   }
-  if (job.status === "failed" || job.status === "refunded") {
+  if (job.status === "failed") {
+    // Failed and not marked as refunded: whoever marked it may not have got to
+    // the refund (D1 lost the answer, or the Worker stopped). At most one
+    // refund is ever written per job, so asking again is safe.
+    const refund = await refundIfApplicable(env, jobId, job);
+    return JSON.stringify({ job_id: jobId, status: refund.refunded ? "refunded" : "failed", error: job.error, ...refund });
+  }
+  if (job.status === "refunded") {
     return JSON.stringify({ job_id: jobId, status: job.status, error: job.error });
   }
 

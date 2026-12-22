@@ -49,7 +49,7 @@ async function server(over: Partial<ServerState> = {}) {
     await new Promise((r) => setTimeout(r, 20));
     const cost = st.cost[name];
     if (cost === undefined) return rpcResult(b.id, { content: [{ type: "text", text: "free" }] });
-    const m = readMaxCharge(b.params._meta);
+    const m = readMaxCharge(b);
     if (st.enforce && m.kind === "invalid") return rpcResult(b.id, { isError: true, content: [{ type: "text", text: m.message }], _meta: { "x402/payment-response": { success: false, error: "invalid_max_charge" } } });
     if (st.enforce && m.kind === "ok" && cost > m.micro) {
       return rpcResult(b.id, { isError: true, content: [{ type: "text", text: `Not run: ${name} costs ${cost}` }], _meta: { "x402/payment-response": { success: false, api_key: true, error: "max_charge_exceeded", price_micro_usdc: String(cost), max_charge_micro_usdc: String(m.micro) } } });
@@ -83,9 +83,9 @@ function companion(url: string, opts: { price?: string; session?: string; timeou
   return {
     payer,
     logs,
-    async call(name: string, args: Record<string, unknown> = {}) {
+    async call(name: string, args: Record<string, unknown> = {}, _meta?: Record<string, unknown>) {
       const id = ++n;
-      await s.receive(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }));
+      await s.receive(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args, ...(_meta ? { _meta } : {}) } }));
       const r = JSON.parse(out.find((l) => JSON.parse(l).id === id)!);
       return { isError: !!r.error || !!r.result?.isError, text: r.error ? String(r.error.message) : (r.result?.content ?? []).map((c: { text: string }) => c.text).join("\n") };
     },
@@ -226,7 +226,23 @@ console.log("\n[8] the list price changed after it was read");
   await srv.fake.close();
 }
 
-console.log("\n[9] odd limits");
+console.log("\n[9] a maximum sent by the companion's own client");
+{
+  const srv = await server();
+  const c = companion(srv.fake.url);
+  for (const [where, args, meta] of [
+    ["in _meta", {}, { [MAX_CHARGE_META_KEY]: "1" }],
+    ["malformed", {}, { [MAX_CHARGE_META_KEY]: 0.1 }],
+    ["in arguments", { [MAX_CHARGE_META_KEY]: "1" }, undefined],
+  ] as const) {
+    const r = await c.call("paid_tool", args, meta);
+    check(r.isError && /does not take a maximum charge/.test(r.text) && srv.charged() === 0n && srv.maxes.length === 0, `${where}: refused, not dropped`);
+  }
+  check(!(await c.call("paid_tool", {}, { progressToken: 1 })).isError, "other metadata: runs");
+  await srv.fake.close();
+}
+
+console.log("\n[10] odd limits");
 {
   const srv = await server();
   const huge = companion(srv.fake.url, { price: "99999999999", session: "999999999999" });

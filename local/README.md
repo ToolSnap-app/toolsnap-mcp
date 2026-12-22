@@ -139,6 +139,8 @@ Limits, with the API key and with the wallet alike:
   it (`_meta["toolsnap/max-charge"]`): what the call reserved. The server
   refuses a call that costs more before it runs or charges anything. The
   companion sends it only to a server that announces that it enforces it.
+  The companion does not take that key from its own client: a call that
+  carries it is refused, and the two limits above are the ones to set.
 - The media tools priced by their arguments (`image_generate`,
   `image_upscale`, `audio_transcribe`, `text_to_speech`, `video_generate`)
   reserve, and carry as their maximum, the per-call limit: their list price is

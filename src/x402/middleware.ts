@@ -487,10 +487,11 @@ export async function isWhitelistedPayer(
 }
 
 /**
- * Split a payment signature into what USDC's transferWithAuthorization takes,
- * or null if the contract would not accept it: exactly 65 bytes, v 27 or 28
- * (0 and 1 are converted) and s in the lower half of the curve order. Both the
- * check before running anything and the settlement go through here.
+ * Split a payment signature into the v, r and s of transferWithAuthorization,
+ * or null if it does not have the form USDC's ECRecover library requires:
+ * exactly 65 bytes, v 27 or 28 (0 and 1 are converted) and s in the lower half
+ * of the curve order. Both the check before running anything and the
+ * settlement go through here.
  */
 function splitSignature(sig: string): { v: 27 | 28; r: Hex; s: Hex } | null {
   const m = SIGNATURE_65.exec(sig);
@@ -901,7 +902,7 @@ export async function settlePayment(
   });
 
   const parts = splitSignature(signature);
-  if (!parts) throw new Error("Invalid signature: USDC would not accept it");
+  if (!parts) throw new Error("Invalid signature: not the 65-byte form USDC requires");
   const { v, r, s } = parts;
 
   const txHash = await walletClient.writeContract({

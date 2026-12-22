@@ -58,7 +58,7 @@ interface World {
   ttls: Map<string, number>;
   /** Everything handed to ctx.waitUntil so far. */
   pending: Promise<unknown>[];
-  deliver(order: OrderInput): Promise<{ status: number; body: Record<string, unknown> }>;
+  deliver(order: OrderInput): Promise<{ status: number; body: Record<string, unknown>; eventId: string }>;
   one<T = number>(sql: string, ...args: (string | number)[]): T;
 }
 interface OrderInput {
@@ -70,6 +70,8 @@ interface OrderInput {
   accountId?: string;
   type?: string;
   secret?: string;
+  /** Do not wait for the work left in ctx.waitUntil. */
+  leavePending?: boolean;
 }
 
 function makeWorld(): World {
@@ -146,8 +148,8 @@ function makeWorld(): World {
         env,
         ctx
       );
-      await Promise.allSettled(pending);
-      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+      if (!o.leavePending) await Promise.allSettled(pending);
+      return { status: res.status, body: (await res.json()) as Record<string, unknown>, eventId: id };
     },
     one<T>(sql: string, ...args: (string | number)[]): T {
       return Object.values(d1.sqlite.prepare(sql).get(...args) as object)[0] as T;
@@ -330,7 +332,32 @@ console.log("\nD1 takes longer than Polar waits");
   release();
   await Promise.all(w.pending);
   assert(same(money(w, "ord-1"), FIVE), "and it is credited", money(w, "ord-1"));
-  await delivery;
+  const r = await delivery;
+  assert(r.status === 200 && telegram.length === 1, "answered in time: 200 and no false alarm", { r, telegram });
+}
+{
+  // The 8 s of the route pass in 20 ms here.
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => realSetTimeout(fn, ms === 8000 ? 20 : ms)) as typeof setTimeout;
+  const w = makeWorld();
+  let release = () => {};
+  const hung = new Promise<void>((resolve) => (release = resolve));
+  const batch = w.d1.db.batch;
+  w.d1.db.batch = (async (stmts: D1PreparedStatement[]) => {
+    await hung;
+    return batch(stmts);
+  }) as typeof batch;
+  const r = await w.deliver({ id: "ord-1", leavePending: true });
+  assert(r.status === 503, "no answer from D1: 503 before Polar hangs up", r);
+  await new Promise((resolve) => realSetTimeout(resolve, 20));
+  assert(telegram.length === 1 && telegram[0].includes("no answer from D1 in 8 s"), "and an alert, without waiting for how it ends", telegram);
+  release();
+  await Promise.all(w.pending);
+  assert(same(money(w, "ord-1"), FIVE) && sales(w) === 1, "if D1 ends up answering, it is credited and recorded", money(w, "ord-1"));
+  w.d1.db.batch = batch;
+  const again = await w.deliver({ id: "ord-1" });
+  assert(again.status === 200 && same(money(w, "ord-1"), FIVE), "and Polar's retry changes nothing", again);
+  globalThis.setTimeout = realSetTimeout;
 }
 
 console.log("\nseveral deliveries at once");
@@ -366,6 +393,19 @@ for (const n of [2, 8]) {
   );
 }
 
+console.log("\nwhat is credited, and to whom");
+{
+  const w = makeWorld();
+  await w.deliver({ id: "ord-1", data: { id: "ord-1", total_amount: 605, net_amount: 500, amount: 500, tax_amount: 105, customer: { email: EMAIL } } });
+  assert(money(w, "ord-1").balance === 6_050_000, "the total paid, taxes included", money(w, "ord-1"));
+}
+{
+  const w = makeWorld();
+  const r = await w.deliver({ id: "ord-1", accountId: "gone" });
+  const owner = w.one<string>("SELECT a.email FROM balances b JOIN accounts a ON b.address = 'acct:' || a.account_id");
+  assert(r.body.credited === true && owner === "buyer@example.com", "unknown account in metadata: to the account of the email", { r, owner });
+}
+
 console.log("\nwhat is retried and what is not");
 {
   const w = makeWorld();
@@ -379,6 +419,7 @@ console.log("\nwhat is retried and what is not");
     ["no amount", { id: "ord-5", customer: { email: EMAIL } }],
     ["unreadable amount", { id: "ord-5", total_amount: { value: 500 }, customer: { email: EMAIL } }],
     ["empty amount", { id: "ord-5", total_amount: "", customer: { email: EMAIL } }],
+    ["negative amount", { id: "ord-5", total_amount: -500, customer: { email: EMAIL } }],
     ["no data", null],
   ] as const) {
     const bad = makeWorld();
@@ -396,12 +437,13 @@ console.log("\nthe alert");
 {
   const w = makeWorld();
   w.d1.failWith = QUOTA;
-  await w.deliver({ id: "ord-1" });
+  const { eventId } = await w.deliver({ id: "ord-1" });
   await w.deliver({ id: "ord-1" });
   await w.deliver({ id: "ord-2" });
   assert(telegram.length === 2, "one per order, not one per delivery", telegram);
   assert(w.ttls.get("alert:err:fiat_deposit_failed:ord-1") === 1800, "then quiet for 30 minutes", [...w.ttls]);
   assert(telegram[0]?.includes("ord-1") && telegram[1]?.includes("ord-2"), "each names its order", telegram);
+  assert(telegram[0]?.includes(eventId), "with Polar's event id, the one its dashboard can search", telegram);
   assert(telegram.every((t) => /Redeliver/.test(t)), "and says what to do if it does not fix itself", telegram);
 }
 {

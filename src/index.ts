@@ -17,7 +17,7 @@ import { checkDeployWatch } from "./alerts/deploy-watch.js";
 import { looksLikeApiKey, issueKey, revokeKey } from "./fiat/keys.js";
 import { handleCmsAuthStart, handleCmsAuthCallback } from "./cms-auth.js";
 import { verifyPolarSignature, debugPolarSignature, getOrCreateAccountByEmail } from "./fiat/polar.js";
-import { creditPaidOrder } from "./fiat/order-paid.js";
+import { answerPaidOrder } from "./fiat/order-paid.js";
 import { writeEvent } from "./analytics/logger.js";
 import { handleRestTool } from "./rest-tools.js";
 import { CORS_HEADERS, withCors, jsonResponse } from "./http.js";
@@ -887,11 +887,7 @@ const handler = {
         return jsonResponse({ ok: true, ignored: payload.type ?? "unknown" });
       }
 
-      // Polar hangs up after 10 s. With waitUntil, a slow D1 still gets to
-      // credit the order after that, or to fail and raise the alert.
-      const credit = creditPaidOrder(payload.data ?? {}, env, ctx);
-      ctx.waitUntil(credit);
-      return credit;
+      return answerPaidOrder(payload.data ?? {}, request.headers.get("webhook-id"), env, ctx);
     }
 
     // TEMPORARY (2026-07-09) — Fase 26 incident diagnostic. A real $1 Polar

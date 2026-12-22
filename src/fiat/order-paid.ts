@@ -13,17 +13,55 @@ import { writeEvent, type AnalyticsEvent } from "../analytics/logger.js";
 import { accountExists } from "./keys.js";
 import { creditOrder, getOrCreateAccountByEmail } from "./polar.js";
 
-/** Never rejects: a failure is a 503 and an alert. */
-export async function creditPaidOrder(data: Record<string, unknown>, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const orderId = typeof data.id === "string" ? data.id : "";
-  const log = (event: Pick<AnalyticsEvent, "paymentType" | "detail"> & Partial<AnalyticsEvent>) =>
-    writeEvent(env, { toolName: "fiat_webhook", payer: "anon", revenueUsdc: 0, latencyMs: 0, internal: false, ...event }, ctx);
+/** Polar hangs up after 10 s. Before that, say that D1 has not answered. */
+const SLOW_MS = 8_000;
 
+/**
+ * Answers Polar. The work goes in ctx.waitUntil, so it goes on after Polar
+ * hangs up. If D1 neither answers nor fails, Cloudflare ends up cancelling it
+ * without a word: that is why a slow one is alerted before knowing how it ends.
+ */
+export async function answerPaidOrder(
+  data: Record<string, unknown>,
+  eventId: string | null,
+  env: Env,
+  ctx: ExecutionContext
+): Promise<Response> {
+  const credit = creditPaidOrder(data, eventId, env, ctx);
+  ctx.waitUntil(credit);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<Response>((resolve) => {
+    timer = setTimeout(() => resolve(failed(data, eventId, `no answer from D1 in ${SLOW_MS / 1000} s`, env, ctx)), SLOW_MS);
+  });
+  return Promise.race([credit, slow]).finally(() => clearTimeout(timer));
+}
+
+const orderIdOf = (data: Record<string, unknown>) => (typeof data.id === "string" ? data.id : "");
+
+function log(env: Env, ctx: ExecutionContext, event: Pick<AnalyticsEvent, "paymentType" | "detail"> & Partial<AnalyticsEvent>): void {
+  writeEvent(env, { toolName: "fiat_webhook", payer: "anon", revenueUsdc: 0, latencyMs: 0, internal: false, ...event }, ctx);
+}
+
+function failed(data: Record<string, unknown>, eventId: string | null, reason: string, env: Env, ctx: ExecutionContext): Response {
+  // The alert reads the order id from this prefix (alerts/error-alerts.ts). The
+  // event id is the one that the search of Polar's dashboard knows.
+  log(env, ctx, { paymentType: "fiat_deposit_failed", detail: `order ${orderIdOf(data) || "unknown"} (event ${eventId}): ${reason}` });
+  return jsonResponse({ ok: false, error: reason }, 503);
+}
+
+/** Never rejects: a failure is a 503 and an alert. */
+async function creditPaidOrder(
+  data: Record<string, unknown>,
+  eventId: string | null,
+  env: Env,
+  ctx: ExecutionContext
+): Promise<Response> {
+  const orderId = orderIdOf(data);
   try {
     // Not Number(): it reads a missing or empty amount as 0, a free order.
     const cents = Number.parseFloat(String(data.total_amount ?? data.amount));
     if (cents === 0) {
-      log({ paymentType: "fiat_webhook_ignored", detail: `order ${orderId || "unknown"}: zero amount` });
+      log(env, ctx, { paymentType: "fiat_webhook_ignored", detail: `order ${orderId || "unknown"}: zero amount` });
       return jsonResponse({ ok: true, credited: false });
     }
     if (!orderId || !(cents > 0)) throw new Error("malformed order.paid payload: no order id or no amount");
@@ -47,7 +85,7 @@ export async function creditPaidOrder(data: Record<string, unknown>, env: Env, c
 
     const amountMicro = BigInt(Math.round(cents)) * 10_000n; // cents -> micro-USD
     const { credited } = await creditOrder(env.PREPAID_DB, { orderId, amountMicro, accountId });
-    log({
+    log(env, ctx, {
       paymentType: "fiat_deposit_success",
       payer: `account:${accountId}`,
       revenueUsdc: credited ? Number(amountMicro) / 1_000_000 : 0,
@@ -55,9 +93,6 @@ export async function creditPaidOrder(data: Record<string, unknown>, env: Env, c
     });
     return jsonResponse({ ok: true, credited });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    // The alert reads the order id from this prefix (alerts/error-alerts.ts).
-    log({ paymentType: "fiat_deposit_failed", detail: `order ${orderId || "unknown"}: ${message}` });
-    return jsonResponse({ ok: false, error: message }, 503);
+    return failed(data, eventId, err instanceof Error ? err.message : String(err), env, ctx);
   }
 }

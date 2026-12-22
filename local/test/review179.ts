@@ -32,6 +32,7 @@ function inProcess(url: string, cfg: Partial<ConstructorParameters<typeof Payer>
     walletKey: () => WALLET,
     walletModule,
     listPrices: async () => ({ paid: new Map(), free: new Set() }),
+    enforcesMaxCharge: () => remote.enforcesMaxCharge(),
     log: () => {},
     ...cfg,
   });
@@ -366,7 +367,7 @@ async function payServer(opts: { pricing: "ok" | "down"; charge?: string; mode: 
     }
     await new Promise((r) => setTimeout(r, 100));
     if (opts.mode === "key") {
-      if (name === "fetch_extract") return rpcResult(b.id, { content: [{ type: "text", text: "free" }] });
+      if (name === "fetch_extract" || name === "link_check") return rpcResult(b.id, { content: [{ type: "text", text: "free" }] });
       const c = name === "video_generate" ? "5.00" : (opts.charge ?? "0.10");
       charged += Number(c);
       return rpcResult(b.id, { content: [{ type: "text", text: "ok" }], _meta: { "x402/payment-response": { success: true, charged_usdc: c } } });
@@ -411,11 +412,14 @@ const thirty = (s: ReturnType<typeof inProcess>, name: string, parallel: boolean
   for (let i = 0; i < 40; i++) await s3.call("link_check", { url: "https://example.com" });
   check(!(await s3.call("link_check", { url: "https://example.com" })).isError, "free tools keep running past many calls");
   await srv3.fake.close();
-  // Final pass, 1: a call that never gets an answer gives its reservation back.
+  // A call cut after its body was sent may have been charged: its reservation
+  // stays counted (it was given back until the maximum charge work, point 6 of
+  // phase 6). With no connection at all, it is given back.
   const dropper = await startFake((b) => basics(b) ?? (b.params.name === "pricing" ? rpcResult(b.id, { content: [{ type: "text", text: JSON.stringify({ tools: [{ name: "paid_tool", tier: "paid", prepaid_price_usdc: 0.1 }] }) }] }) : "drop"));
   const sd = keyed(dropper.url);
   for (let i = 0; i < 20; i++) await sd.call("paid_tool");
-  check(sd.payer.spentMicro === 0n, `20 calls cut by the network: every reservation given back (spent ${sd.payer.spentMicro})`);
+  const reached = dropper.calls().filter((c) => c.name === "paid_tool").length;
+  check(reached === 10 && sd.payer.spentMicro === 1_000_000n, `20 calls cut after the body was sent: ${reached} went out and stay counted up to the session cap (${sd.payer.spentMicro})`);
   await dropper.close();
 }
 {

@@ -23,6 +23,7 @@ import { decide, PAGES_TOOLS, type Decision } from "./routing.js";
 import { documentPages, fitPages, sentLine, type PagesResult } from "./pages.js";
 import type { Remote, RpcResponse } from "./remote.js";
 import type { Payer } from "./payments.js";
+import { MAX_CHARGE_META_KEY, readMaxCharge } from "../src/x402/max-charge.js";
 
 /** Files loaded whole (JSON, HTML, text) stop here; CSV streams with no cap. */
 export const LOCAL_FILE_BYTES = 50_000_000;
@@ -383,6 +384,18 @@ export function createServer(opts: ServerOptions) {
       case "tools/call": {
         const name = typeof params.name === "string" ? params.name : "";
         const args = (params.arguments ?? {}) as Record<string, unknown>;
+        // The server's own per-call maximum, sent by the client: only `name`
+        // and `arguments` are forwarded, so it is refused, never dropped.
+        // Offline nothing can be charged, so there it changes nothing.
+        if (!offline && readMaxCharge(msg).kind !== "absent") {
+          opts.send(
+            reply(id, {
+              isError: true,
+              content: [{ type: "text", text: `Not run: the companion does not take a maximum charge from its client (${MAX_CHARGE_META_KEY}). It holds each call to TOOLSNAP_MAX_PRICE_USDC and the session to TOOLSNAP_MAX_SESSION_USDC, set in its environment. Send the call without it. Nothing was sent.` }],
+            }),
+          );
+          return;
+        }
         const out = await callTool(name, args);
         opts.send("error" in out ? JSON.stringify({ jsonrpc: "2.0", id, error: out.error }) : reply(id, out.result));
         return;

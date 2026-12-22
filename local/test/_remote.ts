@@ -164,7 +164,7 @@ export function pdfWithPages(lines: string[]): Uint8Array {
  * request (`null` for a notification's 202), or says to hang, to drop the
  * connection, or to answer with a given status and headers.
  */
-export type FakeAnswer = { json?: unknown; status?: number; headers?: Record<string, string> } | "hang" | "drop";
+export type FakeAnswer = { json?: unknown; body?: string; status?: number; headers?: Record<string, string> } | "hang" | "drop";
 export async function startFake(handle: (body: any, req: http.IncomingMessage) => FakeAnswer | Promise<FakeAnswer>) {
   const seen: Seen[] = [];
   const hanging: http.ServerResponse[] = [];
@@ -182,7 +182,7 @@ export async function startFake(handle: (body: any, req: http.IncomingMessage) =
       const a = await handle(body, req);
       if (a === "hang") return void hanging.push(res);
       if (a === "drop") return void req.socket.destroy();
-      if (a.json === undefined) return void res.writeHead(a.status ?? 202, a.headers).end();
+      if (a.json === undefined) return void res.writeHead(a.status ?? 202, a.headers).end(a.body);
       res.writeHead(a.status ?? 200, { "Content-Type": "application/json", ...a.headers }).end(JSON.stringify(a.json));
     });
   });

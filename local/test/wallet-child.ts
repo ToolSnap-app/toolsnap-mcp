@@ -23,6 +23,7 @@ const payer = new Payer({
   walletKey: () => process.env.TEST_WALLET_KEY ?? null,
   walletModule: path.join(repo, "local/dist/wallet.mjs"),
   listPrices: async () => ({ paid: new Map(), free: new Set() }),
+  enforcesMaxCharge: async () => false,
   log: (m) => process.stderr.write(`[payer] ${m}\n`),
 });
 const out: string[] = [];

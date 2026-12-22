@@ -7,7 +7,10 @@
 //   is refused here, before anything is sent.
 // - API key: the server debits the account. The companion checks the list
 //   price first (from the server's free `pricing` tool) and counts what the
-//   server reports it charged, or the list price when it does not say.
+//   server reports it charged, or the list price when it does not say. When
+//   the server announces that it enforces a maximum sent by the client
+//   (src/x402/max-charge.ts), every call carries one, and the tools priced by
+//   their arguments are allowed.
 // - Wallet: the logic of scripts/pay-proxy.mjs, but the wallet signs only
 //   what is fixed in x402-fixed.ts (Base, USDC, ToolSnap's address, at most
 //   600 s); the server only chooses the amount, within the caps. It is off
@@ -15,7 +18,8 @@
 //   imported only when a signature is actually needed.
 
 import { pathToFileURL } from "node:url";
-import type { RpcResponse } from "./remote.js";
+import { MAX_CHARGE_META_KEY } from "../src/x402/max-charge.js";
+import { NotDelivered, type RpcResponse } from "./remote.js";
 import type { Wallet } from "./wallet.js";
 import { PAY_MAX_VALID_SECONDS, rejectAccept, type AcceptLike } from "./x402-fixed.js";
 
@@ -40,6 +44,8 @@ export interface PaymentConfig {
   walletModule: string;
   /** The server's price list: balance price (micro-USDC) of each paid tool, and the free tools. */
   listPrices(): Promise<PriceList>;
+  /** Whether the server enforces a maximum charge sent with an API key call, as it said at most `maxAgeMs` ago. Rejects if it cannot be reached. */
+  enforcesMaxCharge(maxAgeMs?: number): Promise<boolean>;
   log(msg: string): void;
 }
 
@@ -63,11 +69,18 @@ export function paymentRequired(resp: RpcResponse | null): { accepts?: AcceptLik
   return null;
 }
 
+interface PaymentResponse {
+  success?: unknown;
+  charged_usdc?: unknown;
+  error?: unknown;
+  price_micro_usdc?: unknown;
+  max_charge_micro_usdc?: unknown;
+}
+const paymentResponse = (resp: RpcResponse) => (resp.result as { _meta?: Record<string, unknown> } | undefined)?._meta?.["x402/payment-response"] as PaymentResponse | undefined;
+
 /** What the server says it charged, in micro-USDC: a number, 0 when it says it did not charge, null when it does not say. */
 function reportedCharge(resp: RpcResponse): bigint | null {
-  const meta = (resp.result as { _meta?: Record<string, unknown> } | undefined)?._meta?.["x402/payment-response"] as
-    | { success?: unknown; charged_usdc?: unknown }
-    | undefined;
+  const meta = paymentResponse(resp);
   if (!meta) return null;
   if (meta.success !== true) return 0n;
   try {
@@ -83,12 +96,25 @@ export interface PriceList {
 }
 
 /**
- * Tools whose price depends on their arguments (fal.ai media). With an API
- * key the server debits whatever the arguments cost, so no local cap can bound
- * one call: they are refused here (review of PR #179, decision 12) until the
- * server enforces a maximum sent by the client on the account rail.
+ * Tools whose price depends on their arguments (fal.ai media): the list price
+ * is only a default quote. With an API key the server debits whatever the
+ * arguments cost, so they run only when the server enforces the maximum this
+ * companion sends; otherwise they are refused here (review of PR #179,
+ * decision 12).
  */
 export const DYNAMIC_PRICE_TOOLS: ReadonlySet<string> = new Set(["image_generate", "image_upscale", "audio_transcribe", "text_to_speech", "video_generate"]);
+
+/** The most the server accepts as a maximum (15 digits); a per-call limit above it is sent as this. */
+const MAX_SENDABLE = 999_999_999_999_999n;
+
+/** Before a call priced by its arguments, the server's announcement is read again if it is older than this. */
+export const ANNOUNCEMENT_MAX_AGE_MS = 5 * 60_000;
+
+/** JSON-RPC errors that say the call never ran: a bad message, an unknown method, bad parameters, or a companion too old. */
+const NOT_RUN = new Set([-32700, -32600, -32601, -32602]);
+const neverRan = (e: NonNullable<RpcResponse["error"]>) => NOT_RUN.has(e.code) || (e.data as { code?: unknown } | undefined)?.code === "client_too_old";
+
+const mayBeCharged = (micro: bigint) => `The server may have run and charged this call, so its ${microToUsdc(micro)} USDC stay counted in this session's limit until the companion restarts.`;
 
 const refusal = (text: string): RpcResponse => ({ result: { content: [{ type: "text", text }], isError: true } });
 
@@ -96,6 +122,10 @@ export class Payer {
   private wallet: Promise<Wallet | null> | null = null;
   private prices: Promise<PriceList | null> | null = null;
   private deposited = false;
+  /** The server charged a call without confirming its maximum: it is no longer trusted to enforce one. */
+  private maxChargeUnconfirmed = false;
+  /** Tools whose price came from an answer of the server, not from its list. */
+  private learned = new Set<string>();
   /** Spent (or authorized) this session, micro-USDC. */
   spentMicro = 0n;
 
@@ -105,12 +135,12 @@ export class Payer {
   depositCall: (payment: unknown) => Promise<RpcResponse | null> = async () => null;
 
   /** Null when a charge of `price` fits both caps; otherwise the reason, with how to raise the cap. */
-  private overCap(price: bigint, tool: string, known = true): string | null {
+  private overCap(price: bigint, tool: string, why: "known" | "unknown" | "dynamic" = "known"): string | null {
     if (price > this.cfg.maxPriceMicro) {
       return `Not run: ${tool} costs ${microToUsdc(price)} USDC, above the per-call limit TOOLSNAP_MAX_PRICE_USDC=${microToUsdc(this.cfg.maxPriceMicro)}. Raise it in the companion's environment to allow it. Nothing was sent.`;
     }
     if (this.spentMicro + price > this.cfg.maxSessionMicro) {
-      const cost = known ? `costs ${microToUsdc(price)}` : `has no known price, so it counts as the per-call limit (${microToUsdc(price)})`;
+      const cost = why === "known" ? `costs ${microToUsdc(price)}` : `${why === "dynamic" ? "is priced by its arguments" : "has no known price"}, so it counts as the per-call limit (${microToUsdc(price)})`;
       return `Not run: this session has spent or reserved ${microToUsdc(this.spentMicro)} USDC and ${tool} ${cost}, which would pass the session limit TOOLSNAP_MAX_SESSION_USDC=${microToUsdc(this.cfg.maxSessionMicro)}. Raise it in the companion's environment (or restart the companion) to allow more. Nothing was sent.`;
     }
     return null;
@@ -132,6 +162,17 @@ export class Payer {
     const list = await this.prices;
     if (!list) return null;
     return list.paid.get(tool) ?? 0n;
+  }
+
+  /** Takes the price the server gave for a tool over the one in its list; with none, the list is read again. */
+  private async learn(tool: string, price: bigint | null): Promise<void> {
+    const list = await this.prices;
+    if (price === null || !list) {
+      this.prices = null;
+      return;
+    }
+    list.paid.set(tool, price);
+    this.learned.add(tool);
   }
 
   /** Loads the wallet module only if a key exists. Never twice, never with an API key. */
@@ -160,37 +201,53 @@ export class Payer {
    */
   async call(send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, tool: string): Promise<RpcResponse> {
     const balanceMode = this.cfg.apiKey || (this.cfg.prepaid && this.cfg.walletEnabled);
-    if (this.cfg.apiKey && DYNAMIC_PRICE_TOOLS.has(tool)) {
-      return refusal(
-        `Not run: ${tool} is priced by its arguments, and with an API key the server charges whatever they cost, so the companion cannot hold one call to TOOLSNAP_MAX_PRICE_USDC. ` +
-          `Use it with a prepaid wallet balance (TOOLSNAP_PREPAID=1, where each call carries a maximum), or connect to ToolSnap's server directly. Nothing was sent.`,
-      );
-    }
+    // A tool priced by its arguments, paid from a balance: the call carries
+    // the per-call limit as its maximum (signed in a prepaid authorization,
+    // or enforced by the server with an API key), and the charge settles it.
+    const dynamic = balanceMode && DYNAMIC_PRICE_TOOLS.has(tool);
     // Decisions 10 and 11: in balance mode every call that may cost reserves
     // its price (an unknown price counts as the per-call limit) before it is
     // sent, synchronously, so calls in parallel cannot pass the cap together.
     let reserved = 0n;
     let known = true;
-    let dynamicPrepaid = false;
+    /** With an API key: the maximum the server is asked to enforce, or null if it does not. */
+    let max: bigint | null = null;
     if (balanceMode) {
-      const price = await this.listPrice(tool);
-      if (price === null) known = false;
-      // A tool priced by its arguments, paid from a prepaid balance: the
-      // authorization carries the per-call limit as its maximum (the list
-      // price is only a default quote), and the charge settles it after.
-      dynamicPrepaid = !this.cfg.apiKey && DYNAMIC_PRICE_TOOLS.has(tool);
-      const toReserve = dynamicPrepaid ? this.cfg.maxPriceMicro : (price ?? this.cfg.maxPriceMicro);
-      if (dynamicPrepaid) known = false;
+      const price = dynamic ? null : await this.listPrice(tool);
+      if (price === null && !dynamic) known = false;
+      const toReserve = price ?? this.cfg.maxPriceMicro;
+      if (this.cfg.apiKey) {
+        const enforced = await this.cfg.enforcesMaxCharge(dynamic ? ANNOUNCEMENT_MAX_AGE_MS : undefined);
+        if (enforced && !this.maxChargeUnconfirmed) {
+          // Never more than what is reserved. For a tool the list does not
+          // price that is 0: if it charges after all, the server refuses it
+          // and says the price, and the next call reserves it (PR #205).
+          max = toReserve > MAX_SENDABLE ? MAX_SENDABLE : toReserve;
+        } else if (dynamic) {
+          return refusal(
+            `Not run: ${tool} is priced by its arguments, and this server does not confirm that it holds a call to a maximum sent with an API key, so the companion cannot hold one call to TOOLSNAP_MAX_PRICE_USDC. ` +
+              `Use it with a prepaid wallet balance (TOOLSNAP_PREPAID=1, where each call carries a maximum), or connect to ToolSnap's server directly. ${this.maxChargeUnconfirmed ? "Restart the companion to try again" : "The server is asked again every few minutes"}. Nothing was sent.`,
+          );
+        }
+      }
       if (toReserve > 0n) {
-        const why = this.overCap(toReserve, tool, known);
-        if (why) return refusal(why);
+        const why = this.overCap(toReserve, tool, dynamic ? "dynamic" : known ? "known" : "unknown");
+        if (why) {
+          // Over the per-call limit at a price learned from an answer: it may
+          // have come down since, so the list is read again for the next call.
+          // Not without a maximum: a list that does not name the tool would let
+          // that call go out, and be charged, as a free one.
+          if (max !== null && toReserve > this.cfg.maxPriceMicro && this.learned.delete(tool)) this.prices = null;
+          return refusal(why);
+        }
         this.spentMicro += toReserve; // no await between the check and this line
         reserved = toReserve;
       }
     }
 
     let meta: Record<string, unknown> | undefined;
-    if (this.cfg.prepaid && reserved > 0n) {
+    if (max !== null) meta = { [MAX_CHARGE_META_KEY]: max.toString() };
+    else if (this.cfg.prepaid && reserved > 0n) {
       const w = await this.getWallet();
       if (w) meta = { "x402/prepaid-spend": await w.signSpend(tool, reserved) };
     }
@@ -198,16 +255,27 @@ export class Payer {
     try {
       resp = await send(meta);
     } catch (err) {
-      // Network error or timeout: no answer, so nothing was charged on the
-      // account rail (the server debits and refunds within the call).
-      this.spentMicro -= reserved;
-      throw err;
+      if (reserved === 0n) throw err;
+      if (err instanceof NotDelivered) {
+        this.spentMicro -= reserved;
+        throw err;
+      }
+      // Timeout, cut connection, unreadable answer: the server may have run
+      // the call and charged it, so its reservation stays counted.
+      throw new Error(`${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${mayBeCharged(reserved)}`);
     }
     const pr = paymentRequired(resp);
     if (!pr) {
-      // Silent about the charge: a known price, or the maximum a dynamic prepaid call authorized, stays counted.
-      this.settle(resp, reserved, known || dynamicPrepaid);
-      return resp;
+      if (resp.error && reserved > 0n && reportedCharge(resp) === null && !neverRan(resp.error)) {
+        // An error of the server itself (its database, say), which may come after the charge.
+        return { ...resp, error: { ...resp.error, message: `${String(resp.error.message).replace(/\.$/, "")}. ${mayBeCharged(reserved)}` } };
+      }
+      // Silent about the charge: a known price, or the maximum a dynamic call carried, stays counted.
+      this.settle(resp, reserved, known);
+      // Charged more than reserved (a server that enforces no maximum): from now on, that is its price.
+      const charged = reportedCharge(resp) ?? 0n;
+      if (!dynamic && known && charged > reserved) await this.learn(tool, charged);
+      return max === null ? resp : this.afterMax(resp, max, tool);
     }
     // Asked to pay: nothing was charged on the balance.
     this.spentMicro -= reserved;
@@ -234,6 +302,24 @@ export class Payer {
     const payment = await w.signPayment({ amount, payTo, validSeconds: Number(accept.maxTimeoutSeconds ?? 300) || PAY_MAX_VALID_SECONDS });
     this.cfg.log(`paying ${microToUsdc(amount)} USDC for ${tool} (session total ${microToUsdc(this.spentMicro)})`);
     return send({ "x402/payment": payment });
+  }
+
+  /** With an API key and a maximum sent: checks that the server applied it, and explains a refusal over it. */
+  private async afterMax(resp: RpcResponse, max: bigint, tool: string): Promise<RpcResponse> {
+    const p = paymentResponse(resp);
+    if (p?.success === true && (p.max_charge_micro_usdc !== max.toString() || (reportedCharge(resp) ?? 0n) > max)) {
+      this.maxChargeUnconfirmed = true;
+      this.cfg.log(`ToolSnap charged ${tool} without confirming the maximum sent with the call: tools priced by their arguments are refused until the companion restarts`);
+      return resp;
+    }
+    if (p?.error !== "max_charge_exceeded") return resp;
+    if (max >= this.cfg.maxPriceMicro || max === MAX_SENDABLE) {
+      return note(resp, `That maximum is the companion's per-call limit, TOOLSNAP_MAX_PRICE_USDC=${microToUsdc(this.cfg.maxPriceMicro)}. Raise it in the companion's environment to allow this call.`);
+    }
+    // The maximum was the list price and the server asks for more. Its price is
+    // taken for the next call, where both limits apply to it.
+    await this.learn(tool, typeof p.price_micro_usdc === "string" && /^[0-9]{1,15}$/.test(p.price_micro_usdc) ? BigInt(p.price_micro_usdc) : null);
+    return note(resp, `That maximum was the price of ${tool} in the list the companion read${max === 0n ? " (it did not say that it is paid)" : ""}. Call it again to accept the server's price, if it is within TOOLSNAP_MAX_PRICE_USDC=${microToUsdc(this.cfg.maxPriceMicro)}.`);
   }
 
   /** Replaces the reservation by what the server reports it charged; if it says nothing, a known price stays and an unknown one is released. */

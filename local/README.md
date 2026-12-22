@@ -101,7 +101,7 @@ In this order:
    `chmod 600`). It is sent only as `Authorization: Bearer` to the server, and
    never printed or logged: messages name where it came from, never the value.
    Paid tools are charged to your balance; if the tool fails, the server
-   refunds it.
+   refunds it (later, if its database is down at that moment).
 2. **x402 wallet, optional:** `TOOLSNAP_WALLET_KEY`, `~/.toolsnap/wallet.key`
    or, on macOS, the `toolsnap-agent-wallet` keychain entry (skip it with
    `TOOLSNAP_NO_KEYCHAIN=1`). Used only without an API key, only with the
@@ -130,9 +130,11 @@ Limits, with the API key and with the wallet alike:
   against this limit, before anything is sent, so calls made at once cannot
   pass it together. The reservation is then replaced by what the server
   reports it charged, and given back whole when the server answers that it
-  charged nothing, or never got the call. When a call was sent and the answer
-  does not say whether it was charged (a timeout, a cut connection, an error
-  of the server itself), the reservation stays counted until you restart the
+  charged nothing, or never got the call. A call that failed and could not be
+  refunded yet counts what it was charged, even if the refund comes later.
+  When a call was sent and it is not known whether it was charged (a timeout,
+  a cut connection, an error of the server that does not say it, or that says
+  it cannot tell), the reservation stays counted until you restart the
   companion. A tool the list does not price reserves nothing; if the server
   charges it after all, its price is reserved from the next call on. While
   the list cannot be read, every call reserves the per-call limit.

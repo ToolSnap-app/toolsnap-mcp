@@ -7,8 +7,9 @@
 //   is refused here, before anything is sent.
 // - API key: the server debits the account. The companion checks the list
 //   price first (from the server's free `pricing` tool) and counts what the
-//   server reports it charged, or the list price when it does not say. When
-//   the server announces that it enforces a maximum sent by the client
+//   server reports it charged (a failed call it could not refund included), or
+//   the list price when it does not say or cannot tell. When the server
+//   announces that it enforces a maximum sent by the client
 //   (src/x402/max-charge.ts), every call carries one, and the tools priced by
 //   their arguments are allowed.
 // - Wallet: the logic of scripts/pay-proxy.mjs, but the wallet signs only
@@ -71,6 +72,9 @@ export function paymentRequired(resp: RpcResponse | null): { accepts?: AcceptLik
 
 interface PaymentResponse {
   success?: unknown;
+  /** On a failed call: false while the charge has not been given back. */
+  refunded?: unknown;
+  refund_pending?: unknown;
   charged_usdc?: unknown;
   error?: unknown;
   price_micro_usdc?: unknown;
@@ -78,15 +82,34 @@ interface PaymentResponse {
 }
 const paymentResponse = (resp: RpcResponse) => (resp.result as { _meta?: Record<string, unknown> } | undefined)?._meta?.["x402/payment-response"] as PaymentResponse | undefined;
 
-/** What the server says it charged, in micro-USDC: a number, 0 when it says it did not charge, null when it does not say. */
-function reportedCharge(resp: RpcResponse): bigint | null {
+/**
+ * What the server says it charged for a call, in micro-USDC. "unknown" when it
+ * says that it cannot tell, or says it in a way this version does not know:
+ * that never gives a reservation back. Null when it says nothing (a free tool,
+ * or a server from before it reported this in its errors).
+ */
+type Charge = bigint | "unknown" | null;
+
+function reportedCharge(resp: RpcResponse): Charge {
+  // An error of the server (src/d1-errors.ts): `charged` is false or "unknown".
+  const charged = (resp.error?.data as { charged?: unknown } | null | undefined)?.charged;
+  if (charged !== undefined) return charged === false ? 0n : "unknown";
   const meta = paymentResponse(resp);
   if (!meta) return null;
-  if (meta.success !== true) return 0n;
+  const { success, refunded, refund_pending, charged_usdc } = meta;
+  if (success === false && refunded !== false) {
+    // It failed and was refunded, or it was refused before any charge, which says nothing about money.
+    const silent = refunded === undefined && refund_pending === undefined && charged_usdc === undefined;
+    return refunded === true || silent ? 0n : "unknown";
+  }
+  if (success === true && charged_usdc === undefined) return null;
+  if (typeof success !== "boolean" || typeof charged_usdc !== "string") return "unknown";
   try {
-    return typeof meta.charged_usdc === "string" ? usdcToMicro(meta.charged_usdc) : null;
+    const micro = usdcToMicro(charged_usdc);
+    // success: false with refunded: false (src/x402/pending-refunds.ts): the charge stands, so it is not 0.
+    return success || micro > 0n ? micro : "unknown";
   } catch {
-    return null;
+    return "unknown";
   }
 }
 
@@ -114,7 +137,8 @@ export const ANNOUNCEMENT_MAX_AGE_MS = 5 * 60_000;
 const NOT_RUN = new Set([-32700, -32600, -32601, -32602]);
 const neverRan = (e: NonNullable<RpcResponse["error"]>) => NOT_RUN.has(e.code) || (e.data as { code?: unknown } | undefined)?.code === "client_too_old";
 
-const mayBeCharged = (micro: bigint) => `The server may have run and charged this call, so its ${microToUsdc(micro)} USDC stay counted in this session's limit until the companion restarts.`;
+const staysCounted = (micro: bigint) => `${microToUsdc(micro)} USDC stay counted in this session's limit until the companion restarts.`;
+const mayBeCharged = (micro: bigint) => `The server may have run and charged this call, so its ${staysCounted(micro)}`;
 
 const refusal = (text: string): RpcResponse => ({ result: { content: [{ type: "text", text }], isError: true } });
 
@@ -264,18 +288,23 @@ export class Payer {
       // the call and charged it, so its reservation stays counted.
       throw new Error(`${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${mayBeCharged(reserved)}`);
     }
+    const charge = reportedCharge(resp);
     const pr = paymentRequired(resp);
-    if (!pr) {
-      if (resp.error && reserved > 0n && reportedCharge(resp) === null && !neverRan(resp.error)) {
+    // An answer that asks for payment and also reports a charge, or that it cannot tell, is not paid again.
+    if (!pr || charge === "unknown" || (charge ?? 0n) > 0n) {
+      if (resp.error && reserved > 0n && (charge === "unknown" || (charge === null && !neverRan(resp.error)))) {
         // An error of the server itself (its database, say), which may come after the charge.
-        return { ...resp, error: { ...resp.error, message: `${String(resp.error.message).replace(/\.$/, "")}. ${mayBeCharged(reserved)}` } };
+        // One that says "unknown" explains itself; only the session's limit is left to tell.
+        const why = charge === null ? mayBeCharged(reserved) : `Its ${staysCounted(reserved)}`;
+        return { ...resp, error: { ...resp.error, message: `${String(resp.error.message).replace(/\.$/, "")}. ${why}` } };
       }
       // Silent about the charge: a known price, or the maximum a dynamic call carried, stays counted.
-      this.settle(resp, reserved, known);
+      const counted = this.settle(resp, charge, reserved, known);
       // Charged more than reserved (a server that enforces no maximum): from now on, that is its price.
-      const charged = reportedCharge(resp) ?? 0n;
-      if (!dynamic && known && charged > reserved) await this.learn(tool, charged);
-      return max === null ? resp : this.afterMax(resp, max, tool);
+      if (!dynamic && known && typeof charge === "bigint" && charge > reserved) await this.learn(tool, charge);
+      const answer = max === null ? resp : await this.afterMax(resp, charge, max, tool);
+      // Failed and still charged: a refund that comes later is not seen here.
+      return resp.result?.isError && counted > 0n ? note(answer, `Even if it is refunded later, its ${staysCounted(counted)}`) : answer;
     }
     // Asked to pay: nothing was charged on the balance.
     this.spentMicro -= reserved;
@@ -305,9 +334,10 @@ export class Payer {
   }
 
   /** With an API key and a maximum sent: checks that the server applied it, and explains a refusal over it. */
-  private async afterMax(resp: RpcResponse, max: bigint, tool: string): Promise<RpcResponse> {
+  private async afterMax(resp: RpcResponse, charge: Charge, max: bigint, tool: string): Promise<RpcResponse> {
     const p = paymentResponse(resp);
-    if (p?.success === true && (p.max_charge_micro_usdc !== max.toString() || (reportedCharge(resp) ?? 0n) > max)) {
+    const charged = p?.success === true || p?.refunded === false;
+    if (charged && (p.max_charge_micro_usdc !== max.toString() || (typeof charge === "bigint" && charge > max))) {
       this.maxChargeUnconfirmed = true;
       this.cfg.log(`ToolSnap charged ${tool} without confirming the maximum sent with the call: tools priced by their arguments are refused until the companion restarts`);
       return resp;
@@ -322,14 +352,19 @@ export class Payer {
     return note(resp, `That maximum was the price of ${tool} in the list the companion read${max === 0n ? " (it did not say that it is paid)" : ""}. Call it again to accept the server's price, if it is within TOOLSNAP_MAX_PRICE_USDC=${microToUsdc(this.cfg.maxPriceMicro)}.`);
   }
 
-  /** Replaces the reservation by what the server reports it charged; if it says nothing, a known price stays and an unknown one is released. */
-  private settle(resp: RpcResponse, reserved: bigint, known: boolean): void {
-    const reported = reportedCharge(resp);
+  /**
+   * Replaces the reservation by what the server reports it charged, and returns
+   * what stays counted. If the server cannot tell, the reservation stays; if it
+   * says nothing, a known price stays and an unknown one is released.
+   */
+  private settle(resp: RpcResponse, charge: Charge, reserved: bigint, known: boolean): bigint {
     let actual: bigint;
-    if (reported !== null) actual = reported;
+    if (typeof charge === "bigint") actual = charge;
+    else if (charge === "unknown") actual = reserved;
     else if (resp.error || resp.result?.isError) actual = 0n;
     else actual = known ? reserved : 0n;
     this.spentMicro += actual - reserved;
+    return actual;
   }
 
   private async deposit(resp: RpcResponse, accept: AcceptLike, send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, tool: string): Promise<RpcResponse> {

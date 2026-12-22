@@ -79,6 +79,13 @@ claude mcp add --transport http toolsnap https://mcp.toolsnap.app/mcp --header "
 - Card B: `Crypto (x402) — agent pays autonomously` — `Give your agent its own wallet with a few USDC on Base. It pays per call, no account at all.`
   Link: `Wallet guide →` → `/wallet-guide`
 
+**Card between the client tabs and the paid block (2026-12-22, approved by Unai):**
+- H3: `Working with files on your machine?`
+- Body: `Run ToolSnap locally. Your agent reads PDFs, CSVs and documents by path, and every other tool works as before. Use it in place of the URL above.`
+- Snippet: `claude mcp add toolsnap -- npx -y toolsnap`
+- Caption: `Needs Node.js 20 or later. For sensitive data, add --offline: only local tools, no network connection.`
+- Link: `Local setup for every client →` → `/docs#local`
+
 ### Section: Tools overview
 
 - Eyebrow: `THE CATALOG`
@@ -220,6 +227,12 @@ claude mcp add --transport http toolsnap https://mcp.toolsnap.app/mcp --header "
 ```json
 { "mcpServers": { "toolsnap": { "url": "https://mcp.toolsnap.app/mcp", "headers": { "Authorization": "Bearer sk_live_…" } } } }
 ```
+
+### Local files (`#local`, on the page as 03; 2026-12-22, approved by Unai)
+The text lives in `site/src/pages/docs.astro`. What it must keep saying, from `local/README.md`:
+- It takes the place of the URL, it does not go next to it. Node.js 20 or later.
+- Online (default): `doc_find`, `doc_ask` and `doc_extract` send the document's text to the server, and an agent that can read files and fetch URLs could put what it read into a URL.
+- `--offline`: only the local tools, no network connection of any kind. For sensitive data.
 
 ### 3. API keys (credits rail)
 `Buy credits at /checkout ($5, $10 or $25 — card checkout by Polar). You get an API key shown exactly once: sk_live_…. We store only its hash.`

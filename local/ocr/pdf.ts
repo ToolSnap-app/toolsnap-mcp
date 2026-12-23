@@ -9,6 +9,38 @@
 // handles /Rotate and a CropBox that does not start at 0,0.
 
 import { PDFDocument, PDFNumber, PDFOperator, StandardFonts, beginText, endText, popGraphicsState, pushGraphicsState, setFontAndSize, setTextRenderingMode, showText, TextRenderingMode, type PDFFont } from "pdf-lib";
+import DecodeStream from "pdf-lib/cjs/core/streams/DecodeStream.js";
+
+/**
+ * Most bytes pdf-lib may inflate from one document. It inflates every object
+ * stream when it loads a PDF, into buffers that V8's heap limit does not
+ * count: without this a crafted PDF of 40 KB took over 5 GB (second review,
+ * N2). Object streams hold a document's structure, not its pictures; real
+ * ones stay far below. Page contents and images are never inflated here.
+ */
+export const MAX_INFLATED_BYTES = 256_000_000;
+
+let inflated = 0;
+let overflowed = false;
+const TOO_MUCH = `its compressed structure takes more than ${MAX_INFLATED_BYTES / 1e6} MB once inflated`;
+{
+  // pdf-lib has no setting for it. All its decoders grow their buffer here (same module instance: package main is cjs).
+  const proto = ((DecodeStream as unknown as { default?: typeof DecodeStream }).default ?? DecodeStream).prototype as unknown as {
+    buffer: Uint8Array;
+    ensureBuffer(requested: number): Uint8Array;
+  };
+  const grow = proto.ensureBuffer;
+  proto.ensureBuffer = function (requested) {
+    const had = this.buffer.byteLength;
+    if (requested > had && inflated + requested - had > MAX_INFLATED_BYTES) {
+      overflowed = true;
+      throw new Error(TOO_MUCH);
+    }
+    const out = grow.call(this, requested);
+    inflated += out.byteLength - had;
+    return out;
+  };
+}
 
 export interface OcrWord {
   text: string;
@@ -84,7 +116,11 @@ function encodable(font: PDFFont, text: string): string {
 
 /** Adds the invisible text layers and returns the new PDF. The input bytes are not modified. */
 export async function addTextLayers(original: Uint8Array, layers: OcrPageLayer[], expectedPages?: number): Promise<Uint8Array> {
+  inflated = 0;
+  overflowed = false;
   const doc = await PDFDocument.load(original, { updateMetadata: false });
+  // pdf-lib's parser skips an object it cannot read: a copy without it would be broken.
+  if (overflowed) throw new Error(TOO_MUCH);
   // PDFium repairs broken files and pdf-lib does not: if they disagree on the pages, a layer could land on the wrong one.
   if (expectedPages !== undefined && doc.getPageCount() !== expectedPages) {
     throw new Error(`PDFium reads ${expectedPages} pages and pdf-lib ${doc.getPageCount()} in this damaged PDF, so the text could land on the wrong page`);

@@ -12,7 +12,7 @@
 // After the install nothing goes to the network.
 
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -285,8 +285,18 @@ function missingLine(dir: string, lang?: Lang): string {
   );
 }
 
-export async function removeEngine(dir = engineDir()): Promise<void> {
-  await rm(dir, { recursive: true, force: true });
+/** Removes the files installEngine writes (and what an interrupted install left), then the folders if nothing else is in them. */
+export async function removeEngine(dir = engineDir()): Promise<{ kept: string[] }> {
+  const ours = new Set(["NOTICE.txt", "installed.json", ...PACKAGES.flatMap((p) => p.files.map((f) => f.to))]);
+  for (const sub of ["licenses", "."]) {
+    const folder = path.join(dir, sub);
+    for (const name of await readdir(folder).catch(() => [] as string[])) {
+      const rel = sub === "." ? name : `${sub}/${name}`;
+      if (ours.has(rel.replace(/\.[0-9a-f]{8}\.tmp$/, ""))) await rm(path.join(folder, name), { force: true });
+    }
+    await rmdir(folder).catch(() => {});
+  }
+  return { kept: await readdir(dir).catch(() => [] as string[]) };
 }
 
 /** `toolsnap ocr <install|status|remove> [--langs eng,spa]`: the only way the engine is downloaded. */
@@ -327,8 +337,8 @@ export async function ocrCli(argv: string[], out: (s: string) => void, err: (s: 
     return s.installed ? 0 : 1;
   }
   if (cmd === "remove") {
-    await removeEngine(dir);
-    out(`Removed ${dir}\n`);
+    const { kept } = await removeEngine(dir);
+    out(kept.length ? `Removed the engine from ${dir}. Files that are not part of it were left there: ${kept.join(", ")}\n` : `Removed ${dir}\n`);
     return 0;
   }
   err(`Usage: toolsnap ocr install [--langs eng,spa] | toolsnap ocr status | toolsnap ocr remove\n`);

@@ -10,7 +10,7 @@ import type { PageResult, PageStatus } from "./ocr.js";
 import type { OcrPageLayer } from "./pdf.js";
 import { OcrWorker, TimeoutError } from "./worker.js";
 
-/** Pages read per call: about 3.5 s and a bounded memory peak each (HALLAZGOS, «Fase OCR»). */
+/** Pages read per call: about 3 to 8 s and a bounded memory peak each (HALLAZGOS, «Fase OCR»). */
 export const MAX_PAGES_PER_CALL = 10;
 /** Text returned in the response, all pages together. */
 export const MAX_TEXT_CHARS = 60_000;
@@ -21,18 +21,23 @@ export const MAX_OUTPUT_PDF_BYTES = 50_000_000;
 export const MAX_OUTPUT_PAGES = 2_000;
 
 /**
- * Time limits (review A1). A page that is not read within PAGE_SECONDS is
- * stopped (the worker is terminated) and returned as timeout; once a call has
- * spent CALL_SECONDS, the pages not started are returned as not_processed and
- * in next_pages. Local tools run one at a time, so this is also the longest a
- * pdf_ocr call can hold the others. TOOLSNAP_OCR_PAGE_SECONDS and
- * TOOLSNAP_OCR_CALL_SECONDS change them (within 5-600 s).
+ * Time limits (review A1; second review, N1). A page that is not read within
+ * PAGE_SECONDS is stopped (the worker is terminated) and returned as timeout;
+ * once a call has spent CALL_SECONDS, opening the document included, the
+ * pages left are returned as not_processed and in next_pages. Making the
+ * searchable copy has LAYER_SECONDS more. The sum stays under 60 s, where MCP
+ * clients give up by default and would lose every page already read. Local
+ * tools run one at a time, so it is also the longest a pdf_ocr call holds the
+ * others. TOOLSNAP_OCR_PAGE_SECONDS and TOOLSNAP_OCR_CALL_SECONDS change them
+ * (within 5-600 s).
  */
 export const PAGE_SECONDS = 30;
-export const CALL_SECONDS = 90;
-/** Opening the engine and the document, and writing the searchable copy, have their own limits. */
+export const CALL_SECONDS = 45;
+export const LAYER_SECONDS = 10;
+/** Most of the call that opening the engine and the document may take, so that there is time left to read. */
 export const OPEN_SECONDS = 30;
-export const LAYER_SECONDS = 60;
+/** With less than this left, another page is not started. */
+const MIN_PAGE_MS = 2_000;
 
 export interface OcrLimits {
   pageSeconds: number;
@@ -53,8 +58,8 @@ export const pdfOcrTool: McpTool = {
   name: "pdf_ocr",
   description:
     "Read a SCANNED PDF (a photocopy, fax or phone scan with no text layer) on this machine with OCR, and return its text page by page; optionally also write a searchable copy (the original pages with an invisible text layer) into the companion's output folder. Runs locally and offline with Tesseract (English and Spanish): the document never leaves the machine; free. " +
-    `At most ${MAX_PAGES_PER_CALL} pages per call (about 3-4 s each) and ${CALL_SECONDS} s per call: pass pages, and continue with next_pages from the response. Pages whose own text already covers them are skipped (use pdf_text_extract or doc_read for those); a scan with only a header or stamp in text is still read. ` +
-    "Each page comes back with a status: ocr (with confidence 0-100), illegible (too poor to read: no text is returned rather than guessed), blank, has_text, too_large, timeout (stopped after " +
+    `At most ${MAX_PAGES_PER_CALL} pages per call (about 3-8 s each) and ${CALL_SECONDS} s per call: pass pages, and continue with next_pages from the response. Pages whose own text already covers them are skipped (use pdf_text_extract or doc_read for those); a scan with only a header or stamp in text is still read. ` +
+    "Each page comes back with a status: ocr (with confidence 0-100; under about 80 expect misread words), illegible (too poor to read: no text is returned rather than guessed), blank, has_text, too_large, timeout (stopped after " +
     `${PAGE_SECONDS} s: no text), failed, or not_processed (the call ran out of time; it is in next_pages). ` +
     `Needs a one-time optional engine download (about 13 MB) that the user runs in a terminal: ${INSTALL_COMMAND}`,
   inputSchema: {
@@ -66,13 +71,13 @@ export const pdfOcrTool: McpTool = {
       output_path: {
         type: "string",
         description:
-          'Also write a searchable PDF to this name in the companion\'s output folder (toolsnap-out/), for example "scans/contract-ocr.pdf": the whole document, with an invisible text layer on the pages read in this call. ASCII letters, digits, . _ - only; must end in .pdf. To cover more pages, call again with the written file as path and the next pages.',
+          'Also write a searchable PDF to this name in the companion\'s output folder (toolsnap-out/), for example "scans/contract-ocr.pdf": the whole document, with an invisible text layer on the pages read in this call. ASCII letters, digits, . _ - only; must end in .pdf. To cover more pages, call again with the written file as path, the next pages, the same output_path and overwrite: true.',
       },
       overwrite: { type: "boolean", description: "With output_path: replace an existing file in the output folder. Default false." },
       include_text: { type: "boolean", description: "Return the text of each page (default true). With false, only statuses and the receipt of output_path." },
       force_ocr: {
         type: "boolean",
-        description: "Read every page with OCR even when it already has text (for example a bad earlier OCR layer). With output_path the new invisible layer is added on top of the old one. Default false.",
+        description: "Read every page with OCR even when it already has text (for example a bad earlier OCR layer) or looks blank. With output_path the new invisible layer is added on top of the old one. Default false.",
       },
     },
     required: ["path"],
@@ -130,6 +135,10 @@ export interface OcrCallDeps {
   reader: LocalReader;
   /** Writes the searchable PDF through the companion's output rules and returns the receipt (JSON). */
   writePdf(target: string, data: Uint8Array, overwrite: boolean): Promise<string>;
+  /** Refuses an output_path that writePdf would refuse, before any page is read. */
+  checkPdf?(target: string, overwrite: boolean): Promise<void>;
+  /** Aborted when the client cancels the call: the worker is stopped, nothing is written, and the promise rejects. */
+  signal?: AbortSignal;
   engineDir?: string;
   /** The worker's entry script; default the module itself (see worker.ts). */
   workerUrl?: string;
@@ -148,7 +157,8 @@ export async function runPdfOcr(args: Record<string, unknown>, deps: OcrCallDeps
   const deadline = t0 + limits.callSeconds * 1000;
   const p = args.path;
   if (typeof p !== "string" || !p) throw new Error("pdf_ocr needs path: the scanned PDF on this machine.");
-  const wantsCopy = args.output_path !== undefined;
+  // As for the other tools, an empty output_path is no output_path.
+  const wantsCopy = args.output_path !== undefined && args.output_path !== null && args.output_path !== "";
   if (wantsCopy && (typeof args.output_path !== "string" || !args.output_path.toLowerCase().endsWith(".pdf"))) {
     throw new Error('output_path for pdf_ocr is a .pdf name in the output folder, for example "scans/contract-ocr.pdf".');
   }
@@ -161,6 +171,8 @@ export async function runPdfOcr(args: Record<string, unknown>, deps: OcrCallDeps
     throw new Error(`The OCR engine in ${dir} is incomplete (${status.problems.join("; ")}). Reinstall it with: ${INSTALL_COMMAND}`);
   }
   const langs = parseLangs(args.languages, status.langs);
+  // A name that cannot be written is refused now, not after a minute of reading (second review, N4).
+  if (wantsCopy) await deps.checkPdf?.(args.output_path as string, args.overwrite === true);
   // Size limits before anything parses the file (review M2): the reader refuses past maxBytes.
   const maxBytes = wantsCopy ? MAX_OUTPUT_PDF_BYTES : MAX_PDF_BYTES;
   const pdf = await deps.reader.read(p, { maxBytes }).catch((e: unknown) => {
@@ -171,10 +183,18 @@ export async function runPdfOcr(args: Record<string, unknown>, deps: OcrCallDeps
 
   // Every page is read in a worker thread that can be stopped (review A1).
   let worker: OcrWorker | null = null;
-  const open = async (): Promise<number> => {
-    worker = OcrWorker.start({ dir, langs, pdf }, deps.workerUrl);
-    return (await worker.request<{ total: number }>({ cmd: "open" }, OPEN_SECONDS * 1000)).total;
+  const cancelled = () => deps.signal?.aborted === true;
+  const start = (): OcrWorker => {
+    if (cancelled()) throw new Error("pdf_ocr was cancelled.");
+    return (worker = OcrWorker.start({ dir, langs, pdf }, deps.workerUrl));
   };
+  const open = async (ms: number): Promise<number> => (await start().request<{ total: number }>({ cmd: "open" }, ms)).total;
+  const stop = async () => {
+    await (worker as OcrWorker | null)?.terminate();
+    worker = null;
+  };
+  const onAbort = () => void stop();
+  deps.signal?.addEventListener("abort", onAbort);
   const results: PageResult[] = [];
   let receipt: unknown = null;
   let copyError: string | null = null;
@@ -182,8 +202,9 @@ export async function runPdfOcr(args: Record<string, unknown>, deps: OcrCallDeps
   let later: number[];
   let skipped: number[] = [];
   try {
-    total = await open().catch((e: unknown) => {
-      throw e instanceof TimeoutError ? new Error(`pdf_ocr could not open ${p} within ${OPEN_SECONDS} s.`) : e;
+    const openMs = Math.min(OPEN_SECONDS * 1000, Math.max(MIN_PAGE_MS, deadline - performance.now()));
+    total = await open(openMs).catch((e: unknown) => {
+      throw e instanceof TimeoutError ? new Error(`pdf_ocr could not open ${p} within ${Math.round(openMs / 1000)} s.`) : e;
     });
     if (wantsCopy && total > MAX_OUTPUT_PAGES) throw new Error(`${p} has ${total} pages; with output_path pdf_ocr takes documents up to ${MAX_OUTPUT_PAGES} pages. Call it without output_path to read the text.`);
     const wanted = parsePages(typeof args.pages === "string" ? args.pages : args.pages === undefined ? undefined : String(args.pages), total);
@@ -191,44 +212,52 @@ export async function runPdfOcr(args: Record<string, unknown>, deps: OcrCallDeps
     later = wanted.slice(MAX_PAGES_PER_CALL);
     for (let i = 0; i < now.length; i++) {
       const n = now[i];
-      const left = deadline - performance.now();
-      // Not enough time left to read a page: stop here and hand the rest back.
-      if (left < 2_000) {
+      const started = performance.now();
+      const left = deadline - started;
+      // Not enough time left to read a page: hand the rest back. The first page of a call is always
+      // tried and always gets an answer, so following next_pages always moves on (second review, N5).
+      if (i > 0 && left < MIN_PAGE_MS) {
         skipped = now.slice(i);
         break;
       }
-      const started = performance.now();
+      const limit = Math.max(MIN_PAGE_MS, Math.min(limits.pageSeconds * 1000, left));
       try {
-        if (!worker) await open();
-        results.push(await worker!.request<PageResult>({ cmd: "page", n, force }, Math.min(limits.pageSeconds * 1000, left)));
+        // A worker stopped on the page before is started again, within this page's time.
+        if (!worker) await open(limit);
+        results.push(await worker!.request<PageResult>({ cmd: "page", n, force }, limit - (performance.now() - started)));
       } catch (e) {
+        if (cancelled()) throw e;
         const seconds = Math.round((performance.now() - started) / 100) / 10;
-        await (worker as OcrWorker | null)?.terminate();
-        worker = null;
+        await stop();
         if (e instanceof TimeoutError) {
-          // Stopped by the call's budget rather than the page's own limit: the page was not given its chance.
-          if (left < limits.pageSeconds * 1000) skipped = now.slice(i);
-          else results.push({ ...blankResult(n, "timeout", `not read within ${limits.pageSeconds} s`), seconds });
-          if (skipped.length) break;
+          // Cut by the call's time rather than the page's own limit: the next call gives it its chance.
+          if (i > 0 && limit < limits.pageSeconds * 1000) {
+            skipped = now.slice(i);
+            break;
+          }
+          results.push({ ...blankResult(n, "timeout", `not read within ${Math.round(limit / 1000)} s`), seconds });
         } else results.push({ ...blankResult(n, "failed", e instanceof Error ? e.message : String(e)), seconds });
       }
     }
 
     if (wantsCopy) {
       const layers: OcrPageLayer[] = results.flatMap((r) => (r.layer ? [r.layer] : []));
-      let out: Uint8Array | null = null;
-      try {
-        if (!worker) await open();
-        out = await worker!.request<Uint8Array>({ cmd: "layers", layers }, LAYER_SECONDS * 1000);
-      } catch (e) {
-        // Keep the text already read; say why there is no copy (an encrypted PDF, a document pdf-lib cannot load, out of memory, too slow).
-        copyError = e instanceof TimeoutError ? `the searchable copy was not made within ${LAYER_SECONDS} s` : `the searchable copy could not be made: ${e instanceof Error ? e.message : String(e)}`;
+      if (!layers.length) copyError = "no copy was written: no page was read with OCR in this call";
+      else {
+        // Whatever goes wrong here, the text already read is returned, with why there is no copy.
+        try {
+          const out = await (worker ?? start()).request<Uint8Array>({ cmd: "layers", layers, total }, LAYER_SECONDS * 1000);
+          if (cancelled()) throw new Error("pdf_ocr was cancelled.");
+          receipt = JSON.parse(await deps.writePdf(args.output_path as string, out, args.overwrite === true));
+        } catch (e) {
+          if (cancelled()) throw e;
+          copyError = e instanceof TimeoutError ? `the searchable copy was not made within ${LAYER_SECONDS} s` : `the searchable copy could not be made: ${e instanceof Error ? e.message : String(e)}`;
+        }
       }
-      // The output folder's own refusals (a name that exists, the quota) stay errors of the call, as for every tool.
-      if (out) receipt = JSON.parse(await deps.writePdf(args.output_path as string, out, args.overwrite === true));
     }
   } finally {
-    await (worker as OcrWorker | null)?.terminate();
+    deps.signal?.removeEventListener("abort", onAbort);
+    await stop();
   }
   for (const n of skipped) results.push(blankResult(n, "not_processed"));
 
@@ -242,6 +271,7 @@ export async function runPdfOcr(args: Record<string, unknown>, deps: OcrCallDeps
     if (r.existingChars) row.existing_text_chars = r.existingChars;
     if (r.textCoverage !== undefined) row.existing_text_coverage = r.textCoverage;
     if (r.error) row.error = r.error;
+    if (r.note) row.note = r.note;
     row.text_layer = r.status === "ocr" && receipt !== null;
     if (r.status === "ocr") {
       row.chars = r.text.length;
@@ -268,6 +298,7 @@ export async function runPdfOcr(args: Record<string, unknown>, deps: OcrCallDeps
       languages: langs.join("+"),
       summary: counts,
       pages,
+      ...(counts.has_text ? { has_text_note: "Pages marked has_text were not read with OCR: use pdf_text_extract or doc_read. If those give only part of the page, call again with force_ocr: true." } : {}),
       ...(truncated ? { text_truncated: true, text_note: `Text cut at ${MAX_TEXT_CHARS} characters in total; ask for fewer pages, or write output_path and read it with doc_read.` } : {}),
       searchable_pdf: receipt,
       ...(copyError ? { searchable_pdf_error: copyError } : {}),

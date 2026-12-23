@@ -2,14 +2,14 @@
 // puts the invisible words back on the printed ones, the installer's checks
 // (nothing is written when a download does not match), and the tool's answer
 // when the engine is missing (an install line, never a download).
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { check, done, initialized, startClient, tmpDir } from "./_support.js";
-import { parsePages, MAX_PAGES_PER_CALL, ocrLimits, PAGE_SECONDS, CALL_SECONDS, pdfOcrTool, MAX_OUTPUT_PDF_BYTES, MAX_PDF_BYTES } from "../ocr/tool.js";
-import { quarterTurn, rotate, skewAngle, stretch, type Gray } from "../ocr/image.js";
+import { parsePages, MAX_PAGES_PER_CALL, ocrLimits, PAGE_SECONDS, CALL_SECONDS, LAYER_SECONDS, OPEN_SECONDS, pdfOcrTool, MAX_OUTPUT_PDF_BYTES, MAX_PDF_BYTES } from "../ocr/tool.js";
+import { busiestWindow, isWhite, quarterTurn, rotate, skewAngle, stretch, type Gray } from "../ocr/image.js";
 import { displayToUser, toPageImage } from "../ocr/pdf.js";
-import { engineDir, installEngine, PACKAGES, untar, ENGINE_LAYOUT } from "../ocr/engine.js";
+import { engineDir, installEngine, PACKAGES, removeEngine, untar, ENGINE_LAYOUT } from "../ocr/engine.js";
 
 // --- page ranges
 check(parsePages(undefined, 30).join() === Array.from({ length: MAX_PAGES_PER_CALL }, (_, i) => i + 1).join(), "default: the first pages up to the limit");
@@ -22,6 +22,7 @@ check(ocrLimits({}).pageSeconds === PAGE_SECONDS && ocrLimits({}).callSeconds ==
 check(ocrLimits({ TOOLSNAP_OCR_PAGE_SECONDS: "1", TOOLSNAP_OCR_CALL_SECONDS: "99999" }).pageSeconds === 5 && ocrLimits({ TOOLSNAP_OCR_CALL_SECONDS: "99999" }).callSeconds === 600, "limits from the environment stay within 5-600 s");
 check(ocrLimits({ TOOLSNAP_OCR_PAGE_SECONDS: "abc" }).pageSeconds === PAGE_SECONDS, "a limit that is not a number is ignored");
 check(PAGE_SECONDS < CALL_SECONDS, "a page's limit fits inside a call's");
+check(OPEN_SECONDS < CALL_SECONDS && CALL_SECONDS + LAYER_SECONDS <= 55, `a whole call ends before the 60 s at which MCP clients give up (${CALL_SECONDS} + ${LAYER_SECONDS} s)`);
 check(MAX_OUTPUT_PDF_BYTES < MAX_PDF_BYTES, "output_path takes smaller PDFs than reading alone (review M2)");
 const props = (pdfOcrTool.inputSchema as { properties: Record<string, unknown> }).properties;
 check("force_ocr" in props, "force_ocr is offered (review M3)");
@@ -60,6 +61,23 @@ stretch(grey);
 check(grey.px[0] === 0 && grey.px[3] === 255, "contrast stretch takes a grey photocopy to black and white");
 const q = quarterTurn({ width: 3, height: 2, px: Uint8Array.from([1, 2, 3, 4, 5, 6]) });
 check(q.width === 2 && q.height === 3 && q.px.join() === "4,1,5,2,6,3", "quarter turn clockwise");
+
+// --- the sample that tells which way up a page is: the part with most print, and never a dark picture
+{
+  const w = 1000, h = 1400;
+  const page: Gray = { width: w, height: h, px: new Uint8Array(w * h).fill(255) };
+  const fill = (x0: number, y0: number, x1: number, y1: number, on: (x: number, y: number) => boolean) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (on(x, y)) page.px[y * w + x] = 0;
+  };
+  fill(0, 0, 400, 400, () => true); // a black picture
+  fill(500, 900, 1000, 1400, (x, y) => y % 20 < 4 && x % 5 < 3); // print
+  const s = busiestWindow(page, 500);
+  const dark = s.px.reduce((n, v) => n + (v < 128 ? 1 : 0), 0) / s.px.length;
+  check(s.width === 500 && s.height === 500 && dark > 0.1 && dark < 0.14 && s.px.slice(0, 5).join() === "0,0,0,255,255", `the sample is the printed corner, not the picture (${(dark * 100).toFixed(0)} % ink)`);
+  const small = busiestWindow({ width: 300, height: 120, px: new Uint8Array(300 * 120).fill(255) }, 500);
+  check(small.width === 300 && small.height === 100, "a page smaller than the sample gives what it has");
+  check(!isWhite(page) && isWhite({ width: 2, height: 1, px: Uint8Array.from([255, 255]) }) && !isWhite({ width: 2, height: 1, px: Uint8Array.from([255, 254]) }), "a page is white only if every pixel is");
+}
 
 // --- geometry: a point of the image Tesseract read goes back to the same spot of the page image
 {
@@ -137,12 +155,24 @@ check(new TextDecoder().decode(t.get("package/a.txt")) === "hello" && t.get("pac
   check(left.length === 0, "and writes nothing");
 }
 
+// --- ocr remove takes away its own files and nothing else (second review, N13)
+{
+  const dir = path.join(await tmpDir(), "engine");
+  await mkdir(path.join(dir, "licenses"), { recursive: true });
+  for (const f of ["pdfium.wasm", "NOTICE.txt", "eng.traineddata.gz.0a1b2c3d.tmp", "licenses/pdfium.LICENSE.md", "mine.txt"]) await writeFile(path.join(dir, f), "x");
+  const { kept } = await removeEngine(dir);
+  check(kept.join() === "mine.txt" && (await readdir(dir)).join() === "mine.txt", `the engine is removed, a file of the user's stays (${kept.join()})`);
+  await writeFile(path.join(dir, "pdfium.wasm"), "x");
+  await unlink(path.join(dir, "mine.txt"));
+  check((await removeEngine(dir)).kept.length === 0 && (await readdir(path.dirname(dir))).length === 0, "with nothing else in it, the folder goes too");
+  check((await removeEngine(dir)).kept.length === 0, "removing it twice is not an error");
+}
+
 // --- the tool through the built companion, with no engine installed
 {
   const root = await tmpDir();
   const empty = path.join(await tmpDir(), "no-engine");
   await mkdir(empty);
-  const { writeFile } = await import("node:fs/promises");
   await writeFile(path.join(root, "scan.pdf"), "%PDF-1.4\n%%EOF\n");
   const c = startClient(["--offline", "--root", root], { env: { ...process.env, TOOLSNAP_OCR_DIR: empty } });
   await initialized(c);

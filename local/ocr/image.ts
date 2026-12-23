@@ -16,7 +16,12 @@ export function toGray(rgba: Uint8Array, width: number, height: number): Gray {
   return { width, height, px };
 }
 
-/** Share of dark pixels (sampled): a blank page is under 0.2 %. */
+/** Not one pixel darker than white. */
+export function isWhite(g: Gray): boolean {
+  return g.px.every((v) => v === 255);
+}
+
+/** Share of dark pixels (sampled). */
 export function inkRatio(g: Gray): number {
   let ink = 0, n = 0;
   for (let i = 0; i < g.px.length; i += 7, n++) if (g.px[i] < 128) ink++;
@@ -108,6 +113,39 @@ export function quarterTurn(g: Gray): Gray {
   // out(x', y') = in(x = y', y = h - 1 - x'), out is h wide.
   for (let y2 = 0; y2 < w; y2++) for (let x2 = 0; x2 < h; x2++) out[y2 * h + x2] = px[(h - 1 - x2) * w + y2];
   return { width: h, height: w, px: out };
+}
+
+/** A darker cell than this is a photograph or a black border, not print: it counts against the window. */
+const MAX_PRINT_INK = 0.4;
+
+/** The part of the page with the most print, at most `side` pixels each way: a sample of its text. */
+export function busiestWindow(g: Gray, side: number): Gray {
+  const { width: w, height: h, px } = g;
+  const cell = 50, cols = Math.floor(w / cell), rows = Math.floor(h / cell);
+  const cw = Math.min(cols, Math.floor(side / cell)), ch = Math.min(rows, Math.floor(side / cell));
+  if (cw < 1 || ch < 1) return g;
+  // Summed-area table of dark pixels per cell (one pixel in four).
+  const sat = new Int32Array((cols + 1) * (rows + 1));
+  const full = (cell / 2) ** 2;
+  for (let r = 0; r < rows; r++) {
+    let line = 0;
+    for (let c = 0; c < cols; c++) {
+      let dark = 0;
+      for (let y = r * cell; y < (r + 1) * cell; y += 2) for (let x = c * cell; x < (c + 1) * cell; x += 2) if (px[y * w + x] < 128) dark++;
+      line += dark > MAX_PRINT_INK * full ? -dark : dark;
+      sat[(r + 1) * (cols + 1) + c + 1] = sat[r * (cols + 1) + c + 1] + line;
+    }
+  }
+  let best = -Infinity, bx = 0, by = 0;
+  for (let r = 0; r + ch <= rows; r++)
+    for (let c = 0; c + cw <= cols; c++) {
+      const v = sat[(r + ch) * (cols + 1) + c + cw] - sat[r * (cols + 1) + c + cw] - sat[(r + ch) * (cols + 1) + c] + sat[r * (cols + 1) + c];
+      if (v > best) [best, bx, by] = [v, c * cell, r * cell];
+    }
+  const width = cw * cell, height = ch * cell;
+  const out = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) out.set(px.subarray((by + y) * w + bx, (by + y) * w + bx + width), y * width);
+  return { width, height, px: out };
 }
 
 /** Binary PGM, which Tesseract's Leptonica reads directly. */

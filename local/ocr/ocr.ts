@@ -12,7 +12,7 @@ import vm from "node:vm";
 import path from "node:path";
 import type { PDFiumDocument } from "@hyzyla/pdfium";
 import type { LoadedEngine, Lang } from "./engine.js";
-import { inkRatio, prepare, quarterTurn, toGray, toPgm, type Gray } from "./image.js";
+import { busiestWindow, inkRatio, isWhite, prepare, quarterTurn, toGray, toPgm, type Gray } from "./image.js";
 import type { OcrPageLayer, OcrWord } from "./pdf.js";
 
 /** Pages are rendered at this resolution, unless the long side would pass MAX_SIDE_PX. */
@@ -22,14 +22,23 @@ export const MAX_SIDE_PX = 4_200;
 export const MIN_PAGE_CONFIDENCE = 50;
 /** Words under this confidence are counted per page (low_confidence_words). */
 export const LOW_WORD_CONFIDENCE = 30;
-/** Under this share of dark pixels the page is blank and not read. */
-export const BLANK_INK = 0.002;
+/**
+ * Under this share of dark pixels, after the clean-up has taken the specks
+ * out, the page is blank and not read. One printed line of 60 characters is
+ * near 0.0018 of a letter page, so the bar is ten times lower (second review,
+ * N7). A page between this and FAINT_INK where nothing is read is blank too.
+ */
+export const BLANK_INK = 0.0002;
+export const FAINT_INK = 0.002;
 /** Under this many characters of its own a page counts as having no text layer. */
 export const HAS_TEXT_CHARS = 25;
 /**
- * A page with an image of at least this many pixels per square point (one
- * pixel per point is a 72 dpi page-sized picture) is a candidate scan, even
- * if it carries some text: a fax header, a scanner stamp, a Bates number.
+ * A page whose images add up to this many pixels per square point (one pixel
+ * per point is a 72 dpi page-sized picture) is a candidate scan, even if it
+ * carries some text: a fax header, a scanner stamp, a Bates number. They are
+ * added up because fax gateways store a page as strips; and a page that draws
+ * a form (a group PDFium does not look into, where the scan may be) is a
+ * candidate too (second review, N3). Its ink then decides.
  */
 export const SCAN_IMAGE_PX_PER_PT2 = 1;
 /**
@@ -66,6 +75,8 @@ export interface PageResult {
   textCoverage?: number;
   lowConfidenceWords?: number;
   error?: string;
+  /** Something the reader of the result should know about a page that was not read. */
+  note?: string;
   text: string;
   layer?: OcrPageLayer;
   seconds: number;
@@ -131,8 +142,18 @@ function wordsOf(json: string): TessWord[] {
   return out;
 }
 
-/** Below this mean confidence the page is also read turned by 90, 180 and 270 degrees. */
+/** Below this mean confidence the page is also read turned by 90, 180 and 270 degrees, unless the sample settled how it runs. */
 export const ORIENTATION_RETRY_BELOW = 75;
+/**
+ * How a page runs is settled on a sample of this many pixels a side, before
+ * the whole page is read: reading a dense page upside down takes 25 s or more
+ * (second review, N6), the sample 0.1 to 0.7 s. On the 28 measured pages the
+ * right way up beats upside down by 22 points or more wherever there is text.
+ */
+export const SAMPLE_PX = 500;
+const SAMPLE_MIN_WORDS = 5;
+const SAMPLE_MIN_CONFIDENCE = 50;
+const SAMPLE_MIN_LEAD = 15;
 
 interface Reading {
   text: string;
@@ -140,8 +161,8 @@ interface Reading {
   confidence: number;
 }
 
-/** One Tesseract pass on an image: automatic layout, then one block if that found next to nothing. */
-function readImage(tess: Tess, image: Gray, n: number): Reading {
+/** One Tesseract pass on an image: automatic layout, then (with retry) one block if that found next to nothing. */
+function readImage(tess: Tess, image: Gray, n: number, retry = true): Reading {
   const { api, mod } = tess;
   mod.FS.writeFile("/input", toPgm(image));
   try {
@@ -149,7 +170,7 @@ function readImage(tess: Tess, image: Gray, n: number): Reading {
     api.Recognize(null);
     let text = api.GetUTF8Text();
     let words = wordsOf(api.GetJSONText());
-    if (text.trim().length < 200) {
+    if (retry && text.trim().length < 200) {
       api.SetVariable("tessedit_pageseg_mode", "6");
       api.Recognize(null);
       const t2 = api.GetUTF8Text();
@@ -168,10 +189,30 @@ function readImage(tess: Tess, image: Gray, n: number): Reading {
   }
 }
 
-/** Pixel sizes of the page's images, without decoding them. Exported for tests. */
-export async function imageSizes(page: ReturnType<PDFiumDocument["getPage"]>): Promise<{ width: number; height: number }[]> {
+/** True when Tesseract's boxes are taller than wide: it reads lines that run up or down the image on its own. */
+function runsVertically(words: TessWord[]): boolean {
+  const long = words.filter((w) => w.text.length >= 4);
+  return long.length > 0 && long.filter((w) => w.bbox.y1 - w.bbox.y0 > w.bbox.x1 - w.bbox.x0).length * 2 > long.length;
+}
+
+/** Quarter turns clockwise that put the page the right way up, judged on a sample of its text; null when the sample does not settle it. */
+function sampleQuarter(tess: Tess, image: Gray, n: number): number | null {
+  const sample = busiestWindow(image, SAMPLE_PX);
+  const upright = (k: number, r: Reading) => (runsVertically(r.words) ? (k + 3) % 4 : k);
+  const a = readImage(tess, sample, n, false);
+  if (a.confidence >= ORIENTATION_RETRY_BELOW && a.words.length >= SAMPLE_MIN_WORDS) return upright(0, a);
+  const b = readImage(tess, quarterTurn(quarterTurn(sample)), n, false);
+  const [k, best, other] = b.confidence > a.confidence ? [2, b, a] : [0, a, b];
+  if (best.words.length < SAMPLE_MIN_WORDS || best.confidence < SAMPLE_MIN_CONFIDENCE || best.confidence - other.confidence < SAMPLE_MIN_LEAD) return null;
+  return upright(k, best);
+}
+
+/** Pixel sizes of the page's images, without decoding them, and whether it draws forms (which PDFium does not open here). Exported for tests. */
+export async function imageSizes(page: ReturnType<PDFiumDocument["getPage"]>): Promise<{ images: { width: number; height: number }[]; forms: boolean }> {
   const out: { width: number; height: number }[] = [];
+  let forms = false;
   for (const o of page.objects()) {
+    if (o.type === "form") forms = true;
     if (o.type !== "image") continue;
     try {
       // getImageDataRaw copies the still-compressed stream and reads the pixel size; nothing is decoded.
@@ -181,11 +222,11 @@ export async function imageSizes(page: ReturnType<PDFiumDocument["getPage"]>): P
       /* an image PDFium cannot describe is left to the renderer */
     }
   }
-  return out;
+  return { images: out, forms };
 }
 
 export interface PageOptions {
-  /** Read the page with OCR even if it has a text layer of its own. */
+  /** Read the page with OCR even if it has a text layer of its own or next to no ink. */
   force: boolean;
 }
 
@@ -200,16 +241,17 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
   let gray: Gray;
   let scale: number;
   let existingChars = 0;
-  let scanLike = false;
+  let pictures = false;
   try {
     const { originalWidth, originalHeight } = page.getOriginalSize();
-    const sizes = await imageSizes(page);
-    const biggest = sizes.reduce((m, s) => Math.max(m, s.width * s.height), 0);
+    const { images, forms } = await imageSizes(page);
+    const biggest = images.reduce((m, s) => Math.max(m, s.width * s.height), 0);
     if (biggest > MAX_IMAGE_PIXELS) {
       return { page: n, status: "too_large", error: `an embedded image of ${(biggest / 1e6).toFixed(0)} megapixels is over the ${MAX_IMAGE_PIXELS / 1e6} megapixel limit`, text: "", seconds: secs() };
     }
     existingChars = page.getText().replace(/\s+/g, "").length;
-    scanLike = biggest >= SCAN_IMAGE_PX_PER_PT2 * originalWidth * originalHeight;
+    pictures = images.length > 0 || forms;
+    const scanLike = forms || images.reduce((sum, s) => sum + s.width * s.height, 0) >= SCAN_IMAGE_PX_PER_PT2 * originalWidth * originalHeight;
     // A page with text of its own and no page-sized picture is a born-digital page: nothing to read.
     if (!opts.force && existingChars >= HAS_TEXT_CHARS && !scanLike) return { page: n, status: "has_text", existingChars, text: "", seconds: 0 };
     scale = Math.min(RENDER_DPI / 72, MAX_SIDE_PX / Math.max(originalWidth, originalHeight, 1));
@@ -219,10 +261,13 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
   } finally {
     page.close();
   }
-  const ink = inkRatio(gray);
-  if (ink < BLANK_INK) {
-    return existingChars >= HAS_TEXT_CHARS ? { page: n, status: "has_text", existingChars, text: "", seconds: secs() } : { page: n, status: "blank", text: "", seconds: secs() };
+  const blank = (): PageResult =>
+    existingChars >= HAS_TEXT_CHARS ? { page: n, status: "has_text", existingChars, text: "", seconds: secs() } : { page: n, status: "blank", text: "", seconds: secs() };
+  if (isWhite(gray)) {
+    // Not one grey pixel, though the page has a picture: a clean white scan, or a picture PDFium could not decode (N10).
+    return { ...blank(), ...(pictures ? { note: "this page holds a picture that shows nothing: it is white, or it could not be decoded" } : {}) };
   }
+  const ink = inkRatio(gray);
   let textCoverage: number | undefined;
   if (!opts.force && existingChars >= HAS_TEXT_CHARS) {
     // A scan that carries some text: does that text account for the ink on the page?
@@ -232,11 +277,17 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
   }
   const { image, skew } = prepare(gray);
   gray = null as never;
+  const cleanInk = inkRatio(image);
+  if (!opts.force && cleanInk < BLANK_INK) return blank();
   tess.current ??= await startTesseract(engine, langs);
-  // Read once; a page that reads badly may be sideways or upside down: try the other three quarter turns.
-  let best = readImage(tess.current, image, n);
-  let quarter = 0;
-  if (best.confidence < ORIENTATION_RETRY_BELOW) {
+  // Which way up, on a sample; then the whole page once. If the sample does not settle it, a page
+  // that reads badly may still be sideways or upside down: try the other three quarter turns.
+  const sampled = sampleQuarter(tess.current, image, n);
+  let quarter = sampled ?? 0;
+  let upright = image;
+  for (let k = 0; k < quarter; k++) upright = quarterTurn(upright);
+  let best = readImage(tess.current, upright, n);
+  if (sampled === null && best.confidence < ORIENTATION_RETRY_BELOW) {
     let turned: Gray = image;
     for (let k = 1; k <= 3; k++) {
       turned = quarterTurn(turned);
@@ -249,6 +300,8 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
   }
   const { text, words, confidence } = best;
   const extra = { ...(existingChars ? { existingChars } : {}), ...(textCoverage !== undefined ? { textCoverage } : {}) };
+  // Next to no ink and not one word in it: specks or a smudge on a blank page.
+  if (cleanInk < FAINT_INK && !words.some((w) => /[\p{L}\p{N}]{2}/u.test(w.text))) return blank();
   if (!words.length || confidence < MIN_PAGE_CONFIDENCE) {
     // The page's own text is still there: say so rather than call the page illegible.
     if (existingChars >= HAS_TEXT_CHARS) return { page: n, status: "has_text", ...extra, confidence, skew, text: "", seconds: secs() };

@@ -1,5 +1,6 @@
 // Helpers for the pdf_ocr tests that need the real engine (ocr-e2e.ts, ocr-memory.ts).
-import { deflateSync } from "node:zlib";
+import { constants, deflateRawSync, deflateSync } from "node:zlib";
+import { PDFName, type PDFDocument } from "pdf-lib";
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -35,4 +36,16 @@ export function noisePng(w = 1700, h = 2200): Uint8Array {
   const px = new Uint8Array(w * h);
   for (let k = 0; k < px.length; k++) px[k] = (Math.random() * 256) | 0;
   return png(w, h, px);
+}
+
+/**
+ * Adds to a PDF an object stream of about 40 KB that inflates to 24 GB of
+ * spaces (Flate inside Flate). No page refers to it, so PDFium never opens
+ * it; pdf-lib inflates every object stream when it loads a document.
+ */
+export function addInflationBomb(doc: PDFDocument): void {
+  const seg = deflateRawSync(Buffer.alloc(1 << 24, 0x20), { level: 9, finishFlush: constants.Z_FULL_FLUSH });
+  const inner = Buffer.concat([Buffer.from([0x78, 0xda]), ...Array<Buffer>(1536).fill(seg), deflateRawSync(Buffer.alloc(0)), Buffer.from([0, 0, 0, 1])]);
+  const flate = PDFName.of("FlateDecode");
+  doc.context.register(doc.context.stream(deflateSync(inner, { level: 9 }), { Type: "ObjStm", N: 1, First: 5, Filter: doc.context.obj([flate, flate]) }));
 }

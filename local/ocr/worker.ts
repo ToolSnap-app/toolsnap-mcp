@@ -25,10 +25,14 @@ export interface WorkerInit {
   pdf: Uint8Array;
 }
 
-export type WorkerRequest = { id: number; cmd: "open" } | { id: number; cmd: "page"; n: number; force: boolean } | { id: number; cmd: "layers"; layers: OcrPageLayer[] };
+export type WorkerRequest = { id: number; cmd: "open" } | { id: number; cmd: "page"; n: number; force: boolean } | { id: number; cmd: "layers"; layers: OcrPageLayer[]; total: number };
 export type WorkerReply = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string };
 
-/** Old-generation heap cap of the worker (pdf-lib lives there); WebAssembly memory is apart and capped by wasm32. */
+/**
+ * Old-generation heap cap of the worker (pdf-lib lives there). It does not
+ * count array buffers: WebAssembly memory is capped by wasm32, and what
+ * pdf-lib inflates by MAX_INFLATED_BYTES (pdf.ts).
+ */
 export const WORKER_HEAP_MB = 1536;
 
 async function serve(init: WorkerInit): Promise<void> {
@@ -36,28 +40,29 @@ async function serve(init: WorkerInit): Promise<void> {
   let engine: LoadedEngine | null = null;
   let lib: Awaited<ReturnType<typeof PDFiumLibrary.init>> | null = null;
   let doc: PDFiumDocument | null = null;
-  let total = 0;
   const tess: { current: Tess | null } = { current: null };
   const handle = async (req: WorkerRequest): Promise<unknown> => {
     if (req.cmd === "open") {
       engine = await loadEngine(init.langs, init.dir);
       lib = await PDFiumLibrary.init({ wasmBinary: engine.pdfiumWasm });
       doc = await lib.loadDocument(init.pdf).catch((e: unknown) => {
-        throw new Error(`PDFium could not open this PDF (${e instanceof Error ? e.message : String(e)}). Encrypted PDFs are not supported.`);
+        const why = e instanceof Error ? e.message : String(e);
+        throw new Error(`PDFium could not open this PDF (${why}).${/password|encrypt|security/i.test(why) ? " A PDF that asks for a password to open is not supported." : ""}`);
       });
-      total = doc.getPageCount();
-      return { total };
+      return { total: doc.getPageCount() };
     }
-    if (!engine || !doc) throw new Error("The OCR worker was not opened.");
-    if (req.cmd === "page") return (await recognisePage(doc, req.n, engine, init.langs, tess, { force: req.force })) satisfies PageResult;
-    // Release the engines before pdf-lib loads the whole document.
+    if (req.cmd === "page") {
+      if (!engine || !doc) throw new Error("The OCR worker was not opened.");
+      return (await recognisePage(doc, req.n, engine, init.langs, tess, { force: req.force })) satisfies PageResult;
+    }
+    // layers: pdf-lib works on the PDF's bytes, so it needs no engine; one that is loaded is released first.
     tess.current?.api.End();
     tess.current = null;
-    doc.destroy();
+    doc?.destroy();
     doc = null;
     lib?.destroy();
     lib = null;
-    return addTextLayers(init.pdf, req.layers, total);
+    return addTextLayers(init.pdf, req.layers, req.total);
   };
   port.on("message", (req: WorkerRequest) => {
     handle(req).then(
@@ -98,6 +103,8 @@ export class OcrWorker {
     const w = new Worker(new URL(entry), {
       workerData: { ...init, toolsnapOcrWorker: 1 } satisfies WorkerInit,
       resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
+      // It parses files of any origin and needs nothing from the environment, which may hold the user's keys.
+      env: {},
       // The worker's stdout would join the companion's, which carries MCP: send it to stderr instead.
       stdout: true,
     });

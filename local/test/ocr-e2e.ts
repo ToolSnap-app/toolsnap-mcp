@@ -123,6 +123,13 @@ const again = JSON.parse((await c.tool("pdf_ocr", { path: "toolsnap-out/scans/sc
 check(again.pages.map((p: { status: string }) => p.status).join() === "has_text,has_text,blank", `a second pass skips the pages that already have text (coverage ${again.pages.map((p: { existing_text_coverage?: number }) => p.existing_text_coverage).join(", ")})`);
 const clash = await c.tool("pdf_ocr", { path: "scan.pdf", output_path: "scans/scan-ocr.pdf" });
 check(clash.isError && /already exists/.test(clash.text), "it never overwrites without overwrite: true");
+for (const bad of ["contrato año.pdf", "/tmp/x.pdf", "../x.pdf", "scans/scan-ocr.pdf"]) {
+  const t = Date.now();
+  const refused = await c.tool("pdf_ocr", { path: "scan.pdf", output_path: bad });
+  check(refused.isError && Date.now() - t < 1000, `output_path "${bad}" is refused before any page is read (${Date.now() - t} ms)`);
+}
+const noCopy = JSON.parse((await c.tool("pdf_ocr", { path: "scan.pdf", pages: "3", output_path: "scans/blank.pdf" })).text);
+check(noCopy.searchable_pdf === null && /no page was read/.test(noCopy.searchable_pdf_error), "with no page read there is no copy, and it says so");
 
 // --- A scan that carries a line of real text (a fax header) is still read (review M3).
 const fax = await PDFDocument.create();
@@ -135,9 +142,71 @@ await writeFile(path.join(root, "fax.pdf"), await fax.save());
 const faxOut = JSON.parse((await c.tool("pdf_ocr", { path: "fax.pdf" })).text);
 check(faxOut.pages[0].status === "ocr" && String(faxOut.pages[0].text).includes("Alpha Industries"), `a scan with a fax header is read, not skipped (${faxOut.pages[0].status}, coverage ${faxOut.pages[0].existing_text_coverage})`);
 check(faxOut.pages[0].existing_text_chars >= 25, `the header's own text is reported (${faxOut.pages[0].existing_text_chars} chars)`);
+// The same fax as a gateway stores it, in strips of 64 rows, and inside a form (second review, N3).
+{
+  const strips = await PDFDocument.create();
+  const sf = await strips.embedFont(StandardFonts.Helvetica);
+  const sp = strips.addPage([612, 792]);
+  const { width: iw, height: ih, px } = tiltedImg;
+  for (let y = 0; y < ih; y += 64) {
+    const rows = Math.min(64, ih - y);
+    sp.drawImage(await strips.embedPng(png(iw, rows, px.subarray(y * iw, (y + rows) * iw))), { x: 0, y: 792 * (1 - (y + rows) / ih), width: 612, height: (792 * rows) / ih });
+  }
+  const header = "FAX FROM +34 900 000 000  21/12/2026 09:14  PAGE 1/1";
+  sp.drawText(header, { x: 40, y: 770, size: 9, font: sf });
+  const fpage = strips.addPage([612, 792]);
+  const [form] = await strips.embedPdf(await scan.save(), [0]);
+  fpage.drawPage(form);
+  fpage.drawText(header, { x: 40, y: 770, size: 9, font: sf });
+  await writeFile(path.join(root, "strips.pdf"), await strips.save());
+  const s = JSON.parse((await c.tool("pdf_ocr", { path: "strips.pdf" })).text);
+  check(s.pages.every((p: { status: string; text?: string }) => p.status === "ocr" && String(p.text).includes("Alpha Industries")), `a fax stored in strips or inside a form is read too (${s.pages.map((p: { status: string }) => p.status).join()})`);
+}
+
+// A page whose only print is one line is not blank, and a page with a few specks is (second review, N7).
+{
+  const one = await PDFDocument.create();
+  const of = await one.embedFont(StandardFonts.Helvetica);
+  one.addPage([612, 792]).drawText("Total amount due on signature: 45,000 euros. Madrid, 14 March 2026", { x: 60, y: 400, size: 12, font: of });
+  const white = new Uint8Array(1700 * 2200).fill(255);
+  const specks = white.slice();
+  for (let k = 0; k < 400; k++) specks[Math.floor((k * 7_919_993) % specks.length)] = 0;
+  for (const px of [specks, white]) one.addPage([612, 792]).drawImage(await one.embedPng(png(1700, 2200, px)), { x: 0, y: 0, width: 612, height: 792 });
+  await writeFile(path.join(root, "one.pdf"), await one.save());
+  const s = JSON.parse((await c.tool("pdf_ocr", { path: "one.pdf", force_ocr: true })).text);
+  const s2 = JSON.parse((await c.tool("pdf_ocr", { path: "one.pdf", pages: "2-3" })).text);
+  check(s.pages[0].status === "ocr" && /45,000 euros/.test(s.pages[0].text), `a single printed line is read (${s.pages[0].status}: ${s.pages[0].text})`);
+  check([...s.pages.slice(1), ...s2.pages].every((p: { status: string }) => p.status === "blank"), `specks and white pages are blank, with force_ocr or without (${[...s.pages.slice(1), ...s2.pages].map((p: { status: string }) => p.status).join()})`);
+  check(/white, or it could not be decoded/.test(s2.pages[1].note ?? "") && !s2.pages[0].note, "a picture that shows nothing at all is pointed out");
+}
+
 // force_ocr reads a page that has its own full text layer.
 const forced = JSON.parse((await c.tool("pdf_ocr", { path: "toolsnap-out/scans/scan-ocr.pdf", pages: "1", force_ocr: true })).text);
 check(forced.pages[0].status === "ocr" && String(forced.pages[0].text).includes("Alpha Industries"), `force_ocr reads a page that already has text (${forced.pages[0].status})`);
+
+// --- A dense page scanned upside down, or sideways, is read within the page's limit (second review, N6).
+{
+  const dense = await PDFDocument.create();
+  const df = await dense.embedFont(StandardFonts.TimesRoman);
+  const dp = dense.addPage([612, 792]);
+  for (let i = 0; i < 58; i++) dp.drawText(`${i + 1}. The monthly fee is payable on the first business day, and either party may end it with notice.`, { x: 50, y: 750 - i * 12.5, size: 10.5, font: df });
+  const lib3 = await PDFiumLibrary.init({ wasmBinary: await readFile(path.join(engineDir(env), "pdfium.wasm")) });
+  const d3 = await lib3.loadDocument(await dense.save());
+  const r3 = await d3.getPage(0).render({ scale: 200 / 72, colorSpace: "Gray", render: async (o) => o.data });
+  const turned = await PDFDocument.create();
+  const ti = await turned.embedPng(png(r3.width, r3.height, new Uint8Array(r3.data)));
+  d3.destroy();
+  lib3.destroy();
+  for (const a of [180, 270]) {
+    const p = turned.addPage([612, 792]);
+    p.drawImage(ti, { x: 0, y: 0, width: 612, height: 792 });
+    p.setRotation(degrees(a));
+  }
+  await writeFile(path.join(root, "turned.pdf"), await turned.save());
+  const s = JSON.parse((await c.tool("pdf_ocr", { path: "turned.pdf" })).text);
+  console.log(`turned pages: ${s.pages.map((p: { status: string; seconds: number }) => `${p.status} ${p.seconds} s`).join(", ")}`);
+  check(s.pages.every((p: { status: string; text?: string }) => p.status === "ocr" && /first business day/.test(p.text ?? "")), "dense pages upside down and sideways are read");
+}
 await c.close();
 
 // --- Time limits (review A1): a page of noise is stopped, the call hands the rest back, and other tools are not held.
@@ -163,4 +232,28 @@ check(nsec < 20, `the call ends near its 12 s budget (${nsec.toFixed(1)} s), not
 const o = await other;
 check(!o.r.isError && o.at < 25_000, `another local tool sent meanwhile answers right after (${(o.at / 1000).toFixed(1)} s)`);
 await c2.close();
+
+// The page's limit no shorter than the call's: the first page still gets an answer, so next_pages moves on (second review, N5).
+const c3 = startClient(["--offline", "--root", root], { env: { ...env, TOOLSNAP_OCR_PAGE_SECONDS: "30", TOOLSNAP_OCR_CALL_SECONDS: "5" } });
+await initialized(c3);
+const stuck = JSON.parse((await c3.tool("pdf_ocr", { path: "noise.pdf", pages: "1-2" })).text);
+check(stuck.pages[0].status === "timeout" && stuck.next_pages === "2", `a page that fills the whole call is given up, not offered again (${stuck.pages[0].status}, next_pages ${stuck.next_pages})`);
+
+// --- The client cancels (second review, N1): the page is stopped, the queue moves on, and no answer is sent.
+{
+  const send = (m: object) => void c3.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+  const ocr = (id: string) => send({ id, method: "tools/call", params: { name: "pdf_ocr", arguments: { path: "noise.pdf", output_path: "scans/noise.pdf" } } });
+  ocr("cancel-1");
+  ocr("cancel-2");
+  await new Promise((r) => setTimeout(r, 1500));
+  const t = Date.now();
+  for (const requestId of ["cancel-1", "cancel-2"]) send({ method: "notifications/cancelled", params: { requestId, reason: "timeout" } });
+  const after = await c3.tool("pdf_text_extract", { path: "scan.pdf" });
+  const waited = Date.now() - t;
+  check(!after.isError && waited < 2000, `after a cancel the next local tool runs at once (${waited} ms)`);
+  check(!c3.stdout.some((l) => /"cancel-[12]"/.test(l)), "the cancelled calls get no answer");
+  const ok = JSON.parse((await c3.tool("pdf_ocr", { path: "scan.pdf", pages: "3" })).text);
+  check(ok.pages[0].status === "blank", "and pdf_ocr works again after it");
+}
+await c3.close();
 done();

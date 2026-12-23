@@ -358,7 +358,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-/** Every outgoing fetch: each one is a Worker subrequest (50 per invocation on Workers Free). */
+/**
+ * Every outgoing fetch: each one is a Worker subrequest (50 per invocation on
+ * Workers Free). The Cache API spends from the same 50 and is not counted here,
+ * nor are the 3 extra fetches of a 4-image call.
+ */
 let subrequests = 0;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   subrequests++;
@@ -646,14 +650,15 @@ console.log("A4. Same authorization with the nonce and the payer in different ca
   assert(dataFetches === 1 && cdpSettleOk === 1, "one row, one execution", `ran ${dataFetches}`);
 }
 
-console.log("A4b. Same authorization with the nonce written without its final 0");
-{
-  // The missing character is padded back when hashing, so both spellings carry
-  // a valid signature and are one nonce on-chain, but two different rows in D1.
+for (const missing of ["first", "final"] as const) {
+  console.log(`A4b. Same authorization with the nonce written without its ${missing} 0`);
+  // viem pads the missing character back when hashing (in front since 2.58, at the
+  // end before), so both spellings carry a valid signature and are one nonce
+  // on-chain, but two different rows in D1.
   const pair = async (value: bigint) => {
-    const full = await signedPayload(value, undefined, 300, (randomNonce().slice(0, 65) + "0") as Hex);
+    const full = await signedPayload(value, undefined, 300, `0x0${randomNonce().slice(3, 65)}0` as Hex);
     const cut = JSON.parse(JSON.stringify(full));
-    cut.payload.authorization.nonce = cut.payload.authorization.nonce.slice(0, 65);
+    cut.payload.authorization.nonce = missing === "first" ? `0x${cut.payload.authorization.nonce.slice(3)}` : cut.payload.authorization.nonce.slice(0, 65);
     return { full, cut };
   };
   const rejected = (r: Record<string, any>) => isPaymentRequired(r) && /Invalid nonce/.test(JSON.stringify(r.result.structuredContent));
@@ -1560,7 +1565,7 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
   rpcDown = false;
   for (const [label, n] of worst) console.log(`       ${String(n).padStart(2)}  ${label}`);
   const max = Math.max(...worst.map(([, n]) => n));
-  assert(max <= 49, `worst case ${max} subrequests, within the 50 that Workers Free allows`);
+  assert(max <= 49, `worst case ${max} fetches, not more than the 49 of today (Workers Free allows 50 subrequests)`);
   setChainPollDelaysForTest([0, 5, 5]);
 }
 

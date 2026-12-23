@@ -381,15 +381,17 @@ async function runTests(): Promise<void> {
 
   // -------------------------------------------------------------------------
   // Test 6c: a nonce that is not exactly bytes32 → ok: false, before asking the
-  // chain. The first one is signed: hashing pads the missing final 0 back.
+  // chain. The first one is signed: hashing pads a missing 0 back (the first
+  // one since viem 2.58, the final one before).
   // -------------------------------------------------------------------------
   {
-    const exact = `0x${"ab".repeat(31)}a0` as Hex;
+    const exact = `0x0a${"ab".repeat(30)}a0` as Hex;
     const payload = await buildPayload(account, { nonce: exact });
     const balanceHex = (50_000n).toString(16).padStart(64, "0");
     for (const [nonce, valid] of [
       [exact, true],
       [exact.toUpperCase().replace("0X", "0x"), true],
+      [`0x${exact.slice(3)}`, false],
       [exact.slice(0, -1), false],
       [exact.slice(0, -2), false],
       [`${exact}0`, false],

@@ -58,9 +58,10 @@ export function resetRpcCooldownForTest(): void {
 }
 
 export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCount?: number } = {}): Transport {
-  // viem shares batches across the whole isolate, keyed by URL, and a Worker
-  // request cannot wait on another request's fetch: it would hang. The
-  // fragment (never sent) keeps each client's batch its own.
+  // A batch must stay within its request: a Worker request cannot wait on
+  // another request's fetch, it would hang. viem shared batches across the whole
+  // isolate, keyed by URL, until 2.58 made them per http(). The fragment (never
+  // sent) keeps each client's batch its own either way.
   const own = opts.batch ? `#${crypto.randomUUID()}` : "";
   const spare = (env.BASE_RPC_FALLBACK_URLS ?? "").split(",").map((u) => u.trim()).filter(Boolean);
   if (!spare.length) return http(env.BASE_RPC_URL + own, opts);

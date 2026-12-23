@@ -256,7 +256,7 @@ const good = { scheme: "exact", network: "eip155:8453", asset: PAY_ASSET, payTo:
   const tList = Date.now() - t0;
   check(ping.result && tPing < 1500, `ping answers at once while the remote is silent (${tPing} ms)`);
   check(!local.isError && tLocal < 3000, `a local tool runs without waiting for the remote (${tLocal} ms)`);
-  check(l.result.tools.length === 8 && /Only the tools that run on this machine/.test(l.result._meta?.["toolsnap/note"] ?? "") && tList < 8000, `tools/list comes back with the 8 local tools and a note within the 5 s limit (${tList} ms)`);
+  check(l.result.tools.length === 9 && /Only the tools that run on this machine/.test(l.result._meta?.["toolsnap/note"] ?? "") && tList < 8000, `tools/list comes back with the 9 local tools and a note within the 5 s limit (${tList} ms)`);
   await c.close();
   await fake.close();
 }

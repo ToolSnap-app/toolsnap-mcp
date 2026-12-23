@@ -13,11 +13,12 @@ import { jsonQueryTool } from "../src/tools/json-query.js";
 import { htmlToMarkdownTool } from "../src/tools/html-to-markdown.js";
 import { htmlTableExtractTool } from "../src/tools/html-table-extract.js";
 import { docTools } from "../src/tools/doc-tools.js";
+import { pdfOcrTool, runPdfOcr } from "./ocr/tool.js";
 import { annotationsFor, titleFor } from "../src/tools/annotations.js";
 import { PATH_SCHEMA_PROPERTY, PATH_TOOLS, type InputEnv } from "../src/tools/input.js";
 import { RootsGuard, makeReader, type AnnouncedRoot } from "./reader.js";
 import { makeRegexRunner } from "./regex-runner.js";
-import { newQuota, writeOutput } from "./output.js";
+import { newQuota, checkOutput, writeOutput } from "./output.js";
 import { VERSION } from "./version.js";
 import { decide, PAGES_TOOLS, type Decision } from "./routing.js";
 import { documentPages, fitPages, sentLine, type PagesResult } from "./pages.js";
@@ -59,7 +60,7 @@ export interface LocalTool {
 
 /** Tools that run locally, in listing order. Decided here, not by the model. */
 export function localTools(): McpTool[] {
-  return [...FILE_TOOLS, ...docTools];
+  return [...FILE_TOOLS, ...docTools, pdfOcrTool];
 }
 
 function definition(t: McpTool, offline: boolean) {
@@ -73,7 +74,8 @@ function definition(t: McpTool, offline: boolean) {
       delete props.headers;
     }
   }
-  Object.assign(props, OUTPUT_PROPS);
+  // pdf_ocr describes its own output_path (a .pdf).
+  if (t.name !== pdfOcrTool.name) Object.assign(props, OUTPUT_PROPS);
   const title = t.title ?? titleFor(t.name);
   const annotations = t.annotations ?? annotationsFor(t.name);
   return {
@@ -201,7 +203,10 @@ export function createServer(opts: ServerOptions) {
     }
   }
 
-  async function callLocal(name: string, args: Record<string, unknown>): Promise<unknown> {
+  /** Calls still without an answer, so that notifications/cancelled can reach them. */
+  const calls = new Map<unknown, { abort: AbortController; at: number }>();
+
+  async function callLocal(name: string, args: Record<string, unknown>, signal?: AbortSignal, receivedAt?: number): Promise<unknown> {
     const tool = byName.get(name);
     if (!tool) return text(`Tool not found: ${name}. This companion runs offline and only has: ${[...byName.keys()].join(", ")}.`, true);
 
@@ -211,6 +216,17 @@ export function createServer(opts: ServerOptions) {
     try {
       // No roots (none given, none announced, or all refused): every tool fails clearly.
       await guard.roots();
+      if (name === pdfOcrTool.name) {
+        return text(
+          await runPdfOcr({ ...rest, ...(output_path !== undefined ? { output_path } : {}), ...(overwrite !== undefined ? { overwrite } : {}) }, {
+            reader,
+            checkPdf: (target, ow) => checkOutput(guard, opts.outDir, target, ow, quota, [".pdf"]),
+            writePdf: (target, data, ow) => writeOutput(guard, opts.outDir, target, data, ow, quota, [".pdf"]),
+            signal,
+            receivedAt,
+          }),
+        );
+      }
       const result = tool.runWithEnv ? await tool.runWithEnv(rest, env) : await tool.run(rest);
       if (typeof output_path === "string" && output_path) {
         return text(await writeOutput(guard, opts.outDir, output_path, result, overwrite === true, quota));
@@ -221,7 +237,7 @@ export function createServer(opts: ServerOptions) {
     }
   }
 
-  async function callRemote(d: Extract<Decision, { where: "remote" }>): Promise<Outcome> {
+  async function callRemote(d: Extract<Decision, { where: "remote" }>, signal?: AbortSignal): Promise<Outcome> {
     const remote = opts.remote!;
     let args = d.args;
     if (args.output_path !== undefined) {
@@ -233,6 +249,7 @@ export function createServer(opts: ServerOptions) {
         const from = d.pagesFrom;
         const q = [args.about, args.question, args.query].find((v) => typeof v === "string") as string | undefined;
         sent = await exclusive(async () => {
+          signal?.throwIfAborted();
           await waitRoots();
           await guard.roots();
           const all = await documentPages(reader, from, env.limits as { localFileBytes: number; localPdfBytes: number });
@@ -244,6 +261,8 @@ export function createServer(opts: ServerOptions) {
       const { path: _drop, ...restArgs } = args;
       args = { ...restArgs, pages: sent.pages };
     }
+    // Cancelled while it waited for its turn or its text: it is not sent, so it is not charged.
+    if (signal?.aborted) return ok(text(`${d.tool} was cancelled. Nothing was sent.`, true));
     // Each time the body is handed to fetch (a payment retry, a lost session) counts.
     let sends = 0;
     const onSent = () => void sends++;
@@ -268,12 +287,12 @@ export function createServer(opts: ServerOptions) {
     return ok({ ...result, content: [...(Array.isArray(result.content) ? result.content : []), { type: "text", text: l }] });
   }
 
-  async function callTool(name: string, args: Record<string, unknown>): Promise<Outcome> {
-    if (offline) return ok(await callLocal(name, args));
+  async function callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal, receivedAt?: number): Promise<Outcome> {
+    if (offline) return ok(await callLocal(name, args, signal, receivedAt));
     const d = decide(name, args);
     if (d.where === "error") return ok(text(d.message, true));
-    if (d.where === "local") return ok(await callLocal(d.tool, d.args));
-    return callRemote(d);
+    if (d.where === "local") return ok(await callLocal(d.tool, d.args, signal, receivedAt));
+    return callRemote(d, signal);
   }
 
   /** The server's tools; one more try if the first failed at once. */
@@ -355,6 +374,9 @@ export function createServer(opts: ServerOptions) {
       const wantRoots = clientHasRoots && explicitRoots.length === 0;
       if (method === "notifications/initialized" && wantRoots) requestRoots();
       if (method === "notifications/roots/list_changed" && wantRoots) requestRoots();
+      // A call waiting its turn is dropped, pdf_ocr is stopped, and a remote call not sent yet is not sent. One
+      // already sent runs to its end (it may have been charged); in every case the client gets no answer.
+      if (method === "notifications/cancelled") calls.get(params.requestId)?.abort.abort();
       return;
     }
     switch (method) {
@@ -396,7 +418,11 @@ export function createServer(opts: ServerOptions) {
           );
           return;
         }
-        const out = await callTool(name, args);
+        const call = calls.get(id);
+        const signal = call?.abort.signal;
+        if (signal?.aborted) return;
+        const out = await callTool(name, args, signal, call?.at);
+        if (signal?.aborted) return;
         opts.send("error" in out ? JSON.stringify({ jsonrpc: "2.0", id, error: out.error }) : reply(id, out.result));
         return;
       }
@@ -434,13 +460,16 @@ export function createServer(opts: ServerOptions) {
         }
         return queue;
       }
+      const call = msg.method === "tools/call" && msg.id !== undefined ? { abort: new AbortController(), at: performance.now() } : null;
+      if (call) calls.set(msg.id, call);
+      const answered = () => void (call && calls.get(msg.id) === call && calls.delete(msg.id));
       if (isLocalCall(msg)) {
-        queue = exclusive(() => handle(msg)).catch(logErr);
+        queue = exclusive(() => handle(msg)).catch(logErr).finally(answered);
         return queue;
       }
       const p: Promise<void> = handle(msg)
         .catch(logErr)
-        .finally(() => inflight.delete(p));
+        .finally(() => (answered(), inflight.delete(p)));
       inflight.add(p);
       return p;
     },

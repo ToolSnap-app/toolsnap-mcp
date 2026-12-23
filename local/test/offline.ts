@@ -19,7 +19,7 @@ c.notify("notifications/initialized");
 
 const list = await c.call("tools/list");
 const names = list.result.tools.map((t: { name: string }) => t.name);
-check(JSON.stringify(names) === JSON.stringify(["pdf_text_extract", "csv_query", "json_query", "html_to_markdown", "html_table_extract", "doc_outline", "doc_search", "doc_read"]), `offline lists only the local tools: ${names.join(", ")}`);
+check(JSON.stringify(names) === JSON.stringify(["pdf_text_extract", "csv_query", "json_query", "html_to_markdown", "html_table_extract", "doc_outline", "doc_search", "doc_read", "pdf_ocr"]), `offline lists only the local tools: ${names.join(", ")}`);
 
 for (const tool of ["pdf_text_extract", "csv_query", "json_query", "html_to_markdown", "html_table_extract"]) {
   const r = await c.tool(tool, { url: "https://example.com/x", query: "$" });
@@ -45,7 +45,7 @@ check(attempts.length === 0, `no network attempt recorded (${attempts.length}${a
 const online = startClient(["--root", dir], { ...spy, env: onlineEnv(await tmpDir(), { TOOLSNAP_REMOTE: "http://127.0.0.1:9/mcp" }) });
 await initialized(online);
 const onlineList = await online.call("tools/list");
-check(onlineList.result.tools.length === 8, "without --offline it starts online; with the server unreachable it lists the local tools");
+check(onlineList.result.tools.length === 9, "without --offline it starts online; with the server unreachable it lists the local tools");
 const unreachable = await online.tool("fetch_extract", { url: "https://example.com" });
 check(unreachable.isError && /Could not reach ToolSnap/.test(unreachable.text), "a remote tool with the server unreachable gives a clear error");
 await online.close();

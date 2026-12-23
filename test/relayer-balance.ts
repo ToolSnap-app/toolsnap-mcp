@@ -44,6 +44,7 @@ let feedAgeS = 60;
 const at = (ms: number) => ((clock = ms), ms);
 const telegram: string[] = [];
 const rpcMethods: string[] = [];
+let rpcRequests = 0;
 
 const word = (n: bigint) => n.toString(16).padStart(64, "0");
 
@@ -54,7 +55,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     telegram.push(JSON.parse(String(init?.body)).text);
     return new Response('{"ok":true}');
   }
-  if (url !== RPC) throw new Error(`unexpected fetch ${url}`);
+  if (url.replace(/#.*/, "") !== RPC) throw new Error(`unexpected fetch ${url}`); // the fragment is viem's batch key, never sent
+  rpcRequests++;
   if (rpcDown) return new Response("bad gateway", { status: 502 });
   const body = JSON.parse(String(init?.body));
   const reqs = Array.isArray(body) ? body : [body];
@@ -91,6 +93,7 @@ const b = await readRelayerBalance(env);
 assert(Math.abs(b.usd - 25) < 1e-9 && b.eth === "0.01" && b.status === "ok", "0.01 ETH at $2500 reads as $25, ok");
 assert(b.usdc === 0.48 && Math.abs(b.totalUsd - 25.48) < 1e-9, "USDC counts toward the exposure total");
 assert(rpcMethods.includes("eth_getBalance") && rpcMethods.includes("eth_call"), "reads the balance and the Chainlink feed");
+assert(rpcMethods.length === 3 && rpcRequests === 1, "three reads in one request (it shares the 50 subrequests of a settlement)");
 assert(!rpcMethods.some((m) => m.startsWith("eth_send") || m === "eth_sign"), "never sends or signs anything");
 
 console.log("\nalerts");

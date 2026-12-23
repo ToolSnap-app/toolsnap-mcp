@@ -80,7 +80,7 @@ export function classifyRelayer(gasUsd: number, totalUsd: number): RelayerBalanc
 export async function readRelayerBalance(env: RelayerBalanceEnv, now: number = Date.now()): Promise<RelayerBalance> {
   if (!env.RELAYER_ADDRESS) throw new Error("RELAYER_ADDRESS is not configured");
   const address = getAddress(env.RELAYER_ADDRESS.trim());
-  const client = createPublicClient({ chain: base, transport: baseTransport(env) });
+  const client = createPublicClient({ chain: base, transport: baseTransport(env, { batch: true }) });
   const [wei, round, usdcMicro] = await Promise.all([
     client.getBalance({ address }),
     client.readContract({ address: CHAINLINK_ETH_USD_BASE, abi: FEED_ABI, functionName: "latestRoundData" }),

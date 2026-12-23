@@ -17,6 +17,11 @@
  * 0xCARTERA es la dirección pública de la cartera que paga. La clave la lee el
  * compañero de donde esté (TOOLSNAP_WALLET_KEY, ~/.toolsnap/wallet.key o el
  * llavero): este guion no la busca, no la lee y no la imprime.
+ *
+ * Para otra versión del compañero: cambia PAQUETE, y la versión de CONSULTA con
+ * su SHASUM (`npm view toolsnap@X.Y.Z dist.shasum`). Cada prueba se niega a
+ * repetirse mientras exista su fichero de resultado, y la del depósito, también
+ * si la cartera ya tiene saldo en ToolSnap.
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";

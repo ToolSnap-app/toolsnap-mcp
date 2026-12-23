@@ -16,6 +16,7 @@ import {
   recoverTypedDataAddress,
   getAddress,
   BaseError,
+  ContractFunctionRevertedError,
   type Hex,
   type Address,
 } from "viem";
@@ -933,6 +934,9 @@ export async function verifyPayment(
  * Does NOT wait for the transaction receipt to keep latency low — the tx hash
  * is returned immediately after submission.
  *
+ * Throws a SettlementError if nothing was submitted, with what the refusal says
+ * about the authorization.
+ *
  * After successful submission, the nonce is written to KV with a 7-day TTL.
  * That write is best-effort: once the tx is submitted the payer HAS paid, so
  * nothing after that point may throw (a throw here used to make the deposit
@@ -945,6 +949,52 @@ export interface SettlementResult {
   txHash: string;
   /** false when the KV nonce write failed (quota or outage); the payment itself succeeded. */
   nonceRecorded: boolean;
+}
+
+/**
+ * What a settler that failed still knows about the authorization. Hints for
+ * confirmAuthorizationPaid, never proof: they can turn "not charged" into "in
+ * doubt", and only the chain turns anything into "paid".
+ */
+export interface SettlementFacts {
+  /** The nonce is already spent. By what, the chain tells. */
+  nonceSpent?: boolean;
+  /**
+   * The facilitator may have sent the transfer without telling us. false when
+   * USDC told our relayer that it cannot have (see NONCE_UNUSED_REASON).
+   */
+  maybeSent?: boolean;
+  /** A transaction the facilitator says it sent. */
+  txHash?: string | null;
+}
+
+export class SettlementError extends Error {
+  constructor(
+    message: string,
+    readonly facts: SettlementFacts
+  ) {
+    super(message);
+    this.name = "SettlementError";
+  }
+}
+
+export const settlementFacts = (err: unknown): SettlementFacts => (err instanceof SettlementError ? err.facts : {});
+
+/** USDC's own words when the nonce of a transferWithAuthorization is spent. */
+export const NONCE_SPENT_REASON = /authorization is used or canceled/i;
+/**
+ * What USDC only checks once it has seen that the nonce is not spent: the
+ * transfer was not made, and cannot be by anyone while that lasts. Expiry, the
+ * blacklist and a pause come before the nonce and say nothing about it.
+ */
+const NONCE_UNUSED_REASON = /exceeds balance|invalid signature/i;
+
+/** The reason USDC gave for reverting a call, or null if it was not USDC that failed. */
+function usdcRevertReason(err: unknown): string | null {
+  const reverted = err instanceof BaseError ? err.walk((e) => e instanceof ContractFunctionRevertedError) : null;
+  const { data, reason } = (reverted ?? {}) as Partial<ContractFunctionRevertedError>;
+  if (data && reason) return reason; // decoded from the revert data
+  return /^execution reverted: (.+)/i.exec(rpcErrorText(err))?.[1] ?? null; // an RPC that only words it
 }
 
 /**
@@ -988,7 +1038,13 @@ export async function settlePayment(
   const parts = splitSignature(signature);
   if (!parts) throw new Error("Invalid signature: not the 65-byte form USDC requires");
 
-  const txHash = await walletClient.writeContract(transferCall(authorization, parts));
+  let txHash: Hex;
+  try {
+    txHash = await walletClient.writeContract(transferCall(authorization, parts));
+  } catch (err) {
+    const reason = usdcRevertReason(err) ?? "";
+    throw new SettlementError(rpcErrorText(err), NONCE_SPENT_REASON.test(reason) ? { nonceSpent: true } : NONCE_UNUSED_REASON.test(reason) ? { maybeSent: false } : {});
+  }
 
   // The payer has paid from here on: nothing below may throw.
   const nonceRecorded = await recordSettledNonce(env, authorization.nonce, txHash);

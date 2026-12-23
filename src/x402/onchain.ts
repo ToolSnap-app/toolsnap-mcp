@@ -32,13 +32,19 @@
  * Outcomes:
  *  - paid:       a transaction meeting the rule (its hash is returned; the
  *                caller records it, unique, so it can never count twice).
- *  - unpaid:     final: the nonce is not used (and no tx of ours is pending),
- *                was canceled, or was spent by a transaction that is not this
- *                exact call to us.
+ *  - unpaid:     final: the nonce is not used (and nobody may have a transaction
+ *                out there), was canceled, or was spent by a transaction that
+ *                is not this exact call to us.
  *  - pending:    a transaction we know of is not mined yet, nonce still unused.
  *  - unresolved: the nonce is spent but the transaction is not visible yet (a
- *                lagging load-balanced RPC), ours included, or the chain could
- *                not be read. Callers withhold and page a human.
+ *                lagging load-balanced RPC), ours included, the facilitator may
+ *                have sent one and has not said, or the chain could not be read.
+ *                Callers withhold and page a human.
+ *
+ * "Not used" is only as good as the RPC that says it: public ones can be 20 s
+ * behind. So what the settler knew counts (SettlementFacts), and once our
+ * transaction reverted the nonce is read at the block after it: an RPC that
+ * does not have that block answers with an error, never with an older state.
  *
  * Reads use retryCount 0 (decision 16): this loop is the retry. RPC calls per
  * check: at most 6 per attempt plus one block-number read, and the expensive
@@ -55,7 +61,7 @@ import {
   type Hex,
 } from "viem";
 import { base } from "viem/chains";
-import { USDC_ADDRESS } from "./middleware.js";
+import { USDC_ADDRESS, type SettlementFacts } from "./middleware.js";
 import { baseTransport, type BaseRpcEnv } from "./rpc.js";
 
 const AUTHORIZATION_STATE_ABI = [
@@ -110,8 +116,11 @@ export type PaidCheck =
 
 export type PaidCheckEnv = BaseRpcEnv;
 
-/** This authorization, as signed and verified, plus our receiving address. */
-export interface PaidCheckRequest {
+/**
+ * This authorization, as signed and verified, plus our receiving address and,
+ * if settling failed, what the settler knew.
+ */
+export interface PaidCheckRequest extends SettlementFacts {
   from: string;
   /** Our receiving address (X402_PAY_TO_ADDRESS); verifyPayment already checked authorization.to equals it. */
   payTo: string;
@@ -119,8 +128,6 @@ export interface PaidCheckRequest {
   validAfter: string | bigint;
   validBefore: string | bigint;
   nonce: string;
-  /** A transaction we (or CDP) submitted for this authorization, if known. */
-  txHash?: string | null;
 }
 
 const sleep = (ms: number) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
@@ -183,9 +190,9 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
     if (tx) txCache.set(hash, tx); // a missing tx may appear later: do not cache the miss
     return tx;
   };
-  const getReceiptStatus = async (hash: string): Promise<"success" | "reverted" | null> => {
+  const getReceipt = async (hash: string): Promise<{ status: "success" | "reverted"; blockNumber: bigint } | null> => {
     try {
-      return (await client.getTransactionReceipt({ hash: hash as Hex })).status;
+      return await client.getTransactionReceipt({ hash: hash as Hex });
     } catch (err) {
       if (err instanceof Error && err.name === "TransactionReceiptNotFoundError") return null;
       throw err;
@@ -193,10 +200,11 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
   };
 
   // Kept across attempts: a later one may ask an RPC that has not seen the receipt.
-  let oursMined = false;
+  let revertedIn: bigint | null = null; // the block where our call reverted
+  let notOurs = false; // a settler returned an unrelated hash
   // Same for the nonce: once spent it stays spent, so it is not asked again. An
   // RPC that is behind would say "not used", and that reads as "not charged".
-  let spent = false;
+  let spent = req.nonceSpent === true;
   let latest: bigint | null = null;
   let last: PaidCheck = { status: "unresolved", reason: "not checked" };
   for (const delay of pollDelaysMs) {
@@ -205,28 +213,29 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
       // 1. The transaction we know of, if any.
       const tx = req.txHash ? await getTx(req.txHash) : null;
       const oursExact = !!tx && isExactAuthorizationCall(tx, want);
-      if (req.txHash) {
-        if (oursExact) {
-          const status = await getReceiptStatus(req.txHash);
-          if (status === "success") return { status: "paid", txHash: req.txHash };
-          oursMined ||= status !== null;
-        } else if (tx) {
-          oursMined = true; // not our call (a settler returned an unrelated hash): ignore it
-        }
+      if (req.txHash && oursExact && revertedIn === null) {
+        const receipt = await getReceipt(req.txHash);
+        if (receipt?.status === "success") return { status: "paid", txHash: req.txHash };
+        revertedIn = receipt?.blockNumber ?? null;
       }
+      notOurs ||= !!tx && !oursExact;
 
-      // 2. Is the nonce spent at all?
+      // 2. Is the nonce spent at all? If ours reverted, whatever beat it is in
+      // the same block or before: ask at the next one, since an RPC may serve
+      // the latest block while it is still being filled.
       spent ||= await client.readContract({
         address: USDC_ADDRESS,
         abi: AUTHORIZATION_STATE_ABI,
         functionName: "authorizationState",
         args: [from, nonce],
+        ...(revertedIn === null ? {} : { blockNumber: revertedIn + 1n }),
       });
       if (!spent) {
-        last =
-          req.txHash && !oursMined
-            ? { status: "pending", reason: `transaction ${req.txHash} not mined yet` }
-            : { status: "unpaid", reason: "authorization not used on-chain" };
+        // Nobody else's could go through either: what stopped ours stops it.
+        if (revertedIn !== null) return { status: "unpaid", reason: `transaction ${req.txHash} reverted, authorization not used on-chain` };
+        if (req.txHash && !notOurs) last = { status: "pending", reason: `transaction ${req.txHash} not mined yet` };
+        else if (req.maybeSent) last = { status: "unresolved", reason: "authorization not used on-chain yet, but the facilitator may have sent it" };
+        else last = { status: "unpaid", reason: "authorization not used on-chain" };
         continue;
       }
 
@@ -268,8 +277,7 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
       if (!isExactAuthorizationCall(theirs, want)) {
         return { status: "unpaid", reason: `nonce spent by ${usedBy}, which is not a direct transferWithAuthorization of this authorization to us` };
       }
-      const status = await getReceiptStatus(usedBy);
-      if (status === "success") return { status: "paid", txHash: usedBy };
+      if ((await getReceipt(usedBy))?.status === "success") return { status: "paid", txHash: usedBy };
       last = { status: "unresolved", reason: `nonce spent by ${usedBy}, receipt not visible yet` };
     } catch (err) {
       last = { status: "unresolved", reason: `chain read failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}` };

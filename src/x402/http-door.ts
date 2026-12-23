@@ -6,7 +6,8 @@
  * Without a payment header: answer the x402 v2 challenge (HTTP transport:
  * base64 PaymentRequired in PAYMENT-REQUIRED, same object as the body).
  * With `PAYMENT-SIGNATURE`: re-dispatch as an MCP tools/call carrying the
- * decoded payload in _meta["x402/payment"] and translate the answer back.
+ * decoded payload in _meta["x402/payment"] and translate the answer back. How
+ * the payment ended, paid or not, goes in PAYMENT-RESPONSE.
  * Every money decision (verify, first-call-free, settle) stays in
  * src/mcp/server.ts; nothing here charges, settles or skips a check.
  */
@@ -182,8 +183,15 @@ export async function handleX402HttpTool(
   }
 
   const text = r.result.content?.[0]?.text ?? "";
+  const settlement = r.result._meta?.["x402/payment-response"];
+  const settlementHeader: Record<string, string> = settlement ? { "PAYMENT-RESPONSE": b64encodeJson(settlement) } : {};
   if (r.result.isError) {
-    // Pricing or tool failure — the MCP gate never settles on these.
+    // The tool ran and the payment was not confirmed: "Payment Failed" in the
+    // x402 v2 HTTP transport, a 402 whose PAYMENT-RESPONSE says why. No new
+    // PAYMENT-REQUIRED: the payment may be in doubt (settlement_pending,
+    // settlement_unconfirmed), and answering a challenge would be paying again.
+    if (settlement) return jsonOut({ error: text }, 402, settlementHeader);
+    // Pricing or tool failure: the MCP gate never settles on these.
     return jsonOut({ error: text }, 422);
   }
 
@@ -193,7 +201,6 @@ export async function handleX402HttpTool(
   } catch {
     data = { result: text };
   }
-  const settlement = r.result._meta?.["x402/payment-response"];
-  return jsonOut(data, 200, settlement ? { "PAYMENT-RESPONSE": b64encodeJson(settlement) } : {});
+  return jsonOut(data, 200, settlementHeader);
 }
 

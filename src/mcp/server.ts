@@ -17,6 +17,8 @@ import {
   buildPaymentRequiredResponse,
   verifyPayment,
   settlePayment,
+  settlementFacts,
+  SettlementError,
   rpcErrorText,
   recordSettledNonce,
   isWhitelistedPayer,
@@ -48,7 +50,7 @@ import { alertNonceNotRecorded, alertPaymentUnresolved } from "../x402/nonce-ale
 import { reserveCallNonce, releaseCallNonce, resolveCallNonce, recordAcceptedTx, IN_FLIGHT_WINDOW_SEC } from "../x402/call-nonce.js";
 import { confirmAuthorizationPaid } from "../x402/onchain.js";
 import { maybeCheckRelayerBalance } from "../alerts/relayer-balance.js";
-import type { SettlementResult } from "../x402/middleware.js";
+import type { SettlementFacts, SettlementResult } from "../x402/middleware.js";
 import { INVALID_MAX_CHARGE_DETAIL, MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY, readMaxCharge } from "../x402/max-charge.js";
 
 /**
@@ -289,10 +291,11 @@ async function handleAccountDeposit(
   }
 
   // Settle on-chain ONCE, then credit only what the CHAIN shows reached us
-  // (PR #181 decisions 3 and 8): a receipt with status success carrying both
-  // USDC's AuthorizationUsed(payer, nonce) and Transfer(payer -> us, >= value).
-  // A submitted transfer can still revert, and a used nonce proves nothing on
-  // its own (the payer can spend it on a transfer to itself).
+  // (PR #181 decision 3): one successful transaction that is exactly this
+  // authorization's transferWithAuthorization to us (the rule, and why events
+  // do not decide it, is at the top of src/x402/onchain.ts). A submitted
+  // transfer can still revert, and a used nonce proves nothing on its own (the
+  // payer can spend it on a transfer to itself).
   //
   // Decision 10: from here on the work runs inside ctx.waitUntil, so a client
   // that disconnects (or a cancelled request) does not stop the confirmation
@@ -300,10 +303,12 @@ async function handleAccountDeposit(
   const work = (async (): Promise<JsonRpcResponse> => {
     let settlement: SettlementResult | null = null;
     let settleErr: string | null = null;
+    let facts: SettlementFacts = {};
     try {
       settlement = await settlePayment(auth, v.signature!, env);
     } catch (err) {
       settleErr = rpcErrorText(err);
+      facts = settlementFacts(err);
     }
     // A16 — the relayer just paid gas: check it is still above Unai's floor.
     if (settlement) ctx.waitUntil(maybeCheckRelayerBalance(env));
@@ -311,6 +316,7 @@ async function handleAccountDeposit(
     const creditMicro = BigInt(auth.value);
     const check = await confirmAuthorizationPaid(env, {
       ...auth,
+      ...facts,
       payTo: env.X402_PAY_TO_ADDRESS,
       txHash: settlement?.txHash ?? null,
     });
@@ -583,9 +589,10 @@ type PerCallSettlement = SettlementResult & { pending: boolean; detail: string }
  * CdpRequest was prepared (cdpEnabled + CDP verify passed), else through our
  * relayer. If CDP is unreachable at settle time the relayer takes over; that
  * cannot charge twice, because the EIP-3009 authorization settles at most once
- * on-chain whoever submits it. Throws on a terminal failure; the caller then
- * asks the chain whether the authorization was used anyway (a settler's
- * failure does not prove nothing was submitted). Writes the nonce to KV like
+ * on-chain whoever submits it. Throws a SettlementError on a terminal failure;
+ * the caller then asks the chain, with what the settlers knew, whether the
+ * authorization was used anyway (a settler's failure does not prove nothing was
+ * submitted). Writes the nonce to KV like
  * the relayer path does, best-effort (`nonceRecorded`): the money has already
  * moved.
  */
@@ -602,10 +609,15 @@ async function settleX402(
       const detail = `settler=cdp${s.pending ? " pending" : ""}${s.bazaar ? ` bazaar=${s.bazaar}` : ""}`;
       return { txHash: s.txHash, nonceRecorded, pending: s.pending, detail };
     }
-    if (s.kind === "failed") throw new Error(s.reason);
+    if (s.kind === "failed") throw new SettlementError(s.reason, s.facts);
     console.warn(`CDP settle unavailable, settling via relayer: ${s.reason}`);
-    const r = await settlePayment(authorization, signature, env);
-    return { ...r, pending: false, detail: "settler=relayer (cdp settle unavailable)" };
+    try {
+      const r = await settlePayment(authorization, signature, env);
+      return { ...r, pending: false, detail: "settler=relayer (cdp settle unavailable)" };
+    } catch (err) {
+      // CDP may have sent it before failing, unless the relayer knows better.
+      throw new SettlementError(rpcErrorText(err), { ...s.facts, ...settlementFacts(err) });
+    }
   }
   const r = await settlePayment(authorization, signature, env);
   return { ...r, pending: false, detail: "settler=relayer" };
@@ -1725,19 +1737,22 @@ export async function dispatch(
           // unpaid: a failing settlement used to deliver it anyway, and could be
           // provoked at will (short validBefore, replay after KV forgot the nonce).
           //  - CDP settled and confirmed: paid.
-          //  - CDP pending or relayer submitted: confirmed on-chain (receipt with
-          //    AuthorizationUsed). Still not mined: with CDP, which looks after its
-          //    own transactions, the result goes out marked pending, as before.
-          //    With our relayer it is withheld and paged: nobody resends that
-          //    transaction, and blocks take 0.2 s, so it may never be mined.
-          //  - settlement threw: the chain decides (the settler's error does not
-          //    prove nothing landed: CDP "pending" then "nonce used", or CDP
-          //    timing out after submitting). Used -> paid. Otherwise withheld.
+          //  - CDP pending or relayer submitted: confirmed on-chain (the rule is
+          //    at the top of src/x402/onchain.ts). Still not mined: with CDP,
+          //    which looks after its own transactions, the result goes out marked
+          //    pending, as before. With our relayer it is withheld and paged:
+          //    nobody resends that transaction, and blocks take 0.2 s, so it may
+          //    never be mined.
+          //  - settlement threw: the chain decides, told what the settler knew
+          //    (its error does not prove nothing landed: CDP "pending" then
+          //    "nonce used", or CDP timing out after submitting). Withheld
+          //    unless the same rule is met; in doubt, paged too.
           // The D1 reservation stays in every case: this authorization is spent
           // for us (a retry needs a new signature).
           const auth = verifyResult.authorization!;
           let settlement: PerCallSettlement | null = null;
           let settleErr: string | null = null;
+          let facts: SettlementFacts = {};
           try {
             const s = await settleX402(env, cdpRequest, auth, verifyResult.signature!);
             settlement = s;
@@ -1747,7 +1762,10 @@ export async function dispatch(
             if (cdpRequest) settleDetail = s.detail;
           } catch (err) {
             settleErr = rpcErrorText(err);
+            facts = settlementFacts(err);
           }
+          /** The transaction to look at, if we or CDP sent one. */
+          const sentTx = settlement?.txHash ?? facts.txHash ?? null;
 
           let paidTx: string | null = null;
           let pending = false;
@@ -1759,8 +1777,9 @@ export async function dispatch(
           } else {
             const check = await confirmAuthorizationPaid(env, {
               ...auth,
+              ...facts,
               payTo: env.X402_PAY_TO_ADDRESS,
-              txHash: settlement?.txHash ?? null,
+              txHash: sentTx,
             });
             if (check.status === "paid") {
               paidTx = check.txHash;
@@ -1783,9 +1802,9 @@ export async function dispatch(
             } else {
               unpaidReason = settleErr ? `${settleErr} (on-chain: ${check.reason})` : `transfer not confirmed on-chain: ${check.reason}`;
               if (check.status !== "unpaid") {
-                // Decision 9: spent without a visible transaction, the relayer's
-                // not mined, or the chain could not be read. Withheld, and a
-                // human looks it up.
+                // Decision 9: spent without a visible transaction, one sent and
+                // not mined, perhaps one we were not told about, or the chain
+                // could not be read. Withheld, and a human looks it up.
                 maybePaid = true;
                 alertPaymentUnresolved(env, ctx, {
                   kind: "pay_per_call",
@@ -1793,7 +1812,7 @@ export async function dispatch(
                   payer,
                   amountMicro: auth.value,
                   nonce: auth.nonce,
-                  txHash: settlement?.txHash ?? null,
+                  txHash: sentTx,
                   reason: `${check.status}: ${unpaidReason}`,
                 });
               }
@@ -1807,6 +1826,7 @@ export async function dispatch(
             const accepted = await recordAcceptedTx(env.PREPAID_DB, payer, nonce, paidTx);
             if (accepted.kind === "tx_already_counted") {
               unpaidReason = `transaction ${paidTx} was already counted as payment for another authorization`;
+              maybePaid = true; // the settler did say that this one was paid
               alertPaymentUnresolved(env, ctx, {
                 kind: "pay_per_call",
                 tool: toolName,
@@ -1844,7 +1864,7 @@ export async function dispatch(
                 {
                   type: "text",
                   text: maybePaid
-                    ? `Your payment could not be confirmed on-chain, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. It may still go through. Before paying again, check whether the transfer reached us; keep this ${settlement ? "tx hash" : "authorization nonce"} (${settlement?.txHash ?? auth.nonce}). Detail: ${unpaidReason}`
+                    ? `Your payment could not be confirmed on-chain, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. It may still go through. Before paying again, check whether the transfer reached us; keep this ${sentTx ? "tx hash" : "authorization nonce"} (${sentTx ?? auth.nonce}). Detail: ${unpaidReason}`
                     : `Payment did not go through, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. You were not charged. Sign a new payment authorization (new nonce) and retry. Detail: ${unpaidReason}`,
                 },
               ],
@@ -1853,8 +1873,11 @@ export async function dispatch(
                 [MCP_PAYMENT_RESPONSE_META_KEY]: {
                   success: false,
                   network: "eip155:8453",
-                  transaction: "",
-                  errorReason: `Settlement failed after tool execution: ${unpaidReason}`,
+                  // In doubt, x402's own non-terminal code, which must carry the
+                  // hash of the transaction; with no hash, one of ours.
+                  ...(maybePaid
+                    ? { transaction: sentTx ?? "", errorReason: sentTx ? "settlement_pending" : "settlement_unconfirmed", errorMessage: unpaidReason }
+                    : { transaction: "", errorReason: `Settlement failed after tool execution: ${unpaidReason}` }),
                   payer,
                   result_withheld: true,
                 },

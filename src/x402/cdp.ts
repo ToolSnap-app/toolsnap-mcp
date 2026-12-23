@@ -20,6 +20,10 @@
  *  - `settlement_pending` is not a failure: the identical request is resent
  *    once (CDP then checks the transaction it already broadcast) and a still
  *    pending answer is reported as submitted, never retried with new data.
+ *  - A failure carries what CDP let us know (SettlementFacts): the hash of a
+ *    transaction it sent, that the nonce is spent, or that it may have sent the
+ *    transfer without telling us. Without it, an RPC that is behind would have
+ *    the payer told "not charged".
  *
  * Decision record: ADR-004 (vault, mcp.toolsnap.app/12 — Especificaciones y decisiones técnicas).
  *
@@ -28,7 +32,7 @@
  * Pending: https://docs.cdp.coinbase.com/x402/seller/settlement-pending
  */
 
-import { NETWORK, USDC_ADDRESS, USDC_EIP712_NAME, USDC_EIP712_VERSION } from "./middleware.js";
+import { NETWORK, NONCE_SPENT_REASON, USDC_ADDRESS, USDC_EIP712_NAME, USDC_EIP712_VERSION, type SettlementFacts } from "./middleware.js";
 
 export const CDP_FACILITATOR_HOST = "api.cdp.coinbase.com";
 export const CDP_FACILITATOR_BASE_PATH = "/platform/v2/x402";
@@ -161,7 +165,8 @@ export function buildCdpRequest(
 
 type CdpCall =
   | { ok: true; status: number; data: Record<string, unknown>; extensionResponses: Record<string, unknown> | null }
-  | { ok: false; reason: string };
+  /** status: the HTTP status, "not sent" if the request never left, or null with no answer. */
+  | { ok: false; status: number | "not sent" | null; reason: string };
 
 function decodeExtensionResponses(h: string | null): Record<string, unknown> | null {
   if (!h) return null;
@@ -180,23 +185,26 @@ function decodeExtensionResponses(h: string | null): Record<string, unknown> | n
  */
 async function postCdp(env: CdpEnv, op: "verify" | "settle", body: CdpRequest): Promise<CdpCall> {
   const path = `${CDP_FACILITATOR_BASE_PATH}/${op}`;
+  let status: number | "not sent" | null = "not sent";
   try {
     const jwt = await cdpJwt(env.CDP_API_KEY_ID!, env.CDP_API_KEY_SECRET!, "POST", path);
+    status = null;
     const res = await fetch(`https://${CDP_FACILITATOR_HOST}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(CDP_TIMEOUT_MS),
     });
+    status = res.status;
     const text = await res.text();
     let data: unknown;
     try {
       data = JSON.parse(text);
     } catch {
-      return { ok: false, reason: `CDP ${op} HTTP ${res.status}: ${text.slice(0, 200)}` };
+      return { ok: false, status, reason: `CDP ${op} HTTP ${res.status}: ${text.slice(0, 200)}` };
     }
     if (!data || typeof data !== "object") {
-      return { ok: false, reason: `CDP ${op} HTTP ${res.status}: unexpected body` };
+      return { ok: false, status, reason: `CDP ${op} HTTP ${res.status}: unexpected body` };
     }
     return {
       ok: true,
@@ -205,7 +213,7 @@ async function postCdp(env: CdpEnv, op: "verify" | "settle", body: CdpRequest): 
       extensionResponses: decodeExtensionResponses(res.headers.get("EXTENSION-RESPONSES")),
     };
   } catch (err) {
-    return { ok: false, reason: `CDP ${op} unreachable: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, status, reason: `CDP ${op} unreachable: ${err instanceof Error ? err.message : String(err)}` };
   }
 }
 
@@ -237,18 +245,29 @@ export async function cdpVerify(env: CdpEnv, req: CdpRequest): Promise<CdpVerify
 
 export type CdpSettleResult =
   | { kind: "settled"; txHash: string; pending: boolean; bazaar?: string }
-  | { kind: "failed"; reason: string }
-  | { kind: "unavailable"; reason: string };
+  | { kind: "failed"; reason: string; facts: SettlementFacts }
+  | { kind: "unavailable"; reason: string; facts: SettlementFacts };
+
+/**
+ * Could CDP have sent the transfer, given how it answered? Only a 4xx says it
+ * turned the request down (408 and 409 do not); a 5xx, a timeout or a body we
+ * cannot read say nothing.
+ */
+function mayHaveSent(status: number | "not sent" | null): boolean {
+  if (status === "not sent") return false;
+  return status === null || status < 400 || status >= 500 || status === 408 || status === 409;
+}
 
 export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettleResult> {
   let r = await postCdp(env, "settle", req);
+  /** The transaction of a first "pending" answer: the second one may not repeat it. */
+  let sentTx: string | null = null;
   for (let attempt = 0; ; attempt++) {
+    // The first answer said pending: a tx is in flight, so what follows is not
+    // "unavailable" (that would trigger the relayer fallback).
+    const noVerdict = attempt === 0 ? "unavailable" : "failed";
     if (!r.ok) {
-      return attempt === 0
-        ? { kind: "unavailable", reason: r.reason }
-        // The first answer said pending: a tx is in flight, so this is not
-        // "unavailable" (that would trigger the relayer fallback).
-        : { kind: "failed", reason: r.reason };
+      return { kind: noVerdict, reason: r.reason, facts: { maybeSent: mayHaveSent(r.status), txHash: sentTx } };
     }
     const d = r.data;
     if (d.success === true && typeof d.transaction === "string" && d.transaction) {
@@ -256,17 +275,25 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
     }
     if (d.errorReason === "settlement_pending" && typeof d.transaction === "string" && d.transaction) {
       if (attempt === 0) {
+        sentTx = d.transaction;
         r = await postCdp(env, "settle", req); // identical body, once
         continue;
       }
       return { kind: "settled", txHash: d.transaction, pending: true, bazaar: bazaarStatus(r) };
     }
     if (typeof d.success !== "boolean") {
-      return attempt === 0
-        ? { kind: "unavailable", reason: `CDP settle HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}` }
-        : { kind: "failed", reason: `CDP settle HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}` };
+      return {
+        kind: noVerdict,
+        reason: `CDP settle HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}`,
+        facts: { maybeSent: mayHaveSent(r.status), txHash: sentTx },
+      };
     }
     const reason = [d.errorReason, d.errorMessage].filter(Boolean).join(": ") || "settlement failed";
-    return { kind: "failed", reason: `CDP settle: ${reason}` };
+    if (typeof d.transaction === "string" && /^0x[0-9a-f]{64}$/i.test(d.transaction)) sentTx = d.transaction;
+    return {
+      kind: "failed",
+      reason: `CDP settle: ${reason}`,
+      facts: { nonceSpent: /nonce_used/.test(String(d.errorReason)) || NONCE_SPENT_REASON.test(reason), maybeSent: mayHaveSent(r.status), txHash: sentTx },
+    };
   }
 }

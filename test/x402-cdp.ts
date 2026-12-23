@@ -300,6 +300,21 @@ console.log("settlement_pending");
   assert(meta?.success === false && rawTxSent === 0, "pending then unreachable -> settle_failed, no relayer (a tx is in flight)");
 }
 
+console.log("CDP gives the transaction of another payment");
+{
+  reset();
+  const env = makeEnv();
+  const settled = { status: 200, body: { success: true, transaction: TX, network: "eip155:8453" } };
+  verifyReplies = [VALID, VALID];
+  settleReplies = [settled, settled];
+  await paidCall(env, await signedPayload());
+  const r = await paidCall(env, await signedPayload());
+  const meta = r.result?._meta?.["x402/payment-response"];
+  const said = String(r.result?.content?.[0]?.text);
+  assert(r.result?.isError && meta?.result_withheld === true && !/"a"/.test(said), "result withheld: one transaction does not pay twice", said.slice(0, 200));
+  assert(!/not charged/.test(said) && /Before paying again/.test(said) && meta?.errorReason === "settlement_pending" && meta.transaction === TX, "but CDP did say it was paid: in doubt, not \"not charged\"", JSON.stringify(meta));
+}
+
 console.log("CDP verify rejects");
 {
   reset();

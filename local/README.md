@@ -174,6 +174,7 @@ refused at start; a folder the client shares there is refused too.
 |---|---|---|
 | A file tool with `path` or inline data (`csv`, `json`, `html`, `data`) | here | nothing |
 | `doc_outline`, `doc_search`, `doc_read` | here | nothing |
+| `pdf_ocr` | here | nothing (the engine is downloaded once, by you, with `toolsnap ocr install`) |
 | A file tool with `url` | server | the call (the server downloads the URL) |
 | `doc_find`, `doc_ask`, `doc_extract` with `path` | server | **the document's text**, as `pages`, never the file |
 | `remove_background`, `image_upscale`, `audio_transcribe`, `video_generate`, `csv_query_xl`, `json_query_xl` with `path` | refused | nothing (pass a URL) |
@@ -211,7 +212,35 @@ needs and `npx -y toolsnap@latest`.
 | `doc_outline` | Type, size, pages and headings (or columns and types for CSV, shape for JSON), about 200 tokens. |
 | `doc_search` | BM25 or regex over a file or a folder: file, page or line, score and a short snippet. Reads at most 100 MB per search. `mode: "term"` and `mode: "refers_to"` are exhaustive: the complete list of sections that contain a literal term, or that cite a given section (`§ N`, `section N`, `artículo N`, or your own `ref_pattern`), in document order, paged with `limit` (max 200) and `offset`, with `total_hits`, `next_offset` and `complete`. No model is involved. A regex that takes over 2 s on one passage is stopped with an error; a regex search as a whole stops at 10 s and returns the hits found so far. |
 | `doc_read` | A page range, a section by heading, or a character window. |
+| `pdf_ocr` | OCR for a **scanned** PDF (a photocopy, fax or phone scan with no text layer): the text of each page, and with `output_path` a searchable copy (`.pdf`) in the output folder. See below. |
 | `output_path` (on every tool) | Write the result to a file and return a receipt (absolute path, bytes, sha256, first lines). See below. |
+
+### OCR of scanned PDFs (`pdf_ocr`)
+
+Tesseract 5 and PDFium, both in WebAssembly, run in a worker thread of the companion, one per call: no native code, the same on macOS, Linux and Windows, and the document never leaves the machine. English and Spanish.
+
+**The engine is an optional download that you run yourself, once:**
+
+    npx -y toolsnap ocr install            # English and Spanish
+    npx -y toolsnap ocr install --langs eng
+    npx -y toolsnap ocr status             # what is installed, every file checked
+    npx -y toolsnap ocr remove
+
+It is never downloaded when the package is installed, and never by a tool call: without it, `pdf_ocr` answers with the command above. `ocr install` takes four npm tarballs at pinned versions from `registry.npmjs.org` (`tesseract.js-core@7.0.0`, `@hyzyla/pdfium@3.0.1`, `@tesseract.js-data/eng@1.0.0`, `@tesseract.js-data/spa@1.0.0`; about 47 MB downloaded), checks each one against its sha512 integrity and every file it keeps against a sha256 fixed in the code, and keeps about 13 MB: the Tesseract core (`tesseract-core-simd-lstm.js` and `.wasm`), `pdfium.wasm`, the `tessdata_best_int` language models and their licences. The hashes are checked again on every call, and what runs is the bytes that were checked (the files are not read a second time). After that, `pdf_ocr` uses no network.
+
+Where it is kept: `TOOLSNAP_OCR_DIR` if set, otherwise `~/Library/Caches/toolsnap/ocr/v1` (macOS), `%LOCALAPPDATA%\toolsnap\ocr\v1` (Windows), `$XDG_CACHE_HOME/toolsnap/ocr/v1` or `~/.cache/toolsnap/ocr/v1` (Linux). `ocr remove` deletes the engine's own files, and the folder if nothing else is in it.
+
+What it does with a page:
+
+- Pages whose own text covers them are skipped (`has_text`): use `pdf_text_extract` or `doc_read`. A scan that carries only a line of text (a fax header, a scanner stamp, a Bates number) is still read: the decision compares the page's text with the ink on the page, and the answer gives `existing_text_chars` and `existing_text_coverage`. `force_ocr: true` reads those pages too, for a bad earlier OCR layer. A page with nothing printed on it, or only specks, is `blank`; grain, shadows and the other side of the sheet showing through do not count as print. If the page holds marks fainter than print, or a picture that shows nothing at all (white, or damaged), a `note` says so; `force_ocr: true` reads it anyway.
+- The page is rendered at 300 dpi, cleaned up (speckle, grey background, a tilt of up to 6°), turned the right way up if it was scanned sideways or upside down (decided on a small sample of its text), and read with automatic layout (columns). When the sample does not settle it and the page reads badly, it is read again turned by 90, 180 and 270°.
+- A page whose mean confidence is under 50 is returned as `illegible`, **with no text**, rather than as guessed text. Every other page comes back as `ocr` with its confidence (0 to 100) and `low_confidence_words`; under about 80, expect misread words and check them against the page.
+- At most 10 pages per call, about 3 to 8 seconds each on a recent laptop, depending on how much print they carry (a page that reads badly can take 15 to 30 seconds, because of the extra turns). Pass `pages` (`"11-20"`) and follow `next_pages`: a call may return fewer pages than asked for.
+- Time limits: a page not read in 30 seconds is stopped (the worker is terminated, mid-page) and comes back as `timeout`, with no text. A call reads for at most 45 seconds, opening the file included; the pages it did not get to come back as `not_processed` and in `next_pages`. Making the searchable copy has up to 10 seconds more. So a call answers within 60 seconds, where many MCP clients give up. Local tools run one at a time, and the 45 seconds count from the moment the call arrives: with two `pdf_ocr` calls sent together, the second one reads fewer pages, or none and asks to be sent again. Send them one by one. If your client waits longer, `TOOLSNAP_OCR_PAGE_SECONDS` and `TOOLSNAP_OCR_CALL_SECONDS` raise the limits (5 to 600 s).
+- If the client cancels the call (`notifications/cancelled`, which clients also send when they give up on one), the reading stops at once and nothing is written.
+- Size limits, checked before anything parses the file: PDFs up to 100 MB, and up to 50 MB and 2,000 pages with `output_path`. A page with an embedded image over 150 megapixels is not decoded (`too_large`), as long as the image sits directly on the page. With `output_path`, a PDF whose compressed structure takes more than 256 MB once inflated gets no copy. A PDF that crashes the engine or runs it out of memory ends only the worker: the page comes back as `failed`. The answer carries at most 60,000 characters of text; `include_text: false` returns only statuses.
+- With `output_path` (a `.pdf` name in the output folder), it writes a copy of the **whole** document with an invisible text layer on the pages read in this call: the original pages are kept as they are, and each word is placed over the printed word, so search and selection work. The original file is never modified. To cover more pages, call again with the written copy as `path`, the next pages, the same `output_path` and `overwrite: true`. A name that cannot be written (it exists, or it is not allowed) is refused before anything is read. If the copy cannot be made afterwards (an encrypted PDF, a damaged one where PDFium and pdf-lib disagree on the pages, no page read in the call), the text read is still returned, with `searchable_pdf_error`.
+- Measured on 28 test pages (HALLAZGOS of the project, «Fase OCR»): 98 % of the words found on clean printed pages, 97 % on degraded ones, 94 % on real English typewritten and book pages; handwriting is not supported (it comes back as `illegible`). Memory peak, measured by `local/test/ocr-memory.ts` (it runs in the CI): up to 530 MB for 10 pages with `output_path`, 690 MB for a 44 MB PDF with `output_path`, and 890 MB for a PDF whose structure inflates to 24 GB (Node 20, 22 and 26, macOS). A PDF built to exhaust memory in other ways can reach about 2 GB before the page is given up.
 
 ## Where it may read
 
@@ -231,7 +260,7 @@ Only `output_path` writes, and only inside one output folder: `toolsnap-out/` in
 
 - `output_path` is a name **relative to that folder**, such as `results/rows.csv`. Absolute paths and `..` are refused: the agent cannot choose where the folder is.
 - Each part of the name uses only ASCII letters, digits, `.`, `_` and `-`, does not start or end with a dot and has at most 100 characters; Windows device names (`CON`, `NUL.txt`…) are refused.
-- Only `.md`, `.txt`, `.csv`, `.tsv`, `.json`, `.jsonl`, and never an agent instruction file (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENT.md`, `GEMINI.md`, `SKILL.md`, `README.md`, in any case), because agents also load those from subfolders.
+- Only `.md`, `.txt`, `.csv`, `.tsv`, `.json`, `.jsonl` (and `.pdf`, only for `pdf_ocr`'s searchable copy), and never an agent instruction file (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENT.md`, `GEMINI.md`, `SKILL.md`, `README.md`, in any case), because agents also load those from subfolders.
 - No overwrite without `overwrite: true`, and only of a file inside the output folder; a replaced file keeps its mode. Never through a symbolic link.
 
 **Known limit:** between the checks and the moment a file is opened, another

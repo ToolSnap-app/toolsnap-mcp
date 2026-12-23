@@ -30,7 +30,7 @@ const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
  * Check `output_path` as text and split it into components. Throws with the
  * reason when it is refused. Nothing on disk is touched.
  */
-export function outputComponents(target: string): string[] {
+export function outputComponents(target: string, extensions: readonly string[] = OUTPUT_EXTENSIONS): string[] {
   const usage = `output_path is a file name relative to the companion's output folder (${OUTPUT_DIR_NAME}/), for example "results/rows.csv".`;
   if (!target || typeof target !== "string") throw new Error(usage);
   if (path.posix.isAbsolute(target) || path.win32.isAbsolute(target) || /^[A-Za-z]:/.test(target) || target.startsWith("~")) {
@@ -46,7 +46,7 @@ export function outputComponents(target: string): string[] {
   }
   const name = segs[segs.length - 1].toLowerCase();
   if (INSTRUCTION_NAMES.has(name)) throw new Error(`output_path may not be ${segs[segs.length - 1]}: agent instruction files are never written.`);
-  if (!OUTPUT_EXTENSIONS.some((e) => name.endsWith(e))) throw new Error(`output_path must end in one of ${OUTPUT_EXTENSIONS.join(", ")}.`);
+  if (!extensions.some((e) => name.endsWith(e))) throw new Error(`output_path must end in one of ${extensions.join(", ")}.`);
   return segs;
 }
 
@@ -117,37 +117,47 @@ export function outDirIsARoot(outDir: string, roots: string[], cwd: string): boo
   return roots.some((r) => norm(r) === norm(outDir));
 }
 
-export async function writeOutput(
-  guard: RootsGuard,
-  outDir: string | undefined,
-  target: string,
-  text: string,
-  overwrite: boolean,
-  quota: WriteQuota = newQuota(),
-): Promise<string> {
-  const segs = outputComponents(target);
-  const data = Buffer.from(text, "utf8");
-  if (quota.files + 1 > SESSION_MAX_FILES || quota.bytes + data.byteLength > SESSION_MAX_BYTES) {
-    throw new Error(
-      `output_path limit reached for this session: at most ${SESSION_MAX_FILES} files or ${SESSION_MAX_BYTES / 1_000_000_000} GB (written so far: ${quota.files} files, ${(quota.bytes / 1_000_000).toFixed(1)} MB). Restart the companion to reset it.`,
-    );
-  }
+const quotaError = (quota: WriteQuota) =>
+  new Error(
+    `output_path limit reached for this session: at most ${SESSION_MAX_FILES} files or ${SESSION_MAX_BYTES / 1_000_000_000} GB (written so far: ${quota.files} files, ${(quota.bytes / 1_000_000).toFixed(1)} MB). Restart the companion to reset it.`,
+  );
+
+/** Where output_path lands, with its folders made and checked, and the file already there (refused without overwrite). */
+async function destination(guard: RootsGuard, outDir: string | undefined, target: string, segs: string[], overwrite: boolean) {
   const folder = await outputFolder(guard, outDir);
   // Subfolders of output_path: same walk, inside the output folder only.
   const parent = await walkFolders(folder, segs.slice(0, -1), "output subfolder", true);
   const dest = path.join(parent, segs[segs.length - 1]);
-
-  let existing: Awaited<ReturnType<typeof lstat>> | null = null;
-  try {
-    existing = await lstat(dest);
-  } catch {
-    existing = null;
-  }
+  const existing = await lstat(dest).catch(() => null);
   if (existing) {
     if (existing.isSymbolicLink()) throw new Error("output_path is a symbolic link; refusing to write through it.");
     if (!existing.isFile()) throw new Error("output_path exists and is not a regular file.");
     if (!overwrite) throw new Error(`output_path already exists: ${target}. Pass overwrite: true to replace it.`);
   }
+  return { parent, dest, existing };
+}
+
+/** The refusals of writeOutput that can be known before there is anything to write (pdf_ocr asks before reading pages for a minute). */
+export async function checkOutput(guard: RootsGuard, outDir: string | undefined, target: string, overwrite: boolean, quota: WriteQuota, extensions: readonly string[] = OUTPUT_EXTENSIONS): Promise<void> {
+  const segs = outputComponents(target, extensions);
+  if (quota.files + 1 > SESSION_MAX_FILES || quota.bytes >= SESSION_MAX_BYTES) throw quotaError(quota);
+  await destination(guard, outDir, target, segs, overwrite);
+}
+
+export async function writeOutput(
+  guard: RootsGuard,
+  outDir: string | undefined,
+  target: string,
+  text: string | Uint8Array,
+  overwrite: boolean,
+  quota: WriteQuota = newQuota(),
+  /** Only pdf_ocr passes [".pdf"]: every other tool writes text with the data extensions. */
+  extensions: readonly string[] = OUTPUT_EXTENSIONS,
+): Promise<string> {
+  const segs = outputComponents(target, extensions);
+  const data = typeof text === "string" ? Buffer.from(text, "utf8") : Buffer.from(text.buffer, text.byteOffset, text.byteLength);
+  if (quota.files + 1 > SESSION_MAX_FILES || quota.bytes + data.byteLength > SESSION_MAX_BYTES) throw quotaError(quota);
+  const { parent, dest, existing } = await destination(guard, outDir, target, segs, overwrite);
 
   if (!existing) {
     // 'wx' fails if the file appeared in the meantime.
@@ -184,6 +194,6 @@ export async function writeOutput(
     path: dest,
     bytes: data.byteLength,
     sha256: createHash("sha256").update(data).digest("hex"),
-    head: text.split("\n").slice(0, 3).map((l) => (l.length > 200 ? l.slice(0, 200) + "…" : l)),
+    ...(typeof text === "string" ? { head: text.split("\n").slice(0, 3).map((l) => (l.length > 200 ? l.slice(0, 200) + "…" : l)) } : {}),
   });
 }

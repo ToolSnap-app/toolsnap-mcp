@@ -24,6 +24,7 @@ export const ROUTES: Readonly<Record<string, Rule>> = Object.freeze({
   doc_outline: "local",
   doc_search: "local",
   doc_read: "local",
+  pdf_ocr: "local",
   doc_find: "remote-pages",
   doc_ask: "remote-pages",
   doc_extract: "remote-pages",

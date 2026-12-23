@@ -56,3 +56,52 @@ gemini extensions install https://github.com/ToolSnap-app/toolsnap-gemini-extens
 Source: <https://github.com/ToolSnap-app/toolsnap-gemini-extension> — also
 listed in the [Gemini CLI extension gallery](https://geminicli.com/extensions/browse/)
 (auto-discovered via the `gemini-cli-extension` topic).
+
+## Files on your machine
+
+The remote server cannot see your disk. To work with local PDFs, CSVs and
+documents, run the local companion instead: the
+[`toolsnap`](https://www.npmjs.com/package/toolsnap) package on npm (Node.js 20
+or later). It reads files by path on your machine and forwards every other tool
+to the server, so it takes the place of the remote connection.
+
+**If you added ToolSnap to `settings.json`**, replace that `toolsnap` entry, with
+one `--root` per folder it may read, and restart Gemini CLI:
+
+```json
+{
+  "mcpServers": {
+    "toolsnap": {
+      "command": "npx",
+      "args": ["-y", "toolsnap", "--root", "/Users/you/Documents/contracts"]
+    }
+  }
+}
+```
+
+**If you installed the extension**, turn off its connection and add the companion
+under another name:
+
+```json
+{
+  "mcp": { "excluded": ["toolsnap"] },
+  "mcpServers": {
+    "toolsnap-local": {
+      "command": "npx",
+      "args": ["-y", "toolsnap", "--root", "/Users/you/Documents/contracts"]
+    }
+  }
+}
+```
+
+A server called `toolsnap` would be merged with the extension's: Gemini CLI keeps
+the remote URL and never starts the companion. The extension's context file stays
+loaded.
+
+Online is the companion's default mode: an agent that can read local files and
+also ask the server to fetch a URL could put what it read into that URL, and
+`doc_find`, `doc_ask` and `doc_extract` with a local `path` send the document's
+text to the server (never the file). For sensitive data, add `"--offline"` to
+`args`: only the local tools, with no network connection of any kind. Folders,
+limits, where your API key goes, Windows and other options:
+[`local/README.md`](../../local/README.md).

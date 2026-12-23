@@ -21,13 +21,13 @@
  *     isolate and never throwing, for ctx.waitUntil after a relayer
  *     settlement (src/mcp/server.ts).
  */
-import { createPublicClient, erc20Abi, formatEther, getAddress, http, type Address } from "viem";
+import { createPublicClient, erc20Abi, formatEther, getAddress, type Address } from "viem";
 import { base } from "viem/chains";
 import { sendTelegram, type TelegramEnv } from "./telegram.js";
 import { USDC_ADDRESS } from "../x402/middleware.js";
+import { baseTransport, type BaseRpcEnv } from "../x402/rpc.js";
 
-export interface RelayerBalanceEnv extends TelegramEnv {
-  BASE_RPC_URL: string;
+export interface RelayerBalanceEnv extends TelegramEnv, BaseRpcEnv {
   RELAYER_ADDRESS?: string;
 }
 
@@ -80,7 +80,7 @@ export function classifyRelayer(gasUsd: number, totalUsd: number): RelayerBalanc
 export async function readRelayerBalance(env: RelayerBalanceEnv, now: number = Date.now()): Promise<RelayerBalance> {
   if (!env.RELAYER_ADDRESS) throw new Error("RELAYER_ADDRESS is not configured");
   const address = getAddress(env.RELAYER_ADDRESS.trim());
-  const client = createPublicClient({ chain: base, transport: http(env.BASE_RPC_URL) });
+  const client = createPublicClient({ chain: base, transport: baseTransport(env) });
   const [wei, round, usdcMicro] = await Promise.all([
     client.getBalance({ address }),
     client.readContract({ address: CHAINLINK_ETH_USD_BASE, abi: FEED_ABI, functionName: "latestRoundData" }),

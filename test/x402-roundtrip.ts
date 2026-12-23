@@ -91,8 +91,9 @@ const usedOnChain = new Set<string>();
 function mockFetchWithBalance(balanceHex: string): void {
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse((init?.body as string) ?? "{}");
-    // verifyPayment batches balanceOf (0x70a08231) and authorizationState
-    // (0xe94a0102, nonce in the second word) into one JSON-RPC request.
+    // verifyPayment batches balanceOf (0x70a08231), authorizationState
+    // (0xe94a0102, nonce in the second word) and the simulated transfer
+    // (0xe3ee160e) into one JSON-RPC request.
     const answer = (m: { id: number; method: string; params?: Array<{ data?: string }> }) => {
       const data = m.params?.[0]?.data ?? "";
       if (m.method === "eth_call" && data.startsWith("0x70a08231")) {
@@ -101,6 +102,19 @@ function mockFetchWithBalance(balanceHex: string): void {
       if (m.method === "eth_call" && data.startsWith("0xe94a0102")) {
         const nonce = "0x" + data.slice(10 + 64, 10 + 128);
         return { jsonrpc: "2.0", id: m.id, result: "0x" + (usedOnChain.has(nonce.toLowerCase()) ? "1" : "0").padStart(64, "0") };
+      }
+      // transferWithAuthorization, simulated: like USDC, it reverts when the
+      // nonce is used or the balance does not cover the value.
+      if (m.method === "eth_call" && data.startsWith("0xe3ee160e")) {
+        const word = (i: number) => "0x" + data.slice(10 + 64 * i, 10 + 64 * (i + 1));
+        const revert = usedOnChain.has(word(5).toLowerCase())
+          ? "FiatTokenV2: authorization is used or canceled"
+          : BigInt("0x" + balanceHex.replace(/^0x/, "")) < BigInt(word(2))
+            ? "ERC20: transfer amount exceeds balance"
+            : null;
+        return revert
+          ? { jsonrpc: "2.0", id: m.id, error: { code: 3, message: `execution reverted: ${revert}` } }
+          : { jsonrpc: "2.0", id: m.id, result: "0x" };
       }
       return null;
     };

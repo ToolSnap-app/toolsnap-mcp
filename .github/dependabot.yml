@@ -24,19 +24,6 @@ updates:
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
   - package-ecosystem: "npm"
-    directory: "/cms-auth"
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 5
-    groups:
-      minor-y-parche:
-        update-types: ["minor", "patch"]
-    ignore:
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-major"]
-  - package-ecosystem: "npm"
     directory: "/site"
     schedule:
       interval: "weekly"

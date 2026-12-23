@@ -13,15 +13,16 @@
 import {
   createPublicClient,
   createWalletClient,
-  http,
   recoverTypedDataAddress,
   getAddress,
+  BaseError,
   type Hex,
   type Address,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { usdcToMicro } from "./prepaid.js";
+import { baseTransport, type BaseRpcEnv } from "./rpc.js";
 import { FAL_DYNAMIC_PRICERS } from "../fal/pricing.js";
 import { AI_DYNAMIC_PRICERS } from "../ai/pricing.js";
 
@@ -116,11 +117,10 @@ const EIP3009_ABI = [
 // ---------------------------------------------------------------------------
 
 /** Bindings relevant to x402 (subset of full Env). */
-export interface X402Env {
+export interface X402Env extends BaseRpcEnv {
   X402_PAY_TO_ADDRESS: string;
   X402_NETWORK: string;
   X402_PRICE_USDC: string;
-  BASE_RPC_URL: string;
   RELAYER_PRIVATE_KEY: string;
   X402_NONCES: KVNamespace;
 }
@@ -339,6 +339,25 @@ export const MAX_AUTHORIZATION_VALIDITY_SEC = 3_600;
 export const PAY_PER_CALL_MIN_REMAINING_SEC = 120;
 
 /**
+ * USDC only takes an authorization in a block strictly later than validAfter,
+ * and Base mines every 2 s: a payment signed with validAfter = now cannot be
+ * settled yet. verifyPayment waits until validAfter is this far behind (two
+ * blocks) instead of refusing it, since it does settle a moment later. Clients
+ * that backdate validAfter (x402 clients sign now - 600) never wait.
+ */
+const SETTLEABLE_AFTER_SEC = 4;
+
+/** Seconds of validity left that settlement itself needs (block time, matching the x402 reference). */
+const SETTLE_MARGIN_SEC = 6;
+
+/**
+ * Gas a settlement may use. A regular account takes under 100 000 and an
+ * EIP-7702 one with MetaMask's code under 120 000; past this, collecting
+ * could cost more than the payment.
+ */
+const MAX_SETTLE_GAS = 500_000n;
+
+/**
  * Best-effort estimated COGS (USD) for a dynamically-priced tool call, for
  * analytics/margin auditing only (never used to charge). Approximated as
  * payPerCall / 2 — exact per the pricing formula (payPerCall = max(2×COGS,
@@ -502,6 +521,39 @@ function splitSignature(sig: string): { v: 27 | 28; r: Hex; s: Hex } | null {
   return { v, r: `0x${m[1]}` as Hex, s };
 }
 
+/**
+ * The USDC call that settles an authorization. verifyPayment simulates it and
+ * settlePayment sends it: one builder, so that both are the same call.
+ */
+function transferCall(authorization: Eip3009Authorization, { v, r, s }: { v: 27 | 28; r: Hex; s: Hex }) {
+  const { from, to, value, validAfter, validBefore, nonce } = authorization;
+  return {
+    address: USDC_ADDRESS,
+    abi: EIP3009_ABI,
+    functionName: "transferWithAuthorization",
+    args: [
+      getAddress(from) as Address,
+      getAddress(to) as Address,
+      BigInt(value),
+      BigInt(validAfter),
+      BigInt(validBefore),
+      nonce as Hex,
+      v,
+      r,
+      s,
+    ],
+  } as const;
+}
+
+/**
+ * What went wrong in an RPC call, short enough for a client: viem's full
+ * message carries the RPC URL and the whole calldata, signature included.
+ */
+export function rpcErrorText(err: unknown): string {
+  const text = err instanceof BaseError ? err.details || err.shortMessage : err instanceof Error ? err.message : String(err);
+  return text.slice(0, 200);
+}
+
 // ---------------------------------------------------------------------------
 // buildPaymentRequiredResponse
 // ---------------------------------------------------------------------------
@@ -607,8 +659,13 @@ export function isPaymentRequiredResult(rpc: unknown): boolean {
  *  4. Assert value >= PRICE_MICRO_USDC.
  *  5. Assert now within [validAfter, validBefore].
  *  6. Anti-replay: check nonce not already in KV.
- *  7. Balance guard: USDC balanceOf(from) >= value, and the nonce not yet used
- *     or canceled on-chain (authorizationState), in one batched RPC request.
+ *  7. On-chain checks, in one batched RPC request: USDC balanceOf(from) >=
+ *     value, the nonce not yet used or canceled (authorizationState), and a
+ *     simulation of the exact transferWithAuthorization that would settle it.
+ *     A payment signed with validAfter = now waits a few seconds first.
+ *
+ * The simulation speaks for this moment, not for when settlement arrives:
+ * confirmAuthorizationPaid still decides whether a result goes out.
  *
  * Does NOT write the nonce to KV (settlement does that).
  */
@@ -747,9 +804,11 @@ export async function verifyPayment(
       reason: `Authorization not yet valid (validAfter=${validAfter}, now=${nowSec})`,
     };
   }
-  // 6-second buffer for block time (matching x402 reference impl); callers
-  // that run something before settling ask for more (minRemainingSec).
-  const minRemaining = BigInt(Math.max(6, Math.floor(opts.minRemainingSec ?? 6)));
+  // Callers that run something before settling ask for more than the settlement
+  // margin (minRemainingSec). A recent validAfter also waits first (step 7).
+  const settleableAt = validAfterBig + BigInt(SETTLEABLE_AFTER_SEC);
+  const waitSec = settleableAt > nowSec ? Number(settleableAt - nowSec) : 0;
+  const minRemaining = BigInt(Math.max(SETTLE_MARGIN_SEC + waitSec, Math.floor(opts.minRemainingSec ?? 0)));
   if (validBeforeBig < nowSec + minRemaining) {
     return {
       ok: false,
@@ -782,18 +841,25 @@ export async function verifyPayment(
     };
   }
 
-  // --- 7. Balance guard + on-chain nonce state: one batched RPC request ---
+  // --- 7. Balance, on-chain nonce state and simulation: one batched RPC request ---
   // authorizationState(from, nonce) already true means the nonce was used (or
   // canceled) by ANOTHER authorization: EIP-3009 does not bind a nonce to a
   // recipient or amount, so the payer could have spent it on a transfer to
   // itself. Such an authorization can never pay us (review of PR #181, N1).
+  // The simulation covers what USDC checks and we cannot see from here: the
+  // blacklist, a pause, and the signature of an account with code (EIP-7702),
+  // which USDC asks that code about instead of recovering the signer.
+  const waitMs = Number(settleableAt) * 1000 - Date.now();
+  if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+
   try {
     const publicClient = createPublicClient({
       chain: base,
-      transport: http(env.BASE_RPC_URL, { batch: true }),
+      transport: baseTransport(env, { batch: true }),
+      ccipRead: false, // a revert must never make this server fetch a URL
     });
 
-    const [balance, nonceUsed] = await Promise.all([
+    const [balance, nonceUsed, simulationError] = await Promise.all([
       publicClient.readContract({
         address: USDC_ADDRESS,
         abi: EIP3009_ABI,
@@ -806,6 +872,15 @@ export async function verifyPayment(
         functionName: "authorizationState",
         args: [getAddress(from) as Address, nonce as Hex],
       }),
+      publicClient
+        .simulateContract({
+          ...transferCall(authorization, parts),
+          gas: MAX_SETTLE_GAS,
+          // Our clock, not the answering node's latest block: public RPC nodes
+          // can be 20 s behind, which would refuse a good, recent validAfter.
+          blockOverrides: { time: BigInt(Math.floor(Date.now() / 1000)) },
+        })
+        .then(() => null, (err: unknown) => err),
     ]);
 
     if (nonceUsed) {
@@ -821,10 +896,20 @@ export async function verifyPayment(
         reason: `Insufficient USDC balance: have ${balance}, need ${valueBigInt}`,
       };
     }
+
+    if (simulationError) {
+      const said = rpcErrorText(simulationError);
+      // Anything but a revert is the node failing, which says nothing about the payment.
+      if (!/^execution reverted/i.test(said)) throw simulationError;
+      return {
+        ok: false,
+        reason: `This payment cannot be settled on-chain: USDC would reject the transfer (${said}). Nothing ran and nothing was charged. An account with code (EIP-7702) can only pay if that code accepts its signature`,
+      };
+    }
   } catch (err) {
     return {
       ok: false,
-      reason: `Balance/nonce check RPC error: ${err instanceof Error ? err.message : String(err)}`,
+      reason: `On-chain payment check RPC error: ${rpcErrorText(err)}`,
     };
   }
 
@@ -887,8 +972,6 @@ export async function settlePayment(
   signature: string,
   env: X402Env
 ): Promise<SettlementResult> {
-  const { from, to, value, validAfter, validBefore, nonce } = authorization;
-
   // Normalise the relayer key: trim whitespace and ensure 0x prefix.
   // (viem's privateKeyToAccount requires a 0x-prefixed 32-byte hex string.)
   const rawKey = env.RELAYER_PRIVATE_KEY.trim();
@@ -898,32 +981,16 @@ export async function settlePayment(
   const walletClient = createWalletClient({
     account,
     chain: base,
-    transport: http(env.BASE_RPC_URL),
+    transport: baseTransport(env),
   });
 
   const parts = splitSignature(signature);
   if (!parts) throw new Error("Invalid signature: not the 65-byte form USDC requires");
-  const { v, r, s } = parts;
 
-  const txHash = await walletClient.writeContract({
-    address: USDC_ADDRESS,
-    abi: EIP3009_ABI,
-    functionName: "transferWithAuthorization",
-    args: [
-      getAddress(from) as Address,
-      getAddress(to) as Address,
-      BigInt(value),
-      BigInt(validAfter),
-      BigInt(validBefore),
-      nonce as Hex,
-      v,
-      r,
-      s,
-    ],
-  });
+  const txHash = await walletClient.writeContract(transferCall(authorization, parts));
 
   // The payer has paid from here on: nothing below may throw.
-  const nonceRecorded = await recordSettledNonce(env, nonce, txHash);
+  const nonceRecorded = await recordSettledNonce(env, authorization.nonce, txHash);
 
   return { txHash, nonceRecorded };
 }

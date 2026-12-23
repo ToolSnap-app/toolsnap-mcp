@@ -9,7 +9,7 @@
  */
 import { generateKeyPairSync, webcrypto } from "node:crypto";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
-import { getAddress, type Address, type Hex } from "viem";
+import { getAddress, parseTransaction, type Address, type Hex } from "viem";
 import { dispatch } from "../src/mcp/server.js";
 import { handleX402HttpTool } from "../src/x402/http-door.js";
 import { buildCdpRequest, cdpJwt, cdpEnabled } from "../src/x402/cdp.js";
@@ -54,10 +54,13 @@ const calls: { url: string; body: any; headers: Headers }[] = [];
 let verifyReplies: CdpReply[] = [];
 let settleReplies: CdpReply[] = [];
 let rawTxSent = 0;
+const RELAYER_TX = "0x" + "cd".repeat(32);
+let relayerInput = "0x";
 
 function rpcResult(method: string, params?: any[]): unknown {
   switch (method) {
-    case "eth_call": // authorizationState(address,bytes32): never used; balanceOf: 1,000,000 USDC
+    case "eth_call": // simulated transfer: accepted; authorizationState: never used; balanceOf: 1,000,000 USDC
+      if (params?.[0]?.data?.startsWith("0xe3ee160e")) return "0x";
       return params?.[0]?.data?.startsWith("0xe94a0102") ? "0x" + "0".repeat(64) : "0x" + (10n ** 12n).toString(16).padStart(64, "0");
     case "eth_chainId": return "0x2105";
     case "eth_getTransactionCount": return "0x0";
@@ -65,12 +68,16 @@ function rpcResult(method: string, params?: any[]): unknown {
     case "eth_maxPriorityFeePerGas": return "0x1";
     case "eth_gasPrice": return "0x2";
     case "eth_getBlockByNumber": return { number: "0x1", baseFeePerGas: "0x1", hash: "0x" + "11".repeat(32), timestamp: "0x1" };
-    case "eth_sendRawTransaction": rawTxSent++; return "0x" + "cd".repeat(32);
-    // Settlement is confirmed on-chain now; this mock models no blocks, so a
-    // submitted tx is "not mined yet" (null receipt, nonce unused): the result
-    // goes out marked pending. test/x402-call-nonce.ts models the chain.
-    case "eth_getTransactionReceipt": return null;
-    case "eth_getTransactionByHash": return null;
+    case "eth_sendRawTransaction":
+      rawTxSent++;
+      relayerInput = parseTransaction(params![0]).data!;
+      return RELAYER_TX;
+    // Settlement is confirmed on-chain: the relayer's tx is mined at once, any
+    // other is "not mined yet". test/x402-call-nonce.ts models the chain.
+    case "eth_getTransactionReceipt":
+      return params![0] === RELAYER_TX ? { transactionHash: RELAYER_TX, status: "0x1", blockNumber: "0x1", blockHash: "0x" + "11".repeat(32), transactionIndex: "0x0", logs: [], gasUsed: "0x1", cumulativeGasUsed: "0x1", effectiveGasPrice: "0x1", type: "0x2", from: PAY_TO, to: USDC_ADDRESS, contractAddress: null, logsBloom: "0x" } : null;
+    case "eth_getTransactionByHash":
+      return params![0] === RELAYER_TX ? { hash: RELAYER_TX, to: USDC_ADDRESS, from: PAY_TO, input: relayerInput, value: "0x0", nonce: "0x0", gas: "0x1", type: "0x2", blockNumber: "0x1", blockHash: "0x" + "11".repeat(32), transactionIndex: "0x0", chainId: "0x2105" } : null;
     default: throw new Error(`unmocked RPC ${method}`);
   }
 }
@@ -82,7 +89,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const body = text ? JSON.parse(text) : null;
   calls.push({ url, body, headers: req.headers });
 
-  if (url === RPC_URL) {
+  if (url.replace(/#.*/, "") === RPC_URL) {
     const one = (m: { id: number; method: string; params?: any[] }) => ({ jsonrpc: "2.0", id: m.id, result: rpcResult(m.method, m.params) });
     return new Response(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)), { headers: { "content-type": "application/json" } });
   }

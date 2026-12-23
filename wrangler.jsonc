@@ -109,6 +109,9 @@
     // Minimum x402 deposit to open / top up a prepaid balance.
     "X402_MIN_DEPOSIT_USDC": "0.50",
     "BASE_RPC_URL": "https://base-rpc.publicnode.com",
+    // Tried in order when BASE_RPC_URL fails or rate-limits (src/x402/rpc.ts).
+    // Each one checked to accept blockOverrides in a batched eth_call.
+    "BASE_RPC_FALLBACK_URLS": "https://base.gateway.tenderly.co,https://base.drpc.org",
     // Pay-per-call settlement (src/x402/cdp.ts). "cdp" = Coinbase's hosted
     // facilitator (pays the gas, required for the CDP Bazaar), but ONLY once
     // both secrets exist: wrangler secret put CDP_API_KEY_ID / CDP_API_KEY_SECRET

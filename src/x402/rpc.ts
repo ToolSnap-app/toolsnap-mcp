@@ -9,12 +9,19 @@
  * that did not answer is tried last for a minute, which keeps the subrequest
  * count down.
  *
- * Not viem's fallback(): it takes "method not found" for a failure and waits
- * for the Retry-After of a URL we no longer need.
+ * A broadcast is different: once an RPC has judged our transaction, asking
+ * another could get a rejected one accepted and never mined. Only an RPC that
+ * did not judge it (no answer, rate limit) passes it on, always the same
+ * signed bytes; and "already known" means it is out there, so it is a success.
  *
- * Every URL must accept `blockOverrides` in eth_call (see verifyPayment).
+ * Not viem's fallback(): it takes "method not found" for a failure, waits for
+ * the Retry-After of a URL we no longer need, and has no rule for broadcasts.
+ *
+ * Every URL must accept `blockOverrides` in eth_call (see verifyPayment). The
+ * log lookup in onchain.ts needs 1,800 blocks: dRPC's free plan refuses it, so
+ * if only dRPC is left that check ends "unresolved" and pages someone.
  */
-import { ExecutionRevertedError, http, type Transport } from "viem";
+import { ExecutionRevertedError, http, keccak256, type Hex, type Transport } from "viem";
 
 export interface BaseRpcEnv {
   BASE_RPC_URL: string;
@@ -23,10 +30,18 @@ export interface BaseRpcEnv {
 }
 
 const COOLDOWN_MS = 60_000;
-/** JSON-RPC codes that providers use for "too many requests". */
-const RATE_LIMIT_CODES = new Set([429, -32005, -32007, -32016]);
-/** Method not found / not supported: viem has its own plan B for those. */
+/** Per RPC, when there are spares: three hanging in a row must not take 30 s. */
+const TIMEOUT_MS = 4_000;
+/** Rate limit, as each provider words it. */
+const LIMITED_CODES = new Set([429, -32001, -32005, -32007, -32011, -32016]);
+const LIMITED_TEXT = /too many requests|rate.?limit|(request|usage) limit/i;
+/** Method not found / not supported. */
 const NO_SUCH_METHOD_CODES = new Set([-32601, -32004]);
+/** viem has its own plan B when these are missing. */
+const OPTIONAL_METHODS = new Set(["eth_fillTransaction", "eth_maxPriorityFeePerGas"]);
+/** PublicNode's answer to a transaction it has not seen. It is working, so it keeps its place. */
+const NOT_SEEN_CODE = -32602;
+const ALREADY_KNOWN = /\balready known\b|\bknown transaction\b|already imported|already in (the )?mempool/i;
 /** URL -> until when it goes last. Per isolate, best effort. */
 const coolingUntil = new Map<string, number>();
 
@@ -46,9 +61,10 @@ export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCou
   return ((args) => {
     const rpcs = [env.BASE_RPC_URL, ...spare].map((url) => ({
       url,
-      transport: http(url + own, { batch: opts.batch, retryCount: 0 })({ ...args, retryCount: 0 }),
+      transport: http(url + own, { batch: opts.batch, retryCount: 0, timeout: TIMEOUT_MS })({ ...args, retryCount: 0 }),
     }));
     const request = async (...params: Parameters<(typeof rpcs)[0]["transport"]["request"]>) => {
+      const { method, params: rpcParams } = params[0] as { method: string; params?: unknown[] };
       const now = Date.now();
       const cooling = (r: (typeof rpcs)[0]) => (coolingUntil.get(r.url) ?? 0) > now;
       let failure: unknown;
@@ -56,12 +72,19 @@ export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCou
         try {
           return await rpc.transport.request(...params);
         } catch (err) {
-          const code = (err as { code?: unknown }).code;
-          if (typeof code !== "number" || RATE_LIMIT_CODES.has(code)) {
-            coolingUntil.set(rpc.url, Date.now() + COOLDOWN_MS);
-          } else if (NO_SUCH_METHOD_CODES.has(code) || ExecutionRevertedError.nodeMessage.test((err as Error).message)) {
-            throw err; // an answer, not a failure
+          const { code, details, message } = err as { code?: unknown; details?: string; message: string };
+          const said = details || message;
+          const noSuchMethod = NO_SUCH_METHOD_CODES.has(code as number);
+          const judged = typeof code === "number" && !noSuchMethod && !LIMITED_CODES.has(code) && !LIMITED_TEXT.test(said);
+          // Answers, not failures: another RPC must not be asked.
+          if (method === "eth_sendRawTransaction" && judged) {
+            if (ALREADY_KNOWN.test(said)) return keccak256(rpcParams![0] as Hex);
+            throw err;
           }
+          if (judged && ExecutionRevertedError.nodeMessage.test(message)) throw err;
+          if (noSuchMethod && OPTIONAL_METHODS.has(method)) throw err;
+
+          if (code !== NOT_SEEN_CODE) coolingUntil.set(rpc.url, Date.now() + COOLDOWN_MS);
           failure = err;
         }
       }

@@ -17,7 +17,6 @@ import {
   recoverTypedDataAddress,
   getAddress,
   BaseError,
-  ContractFunctionRevertedError,
   type Hex,
   type Address,
 } from "viem";
@@ -349,6 +348,16 @@ export const PAY_PER_CALL_MIN_REMAINING_SEC = 120;
  */
 const SETTLEABLE_AFTER_SEC = 4;
 
+/** Seconds of validity left that settlement itself needs (block time, matching the x402 reference). */
+const SETTLE_MARGIN_SEC = 6;
+
+/**
+ * Gas a settlement may use. A regular account takes under 100 000 and an
+ * EIP-7702 one with MetaMask's code under 120 000; past this, collecting
+ * could cost more than the payment.
+ */
+const MAX_SETTLE_GAS = 500_000n;
+
 /**
  * Best-effort estimated COGS (USD) for a dynamically-priced tool call, for
  * analytics/margin auditing only (never used to charge). Approximated as
@@ -535,6 +544,15 @@ function transferCall(authorization: Eip3009Authorization, { v, r, s }: { v: 27 
       s,
     ],
   } as const;
+}
+
+/**
+ * What went wrong in an RPC call, short enough for a client: viem's full
+ * message carries the RPC URL and the whole calldata, signature included.
+ */
+function rpcErrorText(err: unknown): string {
+  const text = err instanceof BaseError ? err.details || err.shortMessage : err instanceof Error ? err.message : String(err);
+  return text.slice(0, 200);
 }
 
 // ---------------------------------------------------------------------------
@@ -787,9 +805,11 @@ export async function verifyPayment(
       reason: `Authorization not yet valid (validAfter=${validAfter}, now=${nowSec})`,
     };
   }
-  // 6-second buffer for block time (matching x402 reference impl); callers
-  // that run something before settling ask for more (minRemainingSec).
-  const minRemaining = BigInt(Math.max(6, Math.floor(opts.minRemainingSec ?? 6)));
+  // Callers that run something before settling ask for more than the settlement
+  // margin (minRemainingSec). A recent validAfter also waits first (step 7).
+  const settleableAt = validAfterBig + BigInt(SETTLEABLE_AFTER_SEC);
+  const waitSec = settleableAt > nowSec ? Number(settleableAt - nowSec) : 0;
+  const minRemaining = BigInt(Math.max(SETTLE_MARGIN_SEC + waitSec, Math.floor(opts.minRemainingSec ?? 0)));
   if (validBeforeBig < nowSec + minRemaining) {
     return {
       ok: false,
@@ -830,14 +850,16 @@ export async function verifyPayment(
   // The simulation covers what USDC checks and we cannot see from here: the
   // blacklist, a pause, and the signature of an account with code (EIP-7702),
   // which USDC asks that code about instead of recovering the signer.
-  const settleableAtMs = (Number(validAfterBig) + SETTLEABLE_AFTER_SEC) * 1000;
-  const waitMs = settleableAtMs - Date.now();
+  const waitMs = Number(settleableAt) * 1000 - Date.now();
   if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
 
   try {
     const publicClient = createPublicClient({
       chain: base,
-      transport: http(env.BASE_RPC_URL, { batch: true }),
+      // viem shares batches across the whole isolate, keyed by URL, and a Worker
+      // request cannot wait on another request's fetch: it would hang. The
+      // fragment (never sent) keeps each payment's batch its own.
+      transport: http(`${env.BASE_RPC_URL}#${crypto.randomUUID()}`, { batch: true }),
       ccipRead: false, // a revert must never make this server fetch a URL
     });
 
@@ -857,6 +879,7 @@ export async function verifyPayment(
       publicClient
         .simulateContract({
           ...transferCall(authorization, parts),
+          gas: MAX_SETTLE_GAS,
           // Our clock, not the answering node's latest block: public RPC nodes
           // can be 20 s behind, which would refuse a good, recent validAfter.
           blockOverrides: { time: BigInt(Math.floor(Date.now() / 1000)) },
@@ -879,19 +902,18 @@ export async function verifyPayment(
     }
 
     if (simulationError) {
-      const revert =
-        simulationError instanceof BaseError &&
-        simulationError.walk((e) => e instanceof ContractFunctionRevertedError);
-      if (!revert) throw simulationError; // no answer, which says nothing about the payment
+      const said = rpcErrorText(simulationError);
+      // Anything but a revert is the node failing, which says nothing about the payment.
+      if (!/^execution reverted/i.test(said)) throw simulationError;
       return {
         ok: false,
-        reason: `This payment cannot be settled on-chain: USDC would reject the transfer (${(revert as ContractFunctionRevertedError).reason ?? "execution reverted"}). Nothing ran and nothing was charged. An account with code (EIP-7702) can only pay if that code accepts its signature`,
+        reason: `This payment cannot be settled on-chain: USDC would reject the transfer (${said}). Nothing ran and nothing was charged. An account with code (EIP-7702) can only pay if that code accepts its signature`,
       };
     }
   } catch (err) {
     return {
       ok: false,
-      reason: `On-chain payment check RPC error: ${err instanceof Error ? err.message : String(err)}`,
+      reason: `On-chain payment check RPC error: ${rpcErrorText(err)}`,
     };
   }
 

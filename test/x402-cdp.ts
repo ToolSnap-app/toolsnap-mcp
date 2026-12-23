@@ -83,7 +83,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const body = text ? JSON.parse(text) : null;
   calls.push({ url, body, headers: req.headers });
 
-  if (url === RPC_URL) {
+  if (url.replace(/#.*/, "") === RPC_URL) {
     const one = (m: { id: number; method: string; params?: any[] }) => ({ jsonrpc: "2.0", id: m.id, result: rpcResult(m.method, m.params) });
     return new Response(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)), { headers: { "content-type": "application/json" } });
   }

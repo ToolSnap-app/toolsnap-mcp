@@ -114,7 +114,7 @@ const chain = {
   spentBy: new Map<string, string>(), // payer:nonce -> tx hash that used it
   canceledBy: new Map<string, string>(), // payer:nonce -> tx hash that canceled it
   /** Accounts with code (EIP-7702): whether their isValidSignature accepts the payer's plain signature. */
-  delegated: new Map<string, "accepts" | "rejects">(),
+  delegated: new Map<string, "accepts" | "rejects" | "accepts, for 5M gas">(),
   blacklisted: new Set<string>(),
 };
 /** Base mines every 2 s: the timestamp of the latest block. */
@@ -151,14 +151,14 @@ function ecrecoverError(v: number, s: Hex): string | null {
  * timestamp, or null. Same conditions and messages as the real contract
  * (compared with eth_call on Base).
  */
-async function twaRevert(input: Hex, time: bigint): Promise<string | null> {
+async function twaRevert(input: Hex, time: bigint, gas = 30_000_000n): Promise<string | null> {
   const [from, to, value, validAfter, validBefore, nonce, v, r, s] = decodeFunctionData({ abi: TWA_ABI, data: input }).args;
   if ([from, to].some((a) => chain.blacklisted.has(a.toLowerCase()))) return "Blacklistable: account is blacklisted";
   if (time <= validAfter) return "FiatTokenV2: authorization is not yet valid";
   if (time >= validBefore) return "FiatTokenV2: authorization is expired";
   if (spent(from, nonce)) return "FiatTokenV2: authorization is used or canceled";
   const code = chain.delegated.get(from.toLowerCase());
-  if (code) return code === "accepts" ? null : "FiatTokenV2: invalid signature";
+  if (code) return code === "accepts" || (code !== "rejects" && gas > 5_000_000n) ? null : "FiatTokenV2: invalid signature";
   const bad = ecrecoverError(v, s);
   if (bad) return bad;
   const signer = await recoverTypedDataAddress({
@@ -269,7 +269,7 @@ async function rpcResult(method: string, params: any[]): Promise<unknown> {
       if (data.startsWith(SEL_TWA)) {
         if (simulationRpcError) throw Object.assign(new Error(simulationRpcError.message), { code: simulationRpcError.code });
         const time = params[3]?.time ? BigInt(params[3].time) : blockTime() - rpcBlocksBehindSec;
-        const bad = await twaRevert(data as Hex, time);
+        const bad = await twaRevert(data as Hex, time, params[0].gas ? BigInt(params[0].gas) : undefined);
         if (bad) throw new Error(`execution reverted: ${bad}`);
         return "0x";
       }
@@ -277,7 +277,10 @@ async function rpcResult(method: string, params: any[]): Promise<unknown> {
     }
     case "eth_chainId": return "0x2105";
     case "eth_blockNumber": return blockHex;
-    case "eth_getTransactionCount": onRelayerPrepare?.(); return "0x0";
+    case "eth_getTransactionCount":
+      onRelayerPrepare?.();
+      await sleep(20); // parallel copies reach the reservation before the first one is mined
+      return "0x0";
     case "eth_estimateGas": {
       const bad = await twaRevert(params[0].data ?? params[0].input, blockTime());
       if (bad) throw new Error(`execution reverted: ${bad}`);
@@ -351,7 +354,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const text = req.method === "GET" ? "" : await req.text();
   const body = text && (text.startsWith("{") || text.startsWith("[")) ? JSON.parse(text) : null;
 
-  if (url === RPC_URL) {
+  if (url.replace(/#.*/, "") === RPC_URL) {
     if (rpcDown) return new Response("<html>503 Service Unavailable</html>", { status: 503 });
     rpcRequests.push((Array.isArray(body) ? body : [body]).map((m: { method: string }) => m.method));
     const one = async (m: { id: number; method: string; params: any[] }) => {
@@ -753,8 +756,10 @@ console.log("A4d. The transfer is simulated before anything runs");
   for (const settler of ["relayer", "cdp"] as const) {
     await refuses(settler, "account whose code rejects the signature", (a) => chain.delegated.set(a, "rejects"), /cannot be settled.*invalid signature/);
     await refuses(settler, "blacklisted payer", (a) => chain.blacklisted.add(a), /cannot be settled.*blacklisted/);
+    await refuses(settler, "account whose code takes 5M gas", (a) => chain.delegated.set(a, "accepts, for 5M gas"), /cannot be settled.*invalid signature/);
     // Not a revert: the node could not answer. Fail closed, and do not blame the payment.
-    await refuses(settler, "simulation without an answer", () => { simulationRpcError = { code: -32000, message: "header not found" }; }, /RPC error[^]*header not found/);
+    await refuses(settler, "simulation without an answer", () => { simulationRpcError = { code: -32000, message: "header not found" }; }, /RPC error: header not found/);
+    await refuses(settler, "node with an internal error", () => { simulationRpcError = { code: -32603, message: "internal error" }; }, /RPC error: internal error/);
 
     const pays = async (label: string, setup: (payer: string) => void, validSince = 600) => {
       reset();
@@ -795,6 +800,26 @@ console.log("A4d. The transfer is simulated before anything runs");
   const h = makeHarness();
   await queryCall(h.env, await signedPayload(QUERY_PRICE));
   assert(rpcRequests[0]?.join() === "eth_call,eth_call,eth_call", "balance, nonce and simulation travel in one HTTP request", JSON.stringify(rpcRequests));
+
+  // On Workers a request that waits on another request's fetch hangs.
+  reset();
+  const pair = await Promise.all([signedPayload(QUERY_PRICE), signedPayload(QUERY_PRICE)]);
+  await Promise.all(pair.map((p) => queryCall(h.env, p)));
+  assert(rpcRequests.filter((m) => m.join() === "eth_call,eth_call,eth_call").length === 2, "two payments at once never share an HTTP request", JSON.stringify(rpcRequests));
+
+  // The error a client reads carries neither the RPC URL nor the calldata.
+  reset();
+  rpcDown = true;
+  const down = JSON.stringify(await queryCall(h.env, await signedPayload(QUERY_PRICE)));
+  assert(/RPC error/.test(down) && !down.includes(RPC_URL) && !down.includes("0xe3ee160e"), "an RPC failure does not leak the RPC URL or the calldata", down.slice(0, 300));
+
+  // The wait counts against validBefore, and the simulated time is not ahead of ours.
+  reset();
+  const deposit = async (validFor: number, validSince: number) =>
+    call(makeHarness({ settler: "relayer" }).env, "account_deposit", {}, await signedPayload(500_000n, newAccount(), validFor, randomNonce(), validSince));
+  const [tight, enough] = await Promise.all([deposit(8, 0), deposit(20, 60)]);
+  assert(/expiring too soon/.test(String(tight.error?.message)), "a deposit that would expire while waiting is refused", JSON.stringify(tight).slice(0, 200));
+  assert(enough.result && !enough.result.isError, "a deposit with 20 s left is credited", JSON.stringify(enough).slice(0, 200));
 }
 
 console.log("A5. Five different authorizations from one wallet in parallel");
@@ -950,7 +975,7 @@ console.log("H. account_deposit");
   const bal = h.d1.sqlite.prepare("SELECT balance_micro AS b FROM balances WHERE address = ?").get(addr) as { b: number } | undefined;
   const ok = rs.filter((r) => r.result && !r.result.isError);
   const refused = rs.filter((r) => r.error?.code === 402 && /already in use/.test(r.error.message));
-  assert(rawTxSent === 1 && ok.length === 1 && refused.length === 2, "same authorization x3 in parallel: one transfer, one success, two 402", `tx ${rawTxSent}`);
+  assert(rawTxSent === 1 && ok.length === 1 && refused.length === 2, "same authorization x3 in parallel: one transfer, one success, two 402", `tx ${rawTxSent}: ${JSON.stringify(rs.map((r) => r.error?.message ?? "ok"))}`);
   assert(bal?.b === 500_000, "credited once", `balance ${bal?.b}`);
   const again = await call(h.env, "account_deposit", {}, p);
   const bal2 = h.d1.sqlite.prepare("SELECT balance_micro AS b FROM balances WHERE address = ?").get(addr) as { b: number };

@@ -32,6 +32,36 @@ jobs:
             npx tsx "$t"
           done
 
+  # Same install and build steps as `build` in deploy.yml, which only runs after
+  # the merge: without this, a PR that breaks the site (e.g. a dependency bump
+  # in site/) is green here and fails when deploying. No secrets.
+  site-build:
+    name: Build site
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm ci --prefix site
+      - run: npm run build:site
+      - name: Expected pages exist and are not empty
+        run: |
+          missing=0
+          for f in index.html tools/index.html pricing/index.html llms.txt rss.xml sitemap-index.xml; do
+            if [ -s "site/dist/$f" ]; then
+              echo "ok: site/dist/$f"
+            else
+              echo "::error::site/dist/$f is missing or empty after the build"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
   # Glama builds with `pnpm install` and starts with `pnpm run start` under
   # mcp-proxy. A newer pnpm that refuses the install (ignored build scripts) or
   # prints to stdout would kill its container before the first ping, so run the

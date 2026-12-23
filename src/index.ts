@@ -52,6 +52,8 @@ export interface Env {
   X402_PREPAID_PRICE_USDC: string;
   X402_MIN_DEPOSIT_USDC: string;
   BASE_RPC_URL: string;
+  /** Comma-separated RPCs tried when BASE_RPC_URL fails (src/x402/rpc.ts). */
+  BASE_RPC_FALLBACK_URLS?: string;
 
   // A16 — public address of the relayer wallet, for the read-only balance
   // check (src/alerts/relayer-balance.ts). Var in wrangler.jsonc.

@@ -43,6 +43,7 @@ import { parseAbiItem } from "viem";
 const TRANSFER_EVENT = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 import { resetPaymentAlertThrottle } from "../src/x402/nonce-alert.js";
 import { creditDepositOnce } from "../src/x402/prepaid.js";
+import { resetRpcCooldownForTest } from "../src/x402/rpc.js";
 import type { Env } from "../src/index.js";
 import { makeSqliteD1, type SqliteD1 } from "./_support/sqlite-d1.js";
 
@@ -65,6 +66,7 @@ const TOOL = "json_query_xl";
 const DATA_URL = "https://example.com/data.json";
 const BAD_DATA_URL = "https://example.com/broken.json";
 const RPC_URL = "https://rpc.test.invalid/";
+const SPARE_RPC_URLS = ["https://spare-rpc.test.invalid/", "https://spare2-rpc.test.invalid/"];
 const CDP = "https://api.cdp.coinbase.com/platform/v2/x402";
 const FAL_IMAGE = "https://v3.fal.media/files/test/out.png";
 const R2_PUBLIC = "https://cdn.test.invalid";
@@ -131,6 +133,9 @@ let relayerTx: "mine" | "revert" | "stuck" = "mine";
 let rpcLag = 0;
 /** The RPC answers HTTP 503 to everything. */
 let rpcDown = false;
+/** RPC_URL (not the spares) answers 429, asking to wait 4 s. */
+let rpcLimited = false;
+let limitedAnswers = 0;
 /** Called when the relayer starts preparing its transaction (before broadcasting). */
 let onRelayerPrepare: (() => void) | null = null;
 /** Called when fal.ai is hit (the tool is running, settlement not started). */
@@ -355,7 +360,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const text = req.method === "GET" ? "" : await req.text();
   const body = text && (text.startsWith("{") || text.startsWith("[")) ? JSON.parse(text) : null;
 
-  if (url.replace(/#.*/, "") === RPC_URL) {
+  if ([RPC_URL, ...SPARE_RPC_URLS].includes(url.replace(/#.*/, ""))) {
+    if (rpcLimited && url.startsWith(RPC_URL)) {
+      limitedAnswers++;
+      return new Response("Too Many Requests", { status: 429, headers: { "retry-after": "4" } });
+    }
     if (rpcDown) return new Response("<html>503 Service Unavailable</html>", { status: 503 });
     rpcRequests.push((Array.isArray(body) ? body : [body]).map((m: { method: string }) => m.method));
     const one = async (m: { id: number; method: string; params: any[] }) => {
@@ -440,7 +449,7 @@ interface Harness {
   kv: Map<string, string>;
   kvPuts: string[];
 }
-function makeHarness(opts: { kvWritesFail?: boolean; kvGetThrowsFor?: string; kvGetAlwaysNull?: boolean; settler?: "cdp" | "relayer" } = {}): Harness {
+function makeHarness(opts: { kvWritesFail?: boolean; kvGetThrowsFor?: string; kvGetAlwaysNull?: boolean; settler?: "cdp" | "relayer"; spareRpc?: boolean } = {}): Harness {
   const kv = new Map<string, string>();
   const kvPuts: string[] = [];
   const d1 = makeSqliteD1();
@@ -451,6 +460,7 @@ function makeHarness(opts: { kvWritesFail?: boolean; kvGetThrowsFor?: string; kv
     X402_PREPAID_PRICE_USDC: "0.01",
     X402_MIN_DEPOSIT_USDC: "0.50",
     BASE_RPC_URL: RPC_URL,
+    BASE_RPC_FALLBACK_URLS: opts.spareRpc ? SPARE_RPC_URLS.join(", ") : undefined,
     RELAYER_PRIVATE_KEY: generatePrivateKey(),
     ANALYTICS_HASH_SALT: "salt",
     X402_SETTLER: opts.settler === "relayer" ? undefined : "cdp",
@@ -498,6 +508,9 @@ function reset(mode: SettleMode = "chain") {
   rpcRequests.length = 0;
   rpcLag = 0;
   rpcDown = false;
+  rpcLimited = false;
+  limitedAnswers = 0;
+  resetRpcCooldownForTest();
   onRelayerPrepare = null;
   onFal = null;
   pages.length = 0;
@@ -833,6 +846,32 @@ console.log("A4d. The transfer is simulated before anything runs");
   const [tight, enough] = await Promise.all([deposit(8, 0), deposit(20, 60)]);
   assert(/expiring too soon/.test(String(tight.error?.message)), "a deposit that would expire while waiting is refused", JSON.stringify(tight).slice(0, 200));
   assert(enough.result && !enough.result.isError, "a deposit with 20 s left is credited", JSON.stringify(enough).slice(0, 200));
+}
+
+console.log("R. The RPC rate-limits us: the spare one answers");
+for (const settler of ["cdp", "relayer"] as const) {
+  reset();
+  rpcLimited = true;
+  const h = makeHarness({ settler, spareRpc: true });
+  const t0 = Date.now();
+  const r = await imageCall(h.env, await signedPayload(IMAGE_PRICE));
+  assert(hasImage(r) && meta(r)?.success === true && !meta(r)?.pending, `${settler}: a call is paid, confirmed and delivered`, text(r).slice(0, 200));
+  const d = await call(h.env, "account_deposit", {}, await signedPayload(500_000n));
+  assert(d.result && !d.result.isError, `${settler}: a deposit is credited`, JSON.stringify(d).slice(0, 200));
+  assert(Date.now() - t0 < 3_000, `${settler}: without waiting for the first one's Retry-After`, `${Date.now() - t0} ms`);
+  assert(limitedAnswers === 1, `${settler}: the first one is not asked again for a while`, `asked ${limitedAnswers} times`);
+
+  // A revert is an answer: it neither goes to the spare RPC nor puts the first one last.
+  reset();
+  const account = privateKeyToAccount(generatePrivateKey());
+  chain.blacklisted.add(account.address.toLowerCase());
+  const refused = await imageCall(h.env, await signedPayload(IMAGE_PRICE, account));
+  assert(/cannot be settled/.test(text(refused)) && rpcRequests.length === 1, `${settler}: a revert is final on the first RPC`, JSON.stringify(rpcRequests));
+
+  reset();
+  rpcLimited = rpcDown = true;
+  const none = await imageCall(h.env, await signedPayload(IMAGE_PRICE));
+  assert(/RPC error/.test(text(none)) && falCalls === 0, `${settler}: with no RPC at all, nothing runs`, text(none).slice(0, 200));
 }
 
 console.log("A5. Five different authorizations from one wallet in parallel");
@@ -1304,7 +1343,7 @@ console.log("H9. Odd calldata encodings (review 4)");
 
 console.log("S. Subrequests per invocation, worst cases, production polling (4 attempts)");
 {
-  await presign(IMAGE_PRICE, 5);
+  await presign(IMAGE_PRICE, 9);
   await presign(500_000n, 1);
   setChainPollDelaysForTest([0, 1, 1, 1]);
   const worst: Array<[string, number]> = [];
@@ -1337,6 +1376,21 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
   reset();
   h = makeHarness();
   await measure("image_generate: happy path via CDP", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  // The same with a spare RPC, the first one rate-limiting from the start or
+  // from the moment the tool runs.
+  for (const when of ["from the start", "after verification"]) {
+    const limit = () => { rpcLimited = when === "from the start"; if (!rpcLimited) onFal = () => { rpcLimited = true; onFal = null; }; };
+    reset("unreachable");
+    rpcLag = 1_000;
+    limit();
+    h = makeHarness({ spareRpc: true });
+    await measure(`image_generate: CDP down -> relayer, RPC lagging, first RPC limited ${when}`, () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  }
+  reset("unreachable");
+  h = makeHarness({ spareRpc: true });
+  onFal = () => { rpcDown = true; onFal = null; };
+  await measure("image_generate: CDP down -> relayer, all three RPCs answering 503", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  rpcDown = false;
   for (const [label, n] of worst) console.log(`       ${String(n).padStart(2)}  ${label}`);
   const max = Math.max(...worst.map(([, n]) => n));
   assert(max <= 40, `worst case ${max} subrequests, under the 40 ceiling (Workers Free allows 50)`);

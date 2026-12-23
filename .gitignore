@@ -15,3 +15,6 @@ site/.astro
 _material visual y otros/
 toolsnap-logo.png
 toolsnap-logo.svg
+
+# Resultado de scripts/prueba-dinero-real.mjs (direcciones y transacciones, sin claves)
+scripts/prueba-dinero-real*.resultado.json

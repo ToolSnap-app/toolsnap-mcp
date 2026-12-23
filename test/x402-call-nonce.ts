@@ -45,6 +45,7 @@ import { resetPaymentAlertThrottle } from "../src/x402/nonce-alert.js";
 import { creditDepositOnce } from "../src/x402/prepaid.js";
 import { resetRpcCooldownForTest } from "../src/x402/rpc.js";
 import { resetRelayerBalanceThrottle } from "../src/alerts/relayer-balance.js";
+import { resetAgentState } from "../src/alerts/agent.js";
 import type { Env } from "../src/index.js";
 import { makeSqliteD1, type SqliteD1 } from "./_support/sqlite-d1.js";
 
@@ -66,6 +67,8 @@ const PAY_TO: Address = "0xd5F96b537A05f196091502bCde038C572f88efba";
 const TOOL = "json_query_xl";
 const DATA_URL = "https://example.com/data.json";
 const BAD_DATA_URL = "https://example.com/broken.json";
+/** Five redirects (all safe-fetch follows) before DATA_URL: six fetches. */
+const FAR_DATA_URL = "https://example.com/hop/5";
 const RPC_URL = "https://rpc.test.invalid/";
 const SPARE_RPC_URLS = ["https://spare-rpc.test.invalid/", "https://spare2-rpc.test.invalid/"];
 const CDP = "https://api.cdp.coinbase.com/platform/v2/x402";
@@ -128,6 +131,8 @@ let rpcBlocksBehindSec = 0n;
 let simulationRpcError: { code: number; message: string } | null = null;
 /** JSON-RPC methods of each HTTP request to the RPC. */
 const rpcRequests: string[][] = [];
+/** The relayer's ETH: $6 at the mocked price, over its $5 floor. */
+let relayerWei = 2n * 10n ** 15n;
 /** What the relayer's raw transaction does once broadcast. */
 let relayerTx: "mine" | "revert" | "stuck" = "mine";
 /** A load-balanced RPC lagging behind: this many tx/receipt/log reads come back empty. */
@@ -141,7 +146,7 @@ let limitedAnswers = 0;
 let rpcFault: ((rpc: number, method: string) => "drop" | "none" | "unused" | { code: number; message: string } | undefined) | null = null;
 /** Called when the relayer starts preparing its transaction (before broadcasting). */
 let onRelayerPrepare: (() => void) | null = null;
-/** Called when fal.ai is hit (the tool is running, settlement not started). */
+/** Called when fal.ai or DATA_URL is hit (the tool is running, settlement not started). */
 let onFal: (() => void) | null = null;
 const key = (from: string, nonce: string) => `${from.toLowerCase()}:${nonce.toLowerCase()}`;
 const spent = (from: string, nonce: string) => chain.spentBy.has(key(from, nonce)) || chain.canceledBy.has(key(from, nonce));
@@ -288,7 +293,7 @@ async function rpcResult(method: string, params: any[]): Promise<unknown> {
       throw new Error("unmocked eth_call");
     }
     case "eth_chainId": return "0x2105";
-    case "eth_getBalance": return "0x" + (2n * 10n ** 15n).toString(16);
+    case "eth_getBalance": return "0x" + relayerWei.toString(16);
     case "eth_blockNumber": return blockHex;
     case "eth_getTransactionCount":
       onRelayerPrepare?.();
@@ -359,11 +364,35 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /**
- * Every outgoing fetch: each one is a Worker subrequest (50 per invocation on
- * Workers Free). The Cache API spends from the same 50 and is not counted here,
- * nor are the 3 extra fetches of a 4-image call.
+ * Worker subrequests, 50 per invocation on Workers Free: every outgoing fetch
+ * and, while countCache() is on, every Cache API call.
  */
 let subrequests = 0;
+/** The alert agent's trigger (src/alerts/agent.ts): one more fetch after settle_failed. */
+const AGENT_URL = "https://api.anthropic.com/v1/claude_code/routines/test/fire";
+/**
+ * Telegram refuses legacy Markdown with an entity left open, and the page is
+ * then sent again as plain text: "(image_generate)" alone is enough, and so is
+ * the client name in settle_failed.
+ */
+function closedMarkdown(t: string): boolean {
+  for (let i = 0; i < t.length; i++) {
+    if (!"_*`[".includes(t[i])) continue;
+    i = t.indexOf(t[i] === "[" ? "]" : t[i], i + 1);
+    if (i < 0) return false;
+  }
+  return true;
+}
+const cached = new Map<string, Response>();
+/** Node has no Cache API: without this, src/ takes its "no cache" path. */
+function countCache(on: boolean) {
+  cached.clear();
+  const cache = {
+    match: async (k: Request) => { subrequests++; return cached.get(k.url)?.clone(); },
+    put: async (k: Request, r: Response) => { subrequests++; cached.set(k.url, r); },
+  };
+  (globalThis as { caches?: unknown }).caches = on ? { default: cache } : undefined;
+}
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   subrequests++;
   const req = new Request(input as RequestInfo, init);
@@ -384,7 +413,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const fault = rpcFault?.(rpc, m.method);
       if (fault === "unused") return { jsonrpc: "2.0", id: m.id, result: "0x" + "0".repeat(64) }; // authorizationState, from a node behind
       if (fault === "none") return { jsonrpc: "2.0", id: m.id, result: null };
-      if (typeof fault === "object") return { jsonrpc: "2.0", id: m.id, error: fault };
+      if (typeof fault === "object") {
+        await sleep(3); // two RPCs never fail in the same millisecond, which would tie their turn
+        return { jsonrpc: "2.0", id: m.id, error: fault };
+      }
       if (fault === "drop") dropped = true;
       try {
         return { jsonrpc: "2.0", id: m.id, result: await rpcResult(m.method, m.params ?? []) };
@@ -436,8 +468,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     cdpSettleOk++;
     return json({ success: true, transaction: cdpTx, network: "eip155:8453" });
   }
+  const hop = /\/hop\/(\d)$/.exec(url)?.[1];
+  if (hop) return new Response(null, { status: 302, headers: { location: hop === "1" ? DATA_URL : url.replace(/\d$/, String(+hop - 1)) } });
   if (url === DATA_URL) {
     dataFetches++;
+    onFal?.();
     await sleep(30); // keep every parallel call inside the tool at the same time
     return json({ items: [{ name: "a" }, { name: "b" }] });
   }
@@ -449,10 +484,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     falCalls++;
     onFal?.();
     await sleep(30);
-    return json({ images: [{ url: FAL_IMAGE, width: 1024, height: 768, content_type: "image/png" }], seed: 1 });
+    return json({ images: Array.from({ length: body?.num_images ?? 1 }, () => ({ url: FAL_IMAGE, width: 1024, height: 768, content_type: "image/png" })), seed: 1 });
   }
   if (url === FAL_IMAGE) return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "content-type": "image/png" } });
+  if (url === AGENT_URL) return json({ ok: true });
   if (url.startsWith("https://api.telegram.org/")) {
+    if (body?.parse_mode === "Markdown" && !closedMarkdown(String(body.text))) return json({ ok: false, error_code: 400, description: "Bad Request: can't parse entities" }, 400);
     pages.push(String(body?.text ?? ""));
     return json({ ok: true, result: { message_id: 1 } });
   }
@@ -520,6 +557,7 @@ const flushBackground = async () => {
 function reset(mode: SettleMode = "chain") {
   settleMode = mode;
   relayerTx = "mine";
+  relayerWei = 2n * 10n ** 15n;
   chain.delegated.clear();
   chain.blacklisted.clear();
   rpcBlocksBehindSec = 0n;
@@ -570,11 +608,11 @@ function signedPayloadSync(value: bigint): Record<string, any> {
   return p;
 }
 
-async function call(env: Env, name: string, args: Record<string, unknown>, payload: Record<string, unknown>, viaUseTool = false): Promise<Record<string, any>> {
+async function call(env: Env, name: string, args: Record<string, unknown>, payload: Record<string, unknown>, viaUseTool = false, sessionId = "", client = "test"): Promise<Record<string, any>> {
   const params = viaUseTool
     ? { name: "use_tool", arguments: { name, args }, _meta: { "x402/payment": payload } }
     : { name, arguments: args, _meta: { "x402/payment": payload } };
-  return (await dispatch({ jsonrpc: "2.0", id: 1, method: "tools/call", params }, env, false, ctx, "test", "", false, null, null, "127.0.0.1")) as Record<string, any>;
+  return (await dispatch({ jsonrpc: "2.0", id: 1, method: "tools/call", params }, env, false, ctx, client, sessionId, false, null, null, "127.0.0.1")) as Record<string, any>;
 }
 const QUERY_ARGS = { url: DATA_URL, query: "$.items[*].name" };
 const queryCall = (env: Env, payload: Record<string, unknown>, url = DATA_URL) => call(env, TOOL, { ...QUERY_ARGS, url }, payload);
@@ -1469,39 +1507,49 @@ console.log("H9. Odd calldata encodings (review 4)");
 
 console.log("S. Subrequests per invocation, worst cases, production polling (4 attempts)");
 {
-  await presign(IMAGE_PRICE, 15);
+  // Two paid calls that fetch a lot before settling: 4 images (fal.ai and 4
+  // downloads) and a JSON file behind 5 redirects. Through an MCP session, so
+  // that the Cache API is asked for its client, and from a client whose name
+  // breaks the Markdown of the page.
+  const FOUR = { ...IMAGE_ARGS, num_images: 4 };
+  const FOUR_PRICE = getToolPrice("image_generate", {}, FOUR).payPerCallMicro;
+  await presign(FOUR_PRICE, 65);
+  await presign(QUERY_PRICE, 55);
   await presign(500_000n, 1);
+  const images = (env: Env) => call(env, "image_generate", FOUR, signedPayloadSync(FOUR_PRICE), false, "session-1", "my_agent/1.0");
+  const farFile = (env: Env) => call(env, TOOL, { ...QUERY_ARGS, url: FAR_DATA_URL }, signedPayloadSync(QUERY_PRICE), false, "session-1", "my_agent/1.0");
   setChainPollDelaysForTest([0, 1, 1, 1]);
   const worst: Array<[string, number]> = [];
-  const measure = async (label: string, run: () => Promise<unknown>) => {
+  const count = async (run: () => Promise<unknown>) => {
+    countCache(true);
     subrequests = 0;
     await run();
     await flushBackground();
-    worst.push([label, subrequests]);
+    countCache(false);
+    return subrequests;
   };
+  const measure = async (label: string, run: () => Promise<unknown>) => void worst.push([label, await count(run)]);
   reset("unreachable");
   rpcLag = 1_000;
   let h = makeHarness();
-  await measure("image_generate: CDP settle down -> relayer, RPC lagging (unresolved, paged)", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  await measure("4 images: CDP settle down -> relayer, RPC lagging (unresolved, paged)", () => images(h.env));
   reset("unreachable");
   relayerTx = "stuck";
   h = makeHarness();
-  await measure("image_generate: CDP settle down -> relayer, tx not mined (withheld, paged)", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  await measure("4 images: CDP settle down -> relayer, tx not mined (withheld, paged)", () => images(h.env));
   reset("fail");
   h = makeHarness();
-  await measure("image_generate: CDP settle fails, nothing landed (withheld)", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  await measure("4 images: CDP settle fails, nothing landed (withheld)", () => images(h.env));
   reset();
   rpcLag = 1_000;
   h = makeHarness({ settler: "relayer" });
-  await measure("account_deposit: relayer, RPC lagging (unresolved, paged)", () => call(h.env, "account_deposit", {}, signedPayloadSync(500_000n)));
-  reset("unreachable");
-  h = makeHarness();
-  onFal = () => { rpcDown = true; onFal = null; }; // RPC fine at verification, then 503 for everything
-  await measure("image_generate: CDP settle down -> relayer, RPC answering 503", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
-  rpcDown = false;
+  await measure("account_deposit: relayer, RPC lagging (unresolved, paged)", () => call(h.env, "account_deposit", {}, signedPayloadSync(500_000n), false, "session-1"));
   reset();
   h = makeHarness();
-  await measure("image_generate: happy path via CDP", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  await measure("4 images: happy path via CDP", () => images(h.env));
+  reset();
+  h = makeHarness();
+  await measure("far file: happy path via CDP", () => farFile(h.env));
   // The same with a spare RPC, the first one rate-limiting from the start or
   // from the moment the tool runs.
   for (const when of ["from the start", "after verification"]) {
@@ -1510,7 +1558,7 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
     rpcLag = 1_000;
     limit();
     h = makeHarness({ spareRpc: true });
-    await measure(`image_generate: CDP down -> relayer, RPC lagging, first RPC limited ${when}`, () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+    await measure(`4 images: CDP down -> relayer, RPC lagging, first RPC limited ${when}`, () => images(h.env));
   }
   // RPCs that fail with a code we do not list.
   for (const failing of [1, 2]) {
@@ -1518,54 +1566,71 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
     rpcLag = 1_000;
     rpcFault = (rpc) => (rpc < failing ? { code: -32603, message: "Internal error" } : undefined);
     h = makeHarness({ spareRpc: true });
-    await measure(`image_generate: CDP down -> relayer, RPC lagging, ${failing} RPC(s) answering -32603`, () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+    await measure(`4 images: CDP down -> relayer, RPC lagging, ${failing} RPC(s) answering -32603`, () => images(h.env));
   }
-  // The two that serve logs limited once the tool runs, dRPC refusing the log
-  // range, and the relayer balance check on top.
-  resetRelayerBalanceThrottle();
-  reset("unreachable");
-  h = makeHarness({ spareRpc: true });
-  h.env.RELAYER_ADDRESS = "0x" + "9".repeat(40);
-  rpcLag = 1_000;
-  onFal = () => {
-    rpcFault = (rpc, m) => (rpc < 2 ? { code: -32005, message: "rate limit exceeded" } : m === "eth_getLogs" ? { code: 35, message: "ranges over 100 blocks are not supported on free plan" } : undefined);
-    onFal = null;
-  };
-  await measure("image_generate: CDP down -> relayer, only dRPC left after verification, RPC lagging", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
-  // The same, limited while the relayer transaction is being prepared: nonce,
-  // block and fees are asked at once, so each one meets the limited RPCs. Then
-  // also with dRPC refusing the priority fee.
-  for (const noPriorityFee of [false, true]) {
-    resetRelayerBalanceThrottle();
-    reset("unreachable");
-    h = makeHarness({ spareRpc: true });
-    h.env.RELAYER_ADDRESS = "0x" + "9".repeat(40);
-    rpcLag = 1_000;
-    let preparing = false;
-    rpcFault = (rpc, m) => {
-      if (m === "eth_fillTransaction") preparing = true;
-      else if (preparing && rpc < 2) return { code: -32005, message: "rate limit exceeded" };
-      else if (preparing && m === "eth_getLogs") return { code: 35, message: "ranges over 100 blocks are not supported on free plan" };
-      else if (preparing && noPriorityFee && m === "eth_maxPriorityFeePerGas") return { code: -32000, message: "not supported" };
-      return undefined;
-    };
-    await measure(`image_generate: CDP down -> relayer, only dRPC left while preparing the tx${noPriorityFee ? ", without priority fee" : ""}, RPC lagging`, () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
-    assert(preparing, "the limit started while the transaction was being prepared");
+  // The two that serve logs limited, and dRPC refusing the log range (and, in
+  // one round, the priority fee). When each limit starts decides the cost:
+  // reads asked at once each meet the limited RPCs. Counted in RPC requests
+  // since the tool ran. On top, the hourly check of the relayer balance, which
+  // finds it low and pages, and the alert agent.
+  const LIMIT = { code: -32005, message: "rate limit exceeded" };
+  const STARTS = Array.from({ length: 12 }, (_, i) => i + 1);
+  for (const [name, run] of [["4 images", images], ["far file", farFile]] as const) {
+    for (const priorityFee of [true, false]) {
+      let most = { n: 0, at: "" };
+      let wrong = "";
+      for (const [first, second] of STARTS.flatMap((k) => [[k, k], [k, k + 2]])) {
+        resetRelayerBalanceThrottle();
+        resetAgentState();
+        reset("unreachable");
+        h = makeHarness({ spareRpc: true });
+        Object.assign(h.env, { RELAYER_ADDRESS: "0x" + "9".repeat(40), ALERT_AGENT_FIRE_URL: AGENT_URL, ALERT_AGENT_FIRE_TOKEN: "test" });
+        relayerWei = 10n ** 15n;
+        rpcLag = 1_000;
+        let before = Infinity;
+        onFal = () => { before = rpcRequests.length; onFal = null; };
+        rpcFault = (rpc, m) => {
+          const asked = rpcRequests.length - before;
+          if ((rpc === 0 && asked >= first) || (rpc === 1 && asked >= second)) return LIMIT;
+          // PublicNode, about a transaction it has not seen.
+          if (rpc === 0 && /^eth_getTransaction(ByHash|Receipt)$/.test(m)) return { code: -32602, message: "Archive requests require a personal token" };
+          if (rpc === 2 && m === "eth_getLogs") return { code: 35, message: "ranges over 100 blocks are not supported on free plan" };
+          return rpc === 2 && !priorityFee && m === "eth_maxPriorityFeePerGas" ? { code: -32000, message: "not supported" } : undefined;
+        };
+        const n = await count(() => run(h.env));
+        if (n > most.n) most = { n, at: `${first} and ${second}` };
+        // Payment unresolved, settle_failed and low gas.
+        if (rawTxSent !== 1 || pages.length !== 3 || unresolvedPages().length !== 1) wrong += ` ${first}/${second}: sent ${rawTxSent}, pages ${pages.length};`;
+      }
+      const label = `${name}, only dRPC left${priorityFee ? "" : ", without priority fee"}`;
+      worst.push([`${label}, RPC lagging: worst with the limits starting at RPC requests ${most.at}`, most.n]);
+      assert(!wrong, `${label}, from any moment: sent once and the three pages go out`, wrong);
+    }
   }
   // PublicNode's 403 for a transaction it has not seen.
   reset("unreachable");
   relayerTx = "stuck";
   rpcFault = (rpc, m) => (rpc === 0 && /^eth_getTransaction(ByHash|Receipt)$/.test(m) ? { code: -32602, message: "Archive requests require a personal token" } : undefined);
   h = makeHarness({ spareRpc: true });
-  await measure("image_generate: CDP down -> relayer, tx not seen by the first RPC (-32602)", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  await measure("4 images: CDP down -> relayer, tx not seen by the first RPC (-32602)", () => images(h.env));
   reset("unreachable");
   h = makeHarness({ spareRpc: true });
   onFal = () => { rpcDown = true; onFal = null; };
-  await measure("image_generate: CDP down -> relayer, all three RPCs answering 503", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  await measure("4 images: CDP down -> relayer, all three RPCs answering 503", () => images(h.env));
+  rpcDown = false;
+  // Last: with no spare RPC, viem is still retrying the gas price a second after
+  // the call ends, and that request would be counted in the next case.
+  reset("unreachable");
+  h = makeHarness();
+  onFal = () => { rpcDown = true; onFal = null; }; // fine at verification, then 503 for everything
+  await measure("4 images: CDP settle down -> relayer, RPC answering 503", () => images(h.env));
   rpcDown = false;
   for (const [label, n] of worst) console.log(`       ${String(n).padStart(2)}  ${label}`);
+  // Trying the 225 pairs of moments up to 15 gives the same 48 (2026-12-23).
+  // RPCs that fail on and off can still go over 50: the transaction is sent by
+  // then, what may be lost are the pages.
   const max = Math.max(...worst.map(([, n]) => n));
-  assert(max <= 49, `worst case ${max} fetches, not more than the 49 of today (Workers Free allows 50 subrequests)`);
+  assert(max <= 48, `worst case ${max}: at least 2 left of the 50 of Workers Free`);
   setChainPollDelaysForTest([0, 5, 5]);
 }
 

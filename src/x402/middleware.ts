@@ -982,7 +982,7 @@ export async function settlePayment(
   const walletClient = createWalletClient({
     account,
     chain: base,
-    transport: baseTransport(env),
+    transport: baseTransport(env, { batch: true }),
   });
 
   const parts = splitSignature(signature);

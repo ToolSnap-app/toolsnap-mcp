@@ -194,6 +194,9 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
 
   // Kept across attempts: a later one may ask an RPC that has not seen the receipt.
   let oursMined = false;
+  // Same for the nonce: once spent it stays spent, so it is not asked again. An
+  // RPC that is behind would say "not used", and that reads as "not charged".
+  let spent = false;
   let latest: bigint | null = null;
   let last: PaidCheck = { status: "unresolved", reason: "not checked" };
   for (const delay of pollDelaysMs) {
@@ -213,13 +216,13 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
       }
 
       // 2. Is the nonce spent at all?
-      const used = await client.readContract({
+      spent ||= await client.readContract({
         address: USDC_ADDRESS,
         abi: AUTHORIZATION_STATE_ABI,
         functionName: "authorizationState",
         args: [from, nonce],
       });
-      if (!used) {
+      if (!spent) {
         last =
           req.txHash && !oursMined
             ? { status: "pending", reason: `transaction ${req.txHash} not mined yet` }

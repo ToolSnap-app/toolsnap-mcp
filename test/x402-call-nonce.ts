@@ -1292,7 +1292,7 @@ console.log("N2. Honest deposit, our tx mined, RPC lagging on receipts and logs"
   assert(!hasData(r) && meta(r)?.result_withheld === true && unresolvedPages().length === 1, "pay-per-call with a lagging RPC: withheld and paged (never delivered unpaid)");
 }
 
-console.log("N3. The RPCs disagree: the nonce already shows as spent, our transaction not yet");
+console.log("N3. The RPCs disagree: the nonce already shows as spent, our transaction not yet (or the reverse)");
 {
   const pay = async (what: "call" | "deposit", h: Harness, p?: Record<string, any>) => {
     p ??= await signedPayload(what === "call" ? IMAGE_PRICE : 500_000n);
@@ -1338,6 +1338,22 @@ console.log("N3. The RPCs disagree: the nonce already shows as spent, our transa
     else assert(!hasImage(r) && /You were not charged/.test(text(r)) && /not a direct transferWithAuthorization/.test(text(r)) && reads === unseen + 1 && unresolvedPages().length === 0, `${label}: unpaid for good, nobody paged`, `${reads} reads; ${text(r).slice(0, 250)}`);
   }
   chain.txs.delete(CDP_PENDING);
+
+  // We have no hash (CDP answered 502; someone else sent the deposit's
+  // transfer). The nonce shows as spent, and then a node behind says it is not.
+  for (const what of ["call", "deposit"] as const) {
+    reset("cdp_502_after_submit");
+    const p = await signedPayload(what === "call" ? IMAGE_PRICE : 500_000n);
+    if (what === "deposit") onRelayerPrepare = () => { mineTwa(txHashOf(`other:${p.payload.authorization.nonce}`), authOf(p)); onRelayerPrepare = null; };
+    rpcLag = 1_000;
+    let behind = false;
+    rpcFault = (_rpc, m) => {
+      behind ||= m === "eth_getLogs";
+      return behind && m === "eth_call" ? "unused" : undefined;
+    };
+    const out = await pay(what, harness(what), p);
+    assert(rawTxSent === 0 && !!out.tx && inDoubt(what, out), `${what}: a nonce seen as spent stays spent: in doubt and paged, never "not charged"`, `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+  }
 }
 
 console.log("H2. Every deposit with a transaction sent and no credit pages someone");
@@ -1680,11 +1696,11 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
   await measure("4 images: CDP settle down -> relayer, RPC answering 503", () => images(h.env));
   rpcDown = false;
   for (const [label, n] of worst) console.log(`       ${String(n).padStart(2)}  ${label}`);
-  // Trying the 225 pairs of moments up to 15 gives the same 48 (2026-12-23).
+  // Trying the 225 pairs of moments up to 15 gives the same 45 (2026-12-24).
   // RPCs that fail on and off can still go over 50: the transaction is sent by
   // then, what may be lost are the pages.
   const max = Math.max(...worst.map(([, n]) => n));
-  assert(max <= 48, `worst case ${max}: at least 2 left of the 50 of Workers Free`);
+  assert(max <= 45, `worst case ${max}: at least 5 left of the 50 of Workers Free`);
   setChainPollDelaysForTest([0, 5, 5]);
 }
 

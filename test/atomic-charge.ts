@@ -723,8 +723,9 @@ console.log("\none signature, one nonce");
 {
   const d1 = makeSqliteD1();
   fund(d1, WALLET, 100);
-  // Ends in 0: without that character it recovers the same signer.
-  const nonce = `0x${"ab".repeat(31)}c0` as const;
+  // Starts and ends in 0: without one of them (the first since viem 2.58, the
+  // final before) it recovers the same signer.
+  const nonce = `0x0a${"ab".repeat(30)}c0` as const;
   const message = { address: wallet.address, tool: "t", maxAmount: 10n, nonce, validBefore: BigInt(Math.floor(Date.now() / 1000) + 300) };
   const signature = await wallet.signTypedData({
     domain: { name: "ToolSnap Prepaid", version: "1", chainId: 8453 },
@@ -738,8 +739,8 @@ console.log("\none signature, one nonce");
     const r = await debitBalance(d1.db, v.payer!, 10n, v.nonce!, "t");
     return r.ok ? "charged" : r.reason!;
   };
-  const got = [await spend(nonce), await spend(nonce.slice(0, -1)), await spend(`${nonce} `), await spend(nonce.toUpperCase().replace("0X", "0x")), await spend(nonce)];
-  assert(got[0] === "charged" && /Invalid nonce/.test(got[1]) && /Invalid nonce/.test(got[2]) && got[3] === "replay" && got[4] === "replay" && account(d1, WALLET).balance_micro === 90, "written in five ways, it charges once", got);
+  const got = [await spend(nonce), await spend(nonce.slice(0, -1)), await spend(`0x${nonce.slice(3)}`), await spend(`${nonce} `), await spend(nonce.toUpperCase().replace("0X", "0x")), await spend(nonce)];
+  assert(got[0] === "charged" && got.slice(1, 4).every((r) => /Invalid nonce/.test(r)) && got[4] === "replay" && got[5] === "replay" && account(d1, WALLET).balance_micro === 90, "written in six ways, it charges once", got);
 }
 
 // --- random run ----------------------------------------------------------------

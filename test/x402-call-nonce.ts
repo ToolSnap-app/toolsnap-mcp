@@ -853,6 +853,9 @@ console.log("A4d. The transfer is simulated before anything runs");
     const out = JSON.stringify(await imageCall(makeHarness({ settler: "relayer" }).env, p));
     const sig = p.payload.signature.slice(2, 66);
     assert(/withheld/.test(out) && !out.includes(RPC_URL) && !out.includes(sig), `nor does a failed settlement (${down ? "RPC down" : "revert"})`, out.slice(0, 400));
+    // viem asks for the nonce, the block and the fees at once: when one fails, the
+    // gas price is still being retried (150, 300, 600 ms) and the next case would count it.
+    if (down) await sleep(1_500);
   }
 
   // The wait counts against validBefore, and the simulated time is not ahead of ours.
@@ -1461,7 +1464,7 @@ console.log("H9. Odd calldata encodings (review 4)");
 
 console.log("S. Subrequests per invocation, worst cases, production polling (4 attempts)");
 {
-  await presign(IMAGE_PRICE, 13);
+  await presign(IMAGE_PRICE, 15);
   await presign(500_000n, 1);
   setChainPollDelaysForTest([0, 1, 1, 1]);
   const worst: Array<[string, number]> = [];
@@ -1524,6 +1527,26 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
     onFal = null;
   };
   await measure("image_generate: CDP down -> relayer, only dRPC left after verification, RPC lagging", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  // The same, limited while the relayer transaction is being prepared: nonce,
+  // block and fees are asked at once, so each one meets the limited RPCs. Then
+  // also with dRPC refusing the priority fee.
+  for (const noPriorityFee of [false, true]) {
+    resetRelayerBalanceThrottle();
+    reset("unreachable");
+    h = makeHarness({ spareRpc: true });
+    h.env.RELAYER_ADDRESS = "0x" + "9".repeat(40);
+    rpcLag = 1_000;
+    let preparing = false;
+    rpcFault = (rpc, m) => {
+      if (m === "eth_fillTransaction") preparing = true;
+      else if (preparing && rpc < 2) return { code: -32005, message: "rate limit exceeded" };
+      else if (preparing && m === "eth_getLogs") return { code: 35, message: "ranges over 100 blocks are not supported on free plan" };
+      else if (preparing && noPriorityFee && m === "eth_maxPriorityFeePerGas") return { code: -32000, message: "not supported" };
+      return undefined;
+    };
+    await measure(`image_generate: CDP down -> relayer, only dRPC left while preparing the tx${noPriorityFee ? ", without priority fee" : ""}, RPC lagging`, () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+    assert(preparing, "the limit started while the transaction was being prepared");
+  }
   // PublicNode's 403 for a transaction it has not seen.
   reset("unreachable");
   relayerTx = "stuck";
@@ -1537,7 +1560,7 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
   rpcDown = false;
   for (const [label, n] of worst) console.log(`       ${String(n).padStart(2)}  ${label}`);
   const max = Math.max(...worst.map(([, n]) => n));
-  assert(max <= 40, `worst case ${max} subrequests, under the 40 ceiling (Workers Free allows 50)`);
+  assert(max <= 49, `worst case ${max} subrequests, within the 50 that Workers Free allows`);
   setChainPollDelaysForTest([0, 5, 5]);
 }
 

@@ -45,9 +45,10 @@ export const PRICE_MICRO_USDC = 20_000n;
 export const PRICE_MICRO_USDC_STR = "20000";
 
 /**
- * An authorization nonce, exactly bytes32. viem hashes one that lacks its last
- * character as if it ended in 0, so the same signature would be valid under two
- * spellings: one nonce on-chain, two rows in x402_call_nonces.
+ * An authorization nonce, exactly bytes32. viem hashes one that lacks a
+ * character as if it started with 0 (before 2.58, as if it ended in 0), so the
+ * same signature would be valid under two spellings: one nonce on-chain, two
+ * rows in x402_call_nonces.
  */
 const BYTES32 = /^0x[0-9a-f]{64}$/i;
 

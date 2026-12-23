@@ -154,9 +154,14 @@ console.log("U. isWhitelistedPayer refuses what it used to accept");
   const badNonce = await signed();
   badNonce.payload.authorization.nonce = "0x1234";
   assert((await isWhitelistedPayer(badNonce, wl, PAY_TO)) === null, "malformed nonce: refused");
-  const cutNonce = await signed({ nonce: `0x${"ab".repeat(31)}a0` });
-  cutNonce.payload.authorization.nonce = cutNonce.payload.authorization.nonce.slice(0, -1); // the signature still matches
-  assert((await isWhitelistedPayer(cutNonce, wl, PAY_TO)) === null, "nonce without its final 0: refused");
+  // viem pads a short nonce with a 0, in front since 2.58 and at the end before:
+  // without that 0 the signature still matches.
+  const nonce = `0x0a${"ab".repeat(30)}a0`;
+  for (const [cut, which] of [[`0x${nonce.slice(3)}`, "first"], [nonce.slice(0, -1), "final"]]) {
+    const cutNonce = await signed({ nonce });
+    cutNonce.payload.authorization.nonce = cut;
+    assert((await isWhitelistedPayer(cutNonce, wl, PAY_TO)) === null, `nonce without its ${which} 0: refused`);
+  }
   const good = await signed();
   const ok = await isWhitelistedPayer(good, wl.map((a) => a.toUpperCase().replace("0X", "0x")), PAY_TO.toLowerCase());
   assert(ok?.payer === owner.address.toLowerCase() && ok?.nonce === String(good.payload.authorization.nonce).toLowerCase(), "fresh, to us, signed by the listed wallet: accepted (case-insensitive), with its nonce");

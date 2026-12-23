@@ -17,4 +17,4 @@ toolsnap-logo.png
 toolsnap-logo.svg
 
 # Resultado de scripts/prueba-dinero-real.mjs (direcciones y transacciones, sin claves)
-scripts/prueba-dinero-real.resultado.json
+scripts/prueba-dinero-real*.resultado.json

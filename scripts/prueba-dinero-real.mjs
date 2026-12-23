@@ -31,9 +31,6 @@ const PRECIO = 15_000n;
 const RFC = "https://www.rfc-editor.org/rfc/rfc2324.txt";
 const REGISTRO = process.env.PRUEBA_REGISTRO ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "prueba-dinero-real.resultado.json");
 
-/** Motivo para no pagar ahora, o null. Lo quita quien compruebe que ya no pasa. */
-const PAUSA = "El RPC público de Base está limitando a producción (23-12-2026): un depósito podría cobrarse y quedar sin abonar.";
-
 const cartera = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? "";
 const ensayo = process.argv.includes("--ensayo");
 
@@ -141,7 +138,6 @@ const json = (t) => {
 
 async function main() {
   if (!/^0x[0-9a-fA-F]{40}$/.test(cartera)) throw new Parar("Falta la dirección pública de la cartera (0x y 40 cifras). Nunca la clave.");
-  if (PAUSA && !ensayo) throw new Parar(`Prueba en pausa. ${PAUSA} No se ha pagado nada.`);
   if (!ensayo && existsSync(REGISTRO) && JSON.parse(readFileSync(REGISTRO, "utf8")).deposito_intentado) {
     throw new Parar(`Esta prueba ya firmó un depósito. No deposito dos veces. El resultado está en ${REGISTRO}`);
   }

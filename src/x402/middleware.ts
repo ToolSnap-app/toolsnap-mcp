@@ -550,7 +550,7 @@ function transferCall(authorization: Eip3009Authorization, { v, r, s }: { v: 27 
  * What went wrong in an RPC call, short enough for a client: viem's full
  * message carries the RPC URL and the whole calldata, signature included.
  */
-function rpcErrorText(err: unknown): string {
+export function rpcErrorText(err: unknown): string {
   const text = err instanceof BaseError ? err.details || err.shortMessage : err instanceof Error ? err.message : String(err);
   return text.slice(0, 200);
 }

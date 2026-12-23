@@ -159,6 +159,7 @@ async function twaRevert(input: Hex, time: bigint, gas = 30_000_000n): Promise<s
   if (spent(from, nonce)) return "FiatTokenV2: authorization is used or canceled";
   const code = chain.delegated.get(from.toLowerCase());
   if (code) return code === "accepts" || (code !== "rejects" && gas > 5_000_000n) ? null : "FiatTokenV2: invalid signature";
+  if (gas < 100_000n) return "out of gas"; // about what a regular account needs on Base
   const bad = ecrecoverError(v, s);
   if (bad) return bad;
   const signer = await recoverTypedDataAddress({
@@ -812,6 +813,18 @@ console.log("A4d. The transfer is simulated before anything runs");
   rpcDown = true;
   const down = JSON.stringify(await queryCall(h.env, await signedPayload(QUERY_PRICE)));
   assert(/RPC error/.test(down) && !down.includes(RPC_URL) && !down.includes("0xe3ee160e"), "an RPC failure does not leak the RPC URL or the calldata", down.slice(0, 300));
+
+  for (const down of [true, false]) {
+    // Past the check, settlement fails: the RPC goes down, or USDC reverts.
+    reset();
+    onFal = () => { rpcDown = down; };
+    const account = newAccount();
+    if (!down) onFal = () => void chain.delegated.set(account.address.toLowerCase(), "rejects");
+    const p = await signedPayload(IMAGE_PRICE, account);
+    const out = JSON.stringify(await imageCall(makeHarness({ settler: "relayer" }).env, p));
+    const sig = p.payload.signature.slice(2, 66);
+    assert(/withheld/.test(out) && !out.includes(RPC_URL) && !out.includes(sig), `nor does a failed settlement (${down ? "RPC down" : "revert"})`, out.slice(0, 400));
+  }
 
   // The wait counts against validBefore, and the simulated time is not ahead of ours.
   reset();

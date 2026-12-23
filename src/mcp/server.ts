@@ -17,6 +17,7 @@ import {
   buildPaymentRequiredResponse,
   verifyPayment,
   settlePayment,
+  rpcErrorText,
   recordSettledNonce,
   isWhitelistedPayer,
   estimateCogsUsdc,
@@ -302,7 +303,7 @@ async function handleAccountDeposit(
     try {
       settlement = await settlePayment(auth, v.signature!, env);
     } catch (err) {
-      settleErr = err instanceof Error ? err.message : String(err);
+      settleErr = rpcErrorText(err);
     }
     // A16 — the relayer just paid gas: check it is still above Unai's floor.
     if (settlement) ctx.waitUntil(maybeCheckRelayerBalance(env));
@@ -1743,7 +1744,7 @@ export async function dispatch(
             // Keep the "cdp verify unavailable" note when the relayer settled.
             if (cdpRequest) settleDetail = s.detail;
           } catch (err) {
-            settleErr = err instanceof Error ? err.message : String(err);
+            settleErr = rpcErrorText(err);
           }
 
           let paidTx: string | null = null;

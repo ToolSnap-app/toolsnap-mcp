@@ -64,6 +64,7 @@ const toc = [
   <DocSection title="Bring your own storage" id="byo-storage" num="4">
     <p>If your data is sensitive enough that "we don't keep it" isn't reassurance enough on its own, don't send it to us at all. Generate a short-lived, read-only presigned URL from storage you already control (S3, R2, GCS, Azure Blob) and hand that to the tool instead of a public link.</p>
     <p>The file never reposes on ToolSnap. Access control stays entirely with you: you set the expiry, you can revoke it, and our logs (see above) never even record which bucket it came from. We only see bytes in transit, for the one request, then nothing.</p>
+    <p>If the file is on your machine, you don't need a URL at all: run the <a href="/docs#local">local companion</a> with <code class="inline">--offline</code>. It has only local tools and makes no network connection.</p>
     <Callout variant="tip" label="A minute of setup, an afternoon of peace of mind">
       <code class="inline">aws s3 presign s3://your-bucket/data.csv --expires-in 300</code> gives you a URL valid for 5 minutes. Pass that to csv_query (or csv_query_xl for anything over 5&nbsp;MB) instead of making the object public.
     </Callout>

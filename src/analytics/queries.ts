@@ -837,7 +837,7 @@ async function computeDashboardData(
         .all<{ type: string; c30: number; c7: number; c1: number }>(),
 
       // Fase 24.7 — cash purchases split by rail. Replays (Polar webhook
-      // redelivery, guarded by polar_orders PK — see index.ts) log
+      // redelivery, guarded by polar_orders PK — see fiat/order-paid.ts) log
       // revenue_usdc = 0 with detail starting "replay", excluded here so a
       // retried delivery doesn't inflate the purchase count.
       db

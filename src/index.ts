@@ -1,8 +1,9 @@
 import { handleMcpRequest } from "./mcp/server.js";
 import { tools, listTools } from "./tools/index.js";
-import { aiToolsEnabled, AI_TOOL_NAMES, aiJudge, resolveAiText, AI_SKILL_PRIVACY } from "./ai/config.js";
+import { aiToolsEnabled, AI_TOOL_NAMES, aiJudge, resolveAiText, AI_SKILL_LOCAL, AI_SKILL_PRIVACY } from "./ai/config.js";
 
 import { requiresPayment, getToolPrice, firstCallFreeEligible, DYNAMIC_PRICERS } from "./x402/middleware.js";
+import { MAX_CHARGE_META_KEY } from "./x402/max-charge.js";
 import { pricingData } from "./tools/pricing.js";
 import { getDashboardData } from "./analytics/queries.js";
 import { PANEL_HTML } from "./analytics/panel.js";
@@ -13,15 +14,18 @@ import { recordCronOk, recordCronError } from "./alerts/cron-status.js";
 import { sendTelegram } from "./alerts/telegram.js";
 import { page, handleAgentVerdict } from "./alerts/agent.js";
 import { checkDeployWatch } from "./alerts/deploy-watch.js";
-import { looksLikeApiKey, issueKey, revokeKey, accountExists, accountAddress, verifyApiKey, touchKey } from "./fiat/keys.js";
-import { debitBalance, refundDebit, getBalanceMicro, microToUsdc, usdcToMicro } from "./x402/prepaid.js";
+import { looksLikeApiKey, issueKey, revokeKey } from "./fiat/keys.js";
 import { handleCmsAuthStart, handleCmsAuthCallback } from "./cms-auth.js";
-import { verifyPolarSignature, debugPolarSignature, getOrCreateAccountByEmail, creditOrder } from "./fiat/polar.js";
+import { verifyPolarSignature, debugPolarSignature, getOrCreateAccountByEmail } from "./fiat/polar.js";
+import { answerPaidOrder } from "./fiat/order-paid.js";
 import { writeEvent } from "./analytics/logger.js";
 import { handleRestTool } from "./rest-tools.js";
-import { handleX402HttpTool, X402_EXPOSE_HEADERS } from "./x402/http-door.js";
+import { CORS_HEADERS, withCors, jsonResponse } from "./http.js";
+import { handleFileUpload } from "./upload.js";
+import { handleX402HttpTool } from "./x402/http-door.js";
 import { buildWellKnownX402, buildOpenApi, HTTP_TOOL_PREFIX } from "./x402/discovery.js";
-import { isD1Unavailable, d1UnavailableResponse, d1UnavailableRpc } from "./d1-errors.js";
+import { chargeReport, isD1Unavailable, d1UnavailableResponse, d1UnavailableRpc } from "./d1-errors.js";
+import { retryPendingRefunds } from "./x402/pending-refunds.js";
 import { looksLikeOAuthToken, verifyOAuthToken, touchOAuthToken } from "./oauth/tokens.js";
 import { runXPublisher } from "./x-agent/publisher.js";
 import { handleTelegramUpdate, type TelegramUpdate } from "./x-agent/telegram-approval.js";
@@ -241,251 +245,6 @@ export interface Env {
   GITHUB_CLIENT_SECRET?: string;
 }
 
-const CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers":
-    "Content-Type, Authorization, X-Api-Key, Mcp-Session-Id, Mcp-Protocol-Version, X-Admin-Key, X-ToolSnap-Internal, PAYMENT-SIGNATURE, X-PAYMENT",
-  // The server assigns/echoes Mcp-Session-Id on MCP responses (see POST /mcp
-  // below) — browser-based clients need it exposed to read the header. The
-  // x402 HTTP door (/x402/tools/*) answers in PAYMENT-REQUIRED/-RESPONSE.
-  "Access-Control-Expose-Headers": `Mcp-Session-Id, ${X402_EXPOSE_HEADERS}`,
-};
-
-function withCors(response: Response): Response {
-  const newHeaders = new Headers(response.headers);
-  for (const [key, value] of Object.entries(CORS_HEADERS)) {
-    newHeaders.set(key, value);
-  }
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: newHeaders,
-  });
-}
-
-function jsonResponse(data: unknown, status = 200): Response {
-  return withCors(
-    new Response(JSON.stringify(data, null, 2), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    })
-  );
-}
-
-// ---------------------------------------------------------------------------
-// POST /upload — out-of-band file upload (generalized from the original
-// image-only endpoint). See the route handler above for the rationale.
-// ---------------------------------------------------------------------------
-
-export const UPLOAD_ALLOWED_TYPES: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/jpg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "text/csv": "csv",
-  "application/json": "json",
-  "application/pdf": "pdf",
-  "text/html": "html",
-  "text/plain": "txt",
-  "text/markdown": "md",
-  "application/xml": "xml",
-  "text/xml": "xml",
-};
-
-export const FREE_UPLOAD_MAX_BYTES = 25 * 1024 * 1024; // 25 MB — anonymous, no auth
-export const PAID_UPLOAD_MAX_BYTES = 100 * 1024 * 1024; // 100 MB — requires API key + debit
-const PAID_UPLOAD_PRICE_USDC = "0.02";
-
-export async function handleFileUpload(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  // Same internal-traffic marking as the MCP path — keeps our own e2e/test
-  // uploads out of the public analytics numbers.
-  const internalHeader = request.headers.get("x-toolsnap-internal");
-  const isInternal = Boolean(env.TOOLSNAP_INTERNAL_TOKEN && internalHeader === env.TOOLSNAP_INTERNAL_TOKEN);
-  const clientUA = request.headers.get("user-agent") ?? "";
-
-  const contentType = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  const ext = UPLOAD_ALLOWED_TYPES[contentType];
-  if (!ext) {
-    return jsonResponse(
-      { error: `Unsupported content-type "${contentType}". Allowed: ${Object.keys(UPLOAD_ALLOWED_TYPES).join(", ")}` },
-      415
-    );
-  }
-
-  const declaredLength = Number(request.headers.get("content-length") ?? "");
-  if (!Number.isFinite(declaredLength) || declaredLength <= 0) {
-    return jsonResponse({ error: "Content-Length header is required and must be a positive integer." }, 411);
-  }
-  if (declaredLength > PAID_UPLOAD_MAX_BYTES) {
-    return jsonResponse({ error: `File too large: ${declaredLength} bytes (max ${PAID_UPLOAD_MAX_BYTES}, the paid tier's ceiling).` }, 413);
-  }
-
-  const key = `uploads/${Date.now()}-${Math.random().toString(36).slice(2, 9)}.${ext}`;
-  const workerBase = new URL(request.url).origin;
-  const expires = "≤24h (auto-delete)";
-
-  // ---- Free tier: anonymous, <= FREE_UPLOAD_MAX_BYTES, buffered. ----------
-  if (declaredLength <= FREE_UPLOAD_MAX_BYTES) {
-    const bytes = await request.arrayBuffer();
-    if (bytes.byteLength > FREE_UPLOAD_MAX_BYTES) {
-      return jsonResponse({ error: `File too large: ${bytes.byteLength} bytes (max ${FREE_UPLOAD_MAX_BYTES} free — present an API key for up to ${PAID_UPLOAD_MAX_BYTES}).` }, 413);
-    }
-    await env.SCREENSHOTS_BUCKET.put(key, bytes, { httpMetadata: { contentType } });
-    writeEvent(
-      env,
-      {
-        toolName: "upload_endpoint",
-        paymentType: "free_tool",
-        payer: "anon",
-        revenueUsdc: 0,
-        latencyMs: 0,
-        detail: `free upload ${bytes.byteLength}B ${contentType}`,
-        client: clientUA,
-        internal: isInternal,
-      },
-      ctx
-    );
-    return jsonResponse({
-      url: `${workerBase}/files/${key}`,
-      key,
-      content_type: contentType,
-      file_size_bytes: bytes.byteLength,
-      tier: "free",
-      expires,
-    });
-  }
-
-  // ---- Paid tier: 25-100 MB, requires a fiat API key, streamed to R2. -----
-  const authHeader = request.headers.get("authorization") ?? "";
-  const bearerKey = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : authHeader.trim();
-  const rawApiKey = request.headers.get("x-api-key") ?? bearerKey;
-
-  if (!looksLikeApiKey(rawApiKey)) {
-    return jsonResponse(
-      {
-        error: `Files over ${FREE_UPLOAD_MAX_BYTES} bytes require an API key (up to ${PAID_UPLOAD_MAX_BYTES}, $${PAID_UPLOAD_PRICE_USDC}/upload).`,
-        error_code: "api_key_required",
-        get_credits: "https://mcp.toolsnap.app/checkout",
-        alternative: "Host the file yourself and pass its URL to the tool instead — no upload needed.",
-      },
-      402
-    );
-  }
-
-  const account = await verifyApiKey(env.PREPAID_DB, rawApiKey);
-  if (!account) {
-    // Same event the MCP dispatcher writes for a bad key — a probing pattern
-    // should be as visible from this endpoint as from tools/call.
-    writeEvent(
-      env,
-      {
-        toolName: "upload_endpoint",
-        paymentType: "api_key_rejected",
-        payer: "anon",
-        revenueUsdc: 0,
-        latencyMs: 0,
-        detail: "invalid_or_revoked_key",
-        client: clientUA,
-        internal: isInternal,
-      },
-      ctx
-    );
-    return jsonResponse({ error: "Invalid or revoked API key.", error_code: "invalid_api_key" }, 401);
-  }
-
-  // Same payer label the MCP fiat rail uses (`key:{keyId}`, server.ts) — one
-  // identity per payer in the panel, and no account id in analytics rows.
-  const payerLabel = `key:${account.keyId}`;
-  const addr = accountAddress(account.accountId);
-  const priceMicro = usdcToMicro(PAID_UPLOAD_PRICE_USDC);
-  const nonce = crypto.randomUUID();
-  const debit = await debitBalance(env.PREPAID_DB, addr, priceMicro, nonce, "upload_endpoint");
-  if (!debit.ok) {
-    const bal = await getBalanceMicro(env.PREPAID_DB, addr);
-    writeEvent(
-      env,
-      {
-        toolName: "upload_endpoint",
-        paymentType: "api_key_insufficient",
-        payer: payerLabel,
-        revenueUsdc: 0,
-        latencyMs: 0,
-        detail: `have ${microToUsdc(bal)} USDC, need ${PAID_UPLOAD_PRICE_USDC}`,
-        client: clientUA,
-        internal: isInternal,
-      },
-      ctx
-    );
-    return jsonResponse(
-      {
-        error: `Insufficient balance: have $${microToUsdc(bal)}, need $${PAID_UPLOAD_PRICE_USDC}.`,
-        error_code: "insufficient_balance",
-        top_up: `https://mcp.toolsnap.app/checkout?account=${account.accountId}`,
-      },
-      402
-    );
-  }
-  ctx.waitUntil(touchKey(env.PREPAID_DB, account.keyId));
-
-  if (!request.body) {
-    await refundDebit(env.PREPAID_DB, addr, priceMicro, "upload_endpoint", nonce);
-    return jsonResponse({ error: "Request had no body." }, 400);
-  }
-
-  try {
-    // Streamed straight to R2 — never buffered whole in Worker memory, which
-    // is what makes the 100 MB paid ceiling safe (the free tier's 25 MB is
-    // small enough to buffer, matching the original image-only endpoint).
-    await env.SCREENSHOTS_BUCKET.put(key, request.body, {
-      httpMetadata: { contentType },
-    });
-  } catch (err) {
-    await refundDebit(env.PREPAID_DB, addr, priceMicro, "upload_endpoint", nonce);
-    writeEvent(
-      env,
-      {
-        toolName: "upload_endpoint",
-        paymentType: "tool_error",
-        payer: payerLabel,
-        revenueUsdc: 0,
-        latencyMs: 0,
-        detail: err instanceof Error ? err.message : String(err),
-        client: clientUA,
-        internal: isInternal,
-      },
-      ctx
-    );
-    return jsonResponse({ error: `Upload failed: ${err instanceof Error ? err.message : String(err)}` }, 500);
-  }
-
-  writeEvent(
-    env,
-    {
-      toolName: "upload_endpoint",
-      paymentType: "api_key",
-      payer: payerLabel,
-      revenueUsdc: Number(PAID_UPLOAD_PRICE_USDC),
-      latencyMs: 0,
-      detail: `paid upload ${declaredLength}B ${contentType}`,
-      client: clientUA,
-      internal: isInternal,
-    },
-    ctx
-  );
-
-  return jsonResponse({
-    url: `${workerBase}/files/${key}`,
-    key,
-    content_type: contentType,
-    file_size_bytes: declaredLength,
-    tier: "paid",
-    price_usdc: PAID_UPLOAD_PRICE_USDC,
-    expires,
-  });
-}
-
 function buildSkillMd(env: Env): string {
   const full = listTools("full", env);
   const paid = full.filter(({ name }) => requiresPayment(name));
@@ -504,8 +263,8 @@ function buildSkillMd(env: Env): string {
 
   return `---
 name: toolsnap
-description: Deterministic web/data extraction via the ToolSnap MCP server — exact parsing instead of LLM summarization, at near-zero context cost. Reach for it before fetching any URL, PDF, CSV/JSON, feed, or sitemap into context, or whenever a task needs scraping, search, or structured data extraction. Trigger for: web scraping, page-to-clean-text, PDF/CSV/JSON queries, SEO metadata, link/sitemap audits, or any mention of "toolsnap".
-version: 1.3.0
+description: Deterministic web/data extraction via the ToolSnap MCP server — exact parsing instead of LLM summarization, at near-zero context cost. Reach for it before fetching any URL, PDF, CSV/JSON, feed, or sitemap into context, or whenever a task needs scraping, search, or structured data extraction. Trigger for: web scraping, page-to-clean-text, PDF/CSV/JSON queries, SEO metadata, link/sitemap audits, large local PDFs/CSVs/documents (through the local companion), or any mention of "toolsnap".
+version: 1.4.0
 license: MIT
 ---
 
@@ -555,17 +314,42 @@ in the loop, reproducible, zero added inference cost.
 
 ## Local files (no URL?)
 
-Never paste a large local file inline (\`csv\`/\`json\`/\`data\` args) — the bytes are tokens
-you already generated, so that spends your context BEFORE the tool even runs. If you have
-shell access, upload out-of-band instead and pass the returned URL:
+Never paste a large local file inline (\`csv\`/\`json\`/\`data\` args): the bytes are tokens
+you already generated, so that spends your context BEFORE the tool even runs.
+
+**Best: the local companion.** \`toolsnap\` on npm is an MCP server over stdio (Node.js 20 or
+later) that reads files on the user's machine and forwards every other tool to this server.
+It takes the place of the URL above: one connector, not two. It runs on the user's machine,
+so ask before adding it, and remove an existing \`toolsnap\` entry first.
+
+\`\`\`
+claude mcp add toolsnap -- npx -y toolsnap
+\`\`\`
+
+Any other client: command \`npx\`, args \`-y toolsnap --root <folder>\` (one \`--root\` per folder
+it may read), transport stdio. Then pass \`path\` instead of \`url\`:
+
+- \`pdf_text_extract\`, \`csv_query\`, \`json_query\`, \`html_to_markdown\` and \`html_table_extract\`
+  run on that machine, and the file is not uploaded.
+- For a long document or a folder: \`doc_outline\`, then \`doc_search\`, then \`doc_read\`.
+- \`output_path\` writes a long result to a file instead of your context.
+
+Two modes. **Online** (the default): local tools plus this server's. An agent that reads local
+files and can also ask the server to fetch a URL can put what it read into that URL.
+**\`--offline\`**: only the local tools, with no network connection of any kind. Use it for
+sensitive data.${aiToolsEnabled(env) ? AI_SKILL_LOCAL : ""} Full reference:
+https://github.com/ToolSnap-app/toolsnap-mcp/blob/main/local/README.md
+
+**No Node.js, or no way to add a local server?** With shell access, upload the file out-of-band
+and pass the returned URL:
 
 \`\`\`
 curl -X POST -H "Content-Type: text/csv" --data-binary @data.csv https://mcp.toolsnap.app/upload
 \`\`\`
 
-→ \`{ "url": "https://mcp.toolsnap.app/files/..." }\` — pass that \`url\` to \`csv_query\`,
+→ \`{ "url": "https://mcp.toolsnap.app/files/..." }\`: pass that \`url\` to \`csv_query\`,
 \`json_query\`, \`pdf_text_extract\`, or \`html_to_markdown\`. Free ≤25 MB; 25–100 MB costs
-$0.02 with an API key (\`Authorization: Bearer sk_...\`). Auto-deletes ≤24h either way — this
+$0.02 with an API key (\`Authorization: Bearer sk_...\`). Auto-deletes ≤24h either way. This
 is the ONLY path that touches storage.
 
 No shell, or a small file and maximum privacy matter more than context? Inline args
@@ -607,15 +391,19 @@ const handler = {
     } catch (err) {
       if (!isD1Unavailable(err)) throw err;
       console.warn("D1 unavailable:", err instanceof Error ? err.message : String(err));
-      if (new URL(request.url).pathname.startsWith("/mcp")) {
+      const { pathname } = new URL(request.url);
+      if (pathname.startsWith("/mcp")) {
+        // handleMcpRequest answers its own D1 errors: this one came before it
+        // (the OAuth token lookup), so nothing can have been charged.
         return withCors(
-          new Response(JSON.stringify(d1UnavailableRpc(null)), {
+          new Response(JSON.stringify(d1UnavailableRpc(null, new Date(), { charged: false })), {
             status: 200,
             headers: { "Content-Type": "application/json", "Retry-After": d1UnavailableResponse().headers.get("Retry-After")! },
           })
         );
       }
-      return withCors(d1UnavailableResponse());
+      // A paid upload fails here before its debit, or in it (which says so).
+      return withCors(d1UnavailableResponse({}, new Date(), chargeReport(err) ?? (pathname === "/upload" ? { charged: false } : null)));
     }
   },
   async fetchInner(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -809,6 +597,7 @@ const handler = {
             checkout: "/checkout",
             method: "Card via Polar, no crypto — returns an API key",
             usage: "Authorization: Bearer <key> header, or /mcp/<key> URL for clients without custom headers",
+            max_charge_meta_key: MAX_CHARGE_META_KEY,
             non_refundable: true,
           },
         },
@@ -1055,7 +844,7 @@ const handler = {
 
     // POST /webhooks/polar — the SOLE source of crediting for the fiat rail.
     // Verifies the Standard Webhooks signature, then idempotently credits
-    // order.paid events (polar_orders PK on order_id guards against replay).
+    // order.paid events (fiat/order-paid.ts).
     if (method === "POST" && url.pathname === "/webhooks/polar") {
       const rawBody = await request.text();
       const verified = await verifyPolarSignature(rawBody, request.headers, env.POLAR_WEBHOOK_SECRET ?? "");
@@ -1082,7 +871,7 @@ const handler = {
         return jsonResponse({ error: "Invalid JSON" }, 400);
       }
 
-      if (payload.type !== "order.paid" || !payload.data) {
+      if (payload.type !== "order.paid") {
         // Benign — Polar sends other event types too (order.created, etc.)
         // and we only act on order.paid. Logged (not alerted) so a missing
         // order.paid subscription is at least visible in analytics.
@@ -1098,66 +887,7 @@ const handler = {
         return jsonResponse({ ok: true, ignored: payload.type ?? "unknown" });
       }
 
-      const data = payload.data;
-      const orderId = String(data.id ?? "");
-      const totalAmountCents = Number(data.total_amount ?? data.amount ?? 0);
-      const metadata = (data.metadata ?? {}) as Record<string, unknown>;
-      const metaAccountId = typeof metadata.account_id === "string" ? metadata.account_id : null;
-      const customer = (data.customer ?? {}) as Record<string, unknown>;
-      const email =
-        (typeof data.customer_email === "string" && data.customer_email) ||
-        (typeof customer.email === "string" && customer.email) ||
-        null;
-      const customerId = typeof data.customer_id === "string" ? data.customer_id : undefined;
-
-      if (!orderId || !Number.isFinite(totalAmountCents) || totalAmountCents <= 0) {
-        writeEvent(env, {
-          toolName: "fiat_webhook",
-          paymentType: "fiat_deposit_failed",
-          payer: "anon",
-          revenueUsdc: 0,
-          latencyMs: 0,
-          detail: `malformed order.paid payload (order_id=${orderId})`,
-          internal: false,
-        }, ctx);
-        return jsonResponse({ ok: false, error: "malformed payload" }, 200);
-      }
-
-      try {
-        const accountId =
-          metaAccountId && (await accountExists(env.PREPAID_DB, metaAccountId))
-            ? metaAccountId
-            : email
-            ? await getOrCreateAccountByEmail(env.PREPAID_DB, email, customerId)
-            : null;
-        if (!accountId) {
-          throw new Error(`No account_id in metadata and no customer email (order ${orderId})`);
-        }
-        const amountMicro = BigInt(Math.round(totalAmountCents)) * 10_000n; // cents -> micro-USD
-        const result = await creditOrder(env.PREPAID_DB, { orderId, amountMicro, accountId });
-        writeEvent(env, {
-          toolName: "fiat_webhook",
-          paymentType: "fiat_deposit_success",
-          payer: `account:${accountId}`,
-          revenueUsdc: result.credited ? Number(amountMicro) / 1_000_000 : 0,
-          latencyMs: 0,
-          detail: result.credited ? undefined : "replay (already credited)",
-          internal: false,
-        }, ctx);
-        return jsonResponse({ ok: true, credited: result.credited });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        writeEvent(env, {
-          toolName: "fiat_webhook",
-          paymentType: "fiat_deposit_failed",
-          payer: "anon",
-          revenueUsdc: 0,
-          latencyMs: 0,
-          detail: message,
-          internal: false,
-        }, ctx);
-        return jsonResponse({ ok: false, error: message }, 200);
-      }
+      return answerPaidOrder(payload.data ?? {}, request.headers.get("webhook-id"), env, ctx);
     }
 
     // TEMPORARY (2026-07-09) — Fase 26 incident diagnostic. A real $1 Polar
@@ -1382,7 +1112,11 @@ const handler = {
     //
     // Returns { url, key, content_type, file_size_bytes, tier, expires }.
     if (method === "POST" && url.pathname === "/upload") {
-      return handleFileUpload(request, env, ctx);
+      const upload = handleFileUpload(request, env, ctx);
+      // It debits before reading the body: if the client hangs up halfway, the
+      // refund still has to be written.
+      ctx.waitUntil(upload.catch(() => {}));
+      return upload;
     }
 
     // File serving — GET /files/:key  (serves R2 objects uploaded via /upload or by tools)
@@ -1428,7 +1162,7 @@ const handler = {
     const runTask = (name: string, task: Promise<unknown>): Promise<void> =>
       task.then(
         // Fase 25.17 — marca de "ultimo OK" para la franja de salud del panel
-        // (src/alerts/cron-status.ts: best-effort, no lanza, ~50 puts/dia).
+        // (src/alerts/cron-status.ts: best-effort, no lanza, ~100 puts/dia).
         () => recordCronOk(env.X402_NONCES, name),
         async (err: unknown) => {
           const msg = err instanceof Error ? err.message : String(err);
@@ -1480,6 +1214,10 @@ const handler = {
       ctx.waitUntil(runTask("health", checkServerHealth(env)));
       // Accion A14 — despliegues que no vienen del workflow (src/alerts/deploy-watch.ts).
       ctx.waitUntil(runTask("deploy-watch", checkDeployWatch(env)));
+      // Once an hour: refunds D1 would not take when they were due.
+      if (new Date(event.scheduledTime).getUTCMinutes() < 5) {
+        ctx.waitUntil(runTask("pending-refunds", retryPendingRefunds(env)));
+      }
       return;
     }
 

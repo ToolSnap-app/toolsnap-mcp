@@ -87,6 +87,20 @@ const pr = await perCall.tool("csv_query_xl", { url: CSV_URL, limit: 1 });
 check(pr.isError && /TOOLSNAP_MAX_PRICE_USDC/.test(pr.text) && balance() === p0, "list price above TOOLSNAP_MAX_PRICE_USDC: refused here, nothing charged");
 await perCall.close();
 printed.push(...perCall.stdout, ...perCall.stderr);
+
+// 2c. The maximum charge (src/x402/max-charge.ts), companion and Worker together.
+const dyn = startClient(["--root", root], { env: onlineEnv(await tmpDir(), { TOOLSNAP_REMOTE: REMOTE, TOOLSNAP_API_KEY: KEY }) });
+await initialized(dyn);
+const m0 = balance();
+const rows1 = ledgerRows();
+const kling = await dyn.tool("video_generate", { prompt: "x", model: "kling-pro", duration: "10" });
+check(kling.isError && /above the maximum of 0\.100000 USDC/.test(kling.text) && /TOOLSNAP_MAX_PRICE_USDC=0\.1\b/.test(kling.text), `kling-pro 10 s over the 0.10 limit: refused by the Worker (${kling.text.slice(0, 90)})`);
+check(balance() === m0 && ledgerRows() === rows1, "over the maximum: no balance or ledger change");
+// Within the maximum it passes the gate and is debited; without FAL_API_KEY the tool then fails and is refunded.
+const img = await dyn.tool("image_generate", { prompt: "x" });
+check(img.isError && /FAL_API_KEY/.test(img.text) && balance() === m0 && ledgerRows() === rows1 + 2, `image_generate within the maximum: unlocked, debited and refunded (${img.text.slice(0, 60)})`);
+await dyn.close();
+printed.push(...dyn.stdout, ...dyn.stderr);
 const b3after = balance();
 
 // 3. No credential: the payment notice, nothing moves.

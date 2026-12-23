@@ -31,8 +31,6 @@ import {
   usdcToMicro,
   microToUsdc,
   verifySpendAuthorization,
-  debitBalance,
-  refundDebit,
   getBalanceMicro,
   creditDepositOnce,
 } from "../x402/prepaid.js";
@@ -40,7 +38,8 @@ import { mcpDiscoveryFields, PUBLIC_ORIGIN } from "../x402/discovery.js";
 import { cdpEnabled, buildCdpRequest, cdpVerify, cdpSettle, type CdpRequest } from "../x402/cdp.js";
 import { writeEvent, type AnalyticsEvent } from "../analytics/logger.js";
 import { classifySurface, persistSessionClient, readSessionClient, anonPayerId } from "../analytics/surface.js";
-import { isD1Unavailable, d1UnavailableRpc } from "../d1-errors.js";
+import { chargeReport, type ChargeReport, isD1Unavailable, d1UnavailableRpc } from "../d1-errors.js";
+import { debitOrQueue, describeRefund, refundOrQueue } from "../x402/pending-refunds.js";
 import { verifyApiKey, touchKey, accountAddress, accountExists, type VerifiedKey } from "../fiat/keys.js";
 import type { VerifiedOAuthToken } from "../oauth/tokens.js";
 import { VIDEO_PAYMENT_CONTEXT_KEY, type VideoPaymentContext } from "../tools/video-generate.js";
@@ -49,6 +48,7 @@ import { reserveCallNonce, releaseCallNonce, resolveCallNonce, recordAcceptedTx,
 import { confirmAuthorizationPaid } from "../x402/onchain.js";
 import { maybeCheckRelayerBalance } from "../alerts/relayer-balance.js";
 import type { SettlementResult } from "../x402/middleware.js";
+import { INVALID_MAX_CHARGE_DETAIL, MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY, readMaxCharge } from "../x402/max-charge.js";
 
 /**
  * Fase 13.1b — attach payer/rail info to video_generate's args (under a
@@ -696,7 +696,7 @@ export async function dispatch(
 
       return successResponse(id, {
         protocolVersion,
-        capabilities: { tools: { listChanged: true } },
+        capabilities: { tools: { listChanged: true }, experimental: { [MAX_CHARGE_META_KEY]: MAX_CHARGE_CAPABILITY } },
         serverInfo: { name: "toolsnap-mcp", version: "0.1.0" },
         instructions: buildServerInstructions(env),
       });
@@ -873,6 +873,37 @@ export async function dispatch(
         : oauthIdentity
         ? { accountId: oauthIdentity.accountId, payerLabel: `oauth:${oauthIdentity.tokenId}`, source: "oauth" }
         : null;
+
+      // -----------------------------------------------------------------------
+      // Maximum charge sent by the client (x402/max-charge.ts). A malformed one
+      // is refused here, for any tool and any rail, before anything runs: the
+      // caller believes it has a limit. A valid one is enforced in PATH A.5.
+      // -----------------------------------------------------------------------
+      const maxCharge = readMaxCharge(request);
+      if (maxCharge.kind === "invalid") {
+        // Without an account, logged within a budget like the unpaid 402's:
+        // anyone can send it, and the answer is the same every time.
+        if (fiatIdentity || (await checkAbuseRateLimit(env, `maxcharge:${clientIp}`))) {
+          log({
+            toolName,
+            // With an account, the type of its other refusals; without one, a
+            // caller mistake (error-classification.ts) that findBrokenTools
+            // leaves out (alerts/health.ts): the tool never ran.
+            paymentType: fiatIdentity ? (fiatIdentity.source === "oauth" ? "oauth_rejected" : "api_key_rejected") : "tool_error",
+            payer: fiatIdentity?.payerLabel ?? anonPayer,
+            revenueUsdc: 0,
+            latencyMs: 0,
+            detail: INVALID_MAX_CHARGE_DETAIL,
+            client: clientUA,
+            internal: isInternal,
+          });
+        }
+        return successResponse(id, {
+          content: [{ type: "text", text: maxCharge.message }],
+          isError: true,
+          _meta: { [MCP_PAYMENT_RESPONSE_META_KEY]: { success: false, error: "invalid_max_charge" } },
+        });
+      }
 
       // -----------------------------------------------------------------------
       // Account tools (env-aware: payments + D1 ledger) — handled here, not
@@ -1069,9 +1100,46 @@ export async function dispatch(
           const payerLabel = fiatIdentity.payerLabel;
           const isOAuth = fiatIdentity.source === "oauth";
           const prepaidPriceMicro = price.prepaidMicro;
+
+          // The client's maximum, against the exact amount debited below.
+          // Nothing shared is read, so parallel calls cannot get past it.
+          if (maxCharge.kind === "ok" && prepaidPriceMicro > maxCharge.micro) {
+            log({
+              toolName,
+              paymentType: isOAuth ? "oauth_rejected" : "api_key_rejected",
+              payer: payerLabel,
+              revenueUsdc: 0,
+              latencyMs: Date.now() - t0,
+              detail: `max_charge_exceeded: price ${price.prepaidStr} USDC, max ${microToUsdc(maxCharge.micro)}`,
+              client: clientUA,
+              internal: isInternal,
+            });
+            return successResponse(id, {
+              content: [
+                {
+                  type: "text",
+                  text: `Not run: ${toolName} costs ${microToUsdc(prepaidPriceMicro)} USDC for these arguments, above the maximum of ${microToUsdc(maxCharge.micro)} USDC sent with this call. Nothing was run or charged.`,
+                },
+              ],
+              isError: true,
+              _meta: {
+                [MCP_PAYMENT_RESPONSE_META_KEY]: {
+                  success: false,
+                  ...(isOAuth ? { oauth: true } : { api_key: true }),
+                  error: "max_charge_exceeded",
+                  price_usdc: price.prepaidStr,
+                  price_micro_usdc: prepaidPriceMicro.toString(),
+                  max_charge_micro_usdc: maxCharge.micro.toString(),
+                },
+              },
+            });
+          }
+          /** Tells the client which maximum was applied to this call, if it sent one. */
+          const appliedMax = maxCharge.kind === "ok" ? { max_charge_micro_usdc: maxCharge.micro.toString() } : {};
+
           const spendNonce = crypto.randomUUID();
-          const debit = await debitBalance(
-            env.PREPAID_DB,
+          const debit = await debitOrQueue(
+            env,
             acctAddr,
             prepaidPriceMicro,
             spendNonce,
@@ -1119,7 +1187,10 @@ export async function dispatch(
             );
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
-            const bal = await refundDebit(env.PREPAID_DB, acctAddr, prepaidPriceMicro, toolName, spendNonce);
+            const refund = describeRefund(
+              await refundOrQueue(env, { address: acctAddr, priceMicro: prepaidPriceMicro, tool: toolName, nonce: spendNonce }),
+              prepaidPriceMicro
+            );
             log({
               toolName,
               paymentType: "tool_error",
@@ -1131,14 +1202,14 @@ export async function dispatch(
               internal: isInternal,
             });
             return successResponse(id, {
-              content: [{ type: "text", text: message }],
+              content: [{ type: "text", text: message + refund.note }],
               isError: true,
               _meta: {
                 [MCP_PAYMENT_RESPONSE_META_KEY]: {
                   success: false,
                   ...(isOAuth ? { oauth: true } : { api_key: true }),
-                  refunded: true,
-                  balance_usdc: microToUsdc(bal),
+                  ...refund.fields,
+                  ...appliedMax,
                 },
               },
             });
@@ -1164,6 +1235,7 @@ export async function dispatch(
                 charged_usdc: price.prepaidStr,
                 balance_usdc: microToUsdc(debit.balanceAfter!),
                 balance_micro_usdc: debit.balanceAfter!.toString(),
+                ...appliedMax,
               },
             },
           });
@@ -1195,8 +1267,8 @@ export async function dispatch(
           }
 
           // Atomic debit FIRST (reserves money safely); refund if the tool fails.
-          const debit = await debitBalance(
-            env.PREPAID_DB,
+          const debit = await debitOrQueue(
+            env,
             v.payer!,
             prepaidPriceMicro,
             v.nonce!,
@@ -1258,7 +1330,8 @@ export async function dispatch(
             );
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
-            const bal = await refundDebit(env.PREPAID_DB, v.payer!, prepaidPriceMicro, toolName, v.nonce!);
+            const outcome = await refundOrQueue(env, { address: v.payer!, priceMicro: prepaidPriceMicro, tool: toolName, nonce: v.nonce! });
+            const refund = describeRefund(outcome, prepaidPriceMicro);
             log({
               toolName,
               paymentType: "tool_error",
@@ -1270,15 +1343,14 @@ export async function dispatch(
               internal: isInternal,
             });
             return successResponse(id, {
-              content: [{ type: "text", text: message }],
+              content: [{ type: "text", text: message + refund.note }],
               isError: true,
               _meta: {
                 [MCP_PAYMENT_RESPONSE_META_KEY]: {
                   success: false,
                   prepaid: true,
-                  refunded: true,
-                  balance_usdc: microToUsdc(bal),
-                  balance_micro_usdc: bal.toString(),
+                  ...refund.fields,
+                  ...(outcome.refunded ? { balance_micro_usdc: outcome.balanceMicro.toString() } : {}),
                   payer: v.payer,
                 },
               },
@@ -1427,8 +1499,10 @@ export async function dispatch(
         let settleDetail = "settler=relayer";
         if (cdpEnabled(env)) {
           const discovery = mcpDiscoveryFields(toolName, price.payPerCallStr);
+          const received = paymentPayload as { payload: Record<string, unknown> };
           cdpRequest = buildCdpRequest(
-            paymentPayload as Record<string, unknown>,
+            // The signature as we checked it: v 27 or 28, the only ones USDC takes.
+            { ...received, payload: { ...received.payload, signature: verifyResult.signature } },
             env.X402_PAY_TO_ADDRESS,
             price.payPerCallMicro,
             {
@@ -1905,6 +1979,24 @@ MEMORY: if your harness persists memory, call memory_snippet(<harness>) and revi
 STRATEGY: before loading an external URL/document into context, try the matching ToolSnap tool first.`;
 }
 
+/**
+ * What a tools/call that ended in a D1 error did to the caller's money, or
+ * null when it cannot be told. Every D1 error that leaves dispatch comes before
+ * a balance is debited (a refund that fails does not throw, see refundOrQueue)
+ * or from the debit itself, which says so. A call that carried an on-chain
+ * payment is left out: this place does not know how far its settlement got.
+ */
+function chargeAfter(request: JsonRpcRequest, err: unknown): ChargeReport | null {
+  const fromDebit = chargeReport(err);
+  if (fromDebit || request.method !== "tools/call") return fromDebit;
+  return carriesOnChainPayment(request) ? null : { charged: false };
+}
+
+function carriesOnChainPayment(request: JsonRpcRequest): boolean {
+  const meta = (request.params as ToolsCallParams | undefined)?._meta;
+  return meta?.[MCP_PAYMENT_META_KEY] !== undefined;
+}
+
 export async function handleMcpRequest(
   body: string,
   env: Env,
@@ -1927,7 +2019,14 @@ export async function handleMcpRequest(
 
   let result: JsonRpcResponse | null;
   try {
-    result = await dispatch(
+    // A client that hangs up cancels its request. A call that debits a balance
+    // goes on (for as long as waitUntil allows, 30 s), so that it ends run or
+    // refunded and not halfway. One paid on-chain is left as it was: nothing
+    // is settled until its tool has run.
+    const meta = (request.params as ToolsCallParams | undefined)?._meta;
+    const mayDebit = rawApiKey || oauthIdentity || meta?.[MCP_PREPAID_META_KEY] != null || !carriesOnChainPayment(request);
+    const held = request.method === "tools/call" && mayDebit;
+    const work = dispatch(
       request,
       env,
       isAdmin,
@@ -1939,12 +2038,14 @@ export async function handleMcpRequest(
       oauthIdentity,
       clientIp
     );
+    if (held) ctx.waitUntil(work.catch(() => {}));
+    result = await work;
   } catch (err) {
     // Fase E — D1 out of quota/unavailable: readable JSON-RPC error, not a 1101.
     if (!isD1Unavailable(err)) throw err;
     console.warn("D1 unavailable in dispatch:", err instanceof Error ? err.message : String(err));
     if (request.id === undefined) return { response: null, status: 202 };
-    return { response: JSON.stringify(d1UnavailableRpc(request.id ?? null)), status: 200 };
+    return { response: JSON.stringify(d1UnavailableRpc(request.id ?? null, new Date(), chargeAfter(request, err))), status: 200 };
   }
 
   if (result === null) {

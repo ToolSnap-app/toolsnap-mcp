@@ -5,6 +5,7 @@ import { page } from "./agent.js";
 import { classifyToolError } from "./error-classification.js";
 import { isProbeClient } from "../analytics/surface.js";
 import { safeFetch } from "../tools/safe-fetch.js";
+import { INVALID_MAX_CHARGE_DETAIL } from "../x402/max-charge.js";
 
 /**
  * Fase 25.9 — vigilancia AGREGADA del servidor. El pager por evento
@@ -313,6 +314,9 @@ export function findBrokenTools(rows: WindowRow[]): Array<{
   topDetail: string | null;
   kinds: string;
 }> {
+  // Fuera las rechazadas por el maximo del cliente (x402/max-charge.ts) antes
+  // de llegar a la tool: no dicen nada de ella ni de quien recorre el catalogo.
+  rows = rows.filter((row) => row.detail !== INVALID_MAX_CHARGE_DETAIL);
   const sweepers = blindSweepers(rows);
   const byTool = new Map<
     string,

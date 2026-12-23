@@ -104,13 +104,19 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
           return;
         }
 
+        // A paid Polar order that could not be credited (fiat/order-paid.ts).
+        // Throttled on its own, so that neither another order nor a forged
+        // webhook hides it. 30 min: Polar retries for 27 to 54, so a failure
+        // that lasts pages twice at most, the second time near the end.
+        const polarOrder = paymentType === "fiat_deposit_failed" ? /^order (\S+) /.exec(detail ?? "")?.[1] : undefined;
+
         let icon = "🟠";
         let key: string;
         let ttlSec: number;
         if (MONEY_TYPES.has(paymentType)) {
           icon = "🔴";
-          key = `alert:err:${paymentType}`;
-          ttlSec = 5 * 60;
+          key = `alert:err:${paymentType}${polarOrder ? `:${polarOrder}` : ""}`;
+          ttlSec = polarOrder ? 30 * 60 : 5 * 60;
         } else if (paymentType === "tool_error") {
           // Fase 25.9 — lo que sobrevive al filtro de arriba es un fallo real
           // de ToolSnap, no un aviso: mismo rojo que los fallos de dinero.
@@ -131,6 +137,9 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
           provider ? `proveedor: ${provider}` : null,
           detail ? `detail: ${detail}` : null,
           `payer: ${truncatePayer(payer)}${client ? ` · client: ${client}` : ""}`,
+          polarOrder
+            ? "Pago cobrado que puede estar sin abonar. Polar lo reintenta solo durante una hora como mucho. Después, busca el evento en Polar → Settings → Webhooks → toolsnap-fiat-credits → Deliveries. Si su última entrega no es un 200 y no has devuelto el pago, pulsa Redeliver cuando el motivo esté resuelto y comprueba que sale un 200. No abona dos veces."
+            : null,
         ].filter((l): l is string => l !== null);
 
         // What survives to this line is a page, so the alert agent gets it too
@@ -193,7 +202,7 @@ export function maybeAlertBusinessSignal(env: AlertEnv, ctx: ExecutionContext, p
         const { toolName, paymentType, payer, revenueUsdc, client, detail } = params;
 
         // 💰 Credit purchase (either rail). Replayed Polar webhook deliveries
-        // (see index.ts /webhooks/polar) log revenue 0 with detail starting
+        // (see fiat/order-paid.ts) log revenue 0 with detail starting
         // "replay" — already credited once, not a new sale.
         if (
           (paymentType === "deposit_success" || paymentType === "fiat_deposit_success") &&

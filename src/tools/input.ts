@@ -104,7 +104,7 @@ export const PATH_SCHEMA_PROPERTY = {
   description: "Local file path (local companion only). Not with url or the inline argument.",
 } as const;
 
-export const LOCAL_COMPANION_LINE = "Local files: run the ToolSnap local companion (coming soon).";
+export const LOCAL_COMPANION_LINE = "Local files: run the ToolSnap local companion, `npx -y toolsnap` (https://www.npmjs.com/package/toolsnap).";
 
 /** The error for a `path` the host cannot read (the Worker, always). */
 export function localPathError(): Error {

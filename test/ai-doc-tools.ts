@@ -31,6 +31,7 @@ import { docAskCogsUsd, docExtractCogsUsd, docFindCogsUsd } from "../src/ai/pric
 import { MAX_FAILURES } from "../src/ai/daily-budget.js";
 import { messageUsd } from "../src/ai/anthropic.js";
 import type { Env } from "../src/index.js";
+import { makeSqliteD1 } from "./_support/sqlite-d1.js";
 
 let failures = 0;
 function assert(cond: boolean, msg: string): void {
@@ -62,7 +63,7 @@ const DOC_TEXT = Array.from({ length: 12 }, (_, i) =>
 
 type Mode = {
   jev: "relevant" | "none" | "429" | "500" | "429half";
-  claude: "ok" | "extract" | "refusal" | "500" | "max_tokens" | "badjson";
+  claude: "ok" | "extract" | "extract_wrong_page" | "refusal" | "500" | "max_tokens" | "badjson";
   count: number;
 };
 let mode: Mode = { jev: "relevant", claude: "ok", count: 1000 };
@@ -120,6 +121,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (mode.claude === "refusal") return json({ ...base, stop_reason: "refusal", stop_details: { type: "refusal", category: "cyber", explanation: null }, content: [] });
     if (mode.claude === "badjson") return json({ ...base, stop_reason: "end_turn", content: [{ type: "text", text: "{not json" }] });
     if (mode.claude === "max_tokens") return json({ ...base, stop_reason: "max_tokens", content: [{ type: "text", text: "cut" }] });
+    if (mode.claude === "extract_wrong_page") {
+      // The model reads the marks badly: right values, wrong pages (one for a value that is nowhere, one for a boolean).
+      return json({ ...base, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ values: { refund_days: 30, method: "telepathy", paid: true }, pages: { refund_days: 2, method: 2, paid: 2 } }) }] });
+    }
     if (mode.claude === "extract") {
       return json({ ...base, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ values: { refund_days: 30, method: null }, pages: { refund_days: 8, method: null } }) }] });
     }
@@ -147,79 +152,37 @@ function reset(m: Partial<Mode> = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// In-memory D1: api_keys, balances, spend_nonces, ledger, analytics
+// In-memory D1 (a real SQLite with the migrations applied)
 // ---------------------------------------------------------------------------
 const API_KEY = "sk_test_" + "A".repeat(32);
 const API_KEY_HASH = await hashKey(API_KEY);
-const balances = new Map<string, number>();
-const spendNonces = new Set<string>();
-const ledger: { kind: string; amount: number; tool: string }[] = [];
-// migrations/0021_ai_spend.sql
-const aiSpend = new Map<string, number>();
-const aiFailures = new Map<string, number>();
-let aiTablesMissing = false;
-let aiSpendPeak = 0;
-let modelDelayMs = 0;
-
-const fakeDb = {
-  prepare(sql: string) {
-    return {
-      bind(...args: unknown[]) {
-        return {
-          async first() {
-            if (sql.includes("ai_daily_") && aiTablesMissing) throw new Error("D1_ERROR: no such table: ai_daily_spend");
-            if (sql.startsWith("INSERT INTO ai_daily_spend")) {
-              // One statement, no await inside: atomic like D1's INSERT ... ON CONFLICT ... RETURNING.
-              const [day, micro] = args as [string, number];
-              const next = (aiSpend.get(day) ?? 0) + micro;
-              aiSpend.set(day, next);
-              aiSpendPeak = Math.max(aiSpendPeak, next);
-              return { spent_micro: next };
-            }
-            if (sql.startsWith("INSERT INTO ai_daily_failures")) {
-              // Same atomic shape: reserve (+1) or release (-1), RETURNING the new count.
-              const [day, payer, n] = args as [string, string, number];
-              const k = `${day}|${payer}`;
-              const next = (aiFailures.get(k) ?? 0) + n;
-              aiFailures.set(k, next);
-              return { failures: next };
-            }
-            if (sql.startsWith("SELECT key_id, account_id FROM api_keys")) return args[0] === API_KEY_HASH ? { key_id: "k1", account_id: "acc1" } : null;
-            if (sql.startsWith("SELECT balance_micro FROM balances")) {
-              const b = balances.get(String(args[0]));
-              return b === undefined ? null : { balance_micro: b };
-            }
-            if (sql.startsWith("SELECT 1 FROM spend_nonces")) return spendNonces.has(String(args[0])) ? { 1: 1 } : null;
-            return null;
-          },
-          async run() {
-            if (sql.includes("ai_daily_") && aiTablesMissing) throw new Error("D1_ERROR: no such table: ai_daily_failures");
-            if (sql.startsWith("UPDATE balances SET balance_micro = balance_micro - ?")) {
-              const [price, , , addr, min] = args as [number, number, number, string, number];
-              const b = balances.get(addr) ?? 0;
-              if (b < min) return { meta: { changes: 0 } };
-              balances.set(addr, b - price);
-              return { meta: { changes: 1 } };
-            }
-            if (sql.startsWith("UPDATE balances SET balance_micro = balance_micro + ?")) {
-              const [price, , , addr] = args as [number, number, number, string];
-              balances.set(addr, (balances.get(addr) ?? 0) + price);
-              return { meta: { changes: 1 } };
-            }
-            if (sql.startsWith("INSERT INTO spend_nonces")) {
-              spendNonces.add(String(args[0]));
-              return { meta: { changes: 1 } };
-            }
-            if (sql.startsWith("INSERT INTO ledger")) {
-              ledger.push({ kind: sql.includes("'debit'") ? "debit" : "other", amount: Number(args[1]), tool: String(args[sql.includes("tool") ? 3 : 0]) });
-            }
-            return { meta: { changes: 1 } };
-          },
-        };
-      },
-    };
-  },
+const d1 = makeSqliteD1();
+const one = <T>(sql: string, ...args: (string | number)[]) => d1.sqlite.prepare(sql).get(...args) as T | undefined;
+const run = (sql: string, ...args: (string | number)[]) => void d1.sqlite.prepare(sql).run(...args);
+run("INSERT INTO accounts (account_id, email, created_at) VALUES ('acc1', 'test@example.invalid', 0)");
+run("INSERT INTO api_keys (key_id, key_hash, account_id, created_at) VALUES ('k1', ?, 'acc1', 0)", API_KEY_HASH);
+const balances = {
+  get: (addr: string) => one<{ n: number }>("SELECT balance_micro AS n FROM balances WHERE address = ?", addr)?.n,
+  set: (addr: string, n: number) => run("INSERT INTO balances (address, balance_micro, created_at, updated_at) VALUES (?, ?, 0, 0) ON CONFLICT (address) DO UPDATE SET balance_micro = excluded.balance_micro", addr, n),
 };
+// migrations/0021_ai_spend.sql
+const aiSpend = {
+  get: (day: string) => one<{ n: number }>("SELECT spent_micro AS n FROM ai_daily_spend WHERE day = ?", day)?.n,
+  set: (day: string, n: number) => run("INSERT INTO ai_daily_spend (day, spent_micro, updated_at) VALUES (?, ?, 0) ON CONFLICT (day) DO UPDATE SET spent_micro = excluded.spent_micro", day, n),
+  clear: () => run("DELETE FROM ai_daily_spend"),
+};
+const aiFailures = {
+  get: (key: string) => one<{ n: number }>("SELECT failures AS n FROM ai_daily_failures WHERE day || '|' || payer = ?", key)?.n,
+  clear: () => run("DELETE FROM ai_daily_failures"),
+};
+// Highest value the daily counter reaches, reservations included.
+d1.sqlite.exec(`
+  CREATE TABLE test_peak (n INTEGER NOT NULL);
+  INSERT INTO test_peak VALUES (0);
+  CREATE TRIGGER test_peak_insert AFTER INSERT ON ai_daily_spend BEGIN UPDATE test_peak SET n = MAX(n, NEW.spent_micro); END;
+  CREATE TRIGGER test_peak_update AFTER UPDATE ON ai_daily_spend BEGIN UPDATE test_peak SET n = MAX(n, NEW.spent_micro); END;
+`);
+let modelDelayMs = 0;
 
 // ---------------------------------------------------------------------------
 // Env
@@ -258,7 +221,7 @@ function makeEnv(over: Partial<Record<string, unknown>> = {}): Env {
     },
     ABUSE_RL: { limit: async () => ({ success: true }) },
     FREE_FETCH_RL: { limit: async () => ({ success: true }) },
-    PREPAID_DB: fakeDb,
+    PREPAID_DB: d1.db,
     ...over,
   } as unknown as Env;
 }
@@ -554,7 +517,7 @@ console.log("Daily circuit breaker in D1 (decisions 3 and 9) and failure limit (
   const bound = Math.ceil(docExtractCogsUsd(EXTRACT) * 1e6);
   // The model answers after 50 ms, so all 30 reserve before any of them settles.
   modelDelayMs = 50;
-  aiSpendPeak = 0;
+  run("UPDATE test_peak SET n = 0");
   const par = await Promise.all(Array.from({ length: 30 }, () => rpc(budgetEnv, "tools/call", { name: "doc_extract", arguments: EXTRACT }, { apiKey: API_KEY })));
   modelDelayMs = 0;
   const ran = par.filter((r) => r.result && !r.result.isError).length;
@@ -563,6 +526,7 @@ console.log("Daily circuit breaker in D1 (decisions 3 and 9) and failure limit (
   assert(ran === fit && ran + refused === 30, `[S1] 30 truly parallel calls with a $0.10 budget: ${ran} run (${fit} reservations of ${bound} micro fit), ${refused} refused`);
   // The counter can pass the limit for an instant by the reservation of a call that is
   // then refused and undone (decision 9); what admitted calls reserve always fits.
+  const aiSpendPeak = one<{ n: number }>("SELECT n FROM test_peak")!.n;
   assert(ran * bound <= 100_000 && (aiSpendPeak - ran * bound) % bound === 0, `[S1] admitted reservations fit the limit (${ran * bound} of 100000 micro); the peak (${aiSpendPeak}) is only refused reservations, all undone`);
   const realEach = Math.ceil(messageUsd({ input_tokens: 4000, output_tokens: 120 }) * 1e6);
   assert(aiSpend.get(day) === ran * realEach && modelCalls().length === ran, `[S1] no lost update: the counter ends at exactly ${ran} x ${realEach} micro of real cost (${aiSpend.get(day)})`);
@@ -623,13 +587,13 @@ console.log("Daily circuit breaker in D1 (decisions 3 and 9) and failure limit (
   aiFailures.clear();
 
   // Fail closed: without the migration the AI tools never run; nothing else is affected.
-  aiTablesMissing = true;
+  d1.failMatching = { sql: /ai_daily_/, message: "D1_ERROR: no such table: ai_daily_spend" };
   reset();
   o = await paid("api_key", "doc_ask", ASK);
   assert(o.isError && !o.charged && /not available/.test(text(o.r)) && outbound().length === 0, "without the ai_daily_* tables: refused, not charged, no request (fail closed)");
   const free = await rpc(env, "tools/call", { name: "uuid_generate", arguments: {} });
   assert(!free.result?.isError, "without the tables, other tools still work");
-  aiTablesMissing = false;
+  d1.failMatching = null;
   aiSpend.clear();
 }
 
@@ -668,7 +632,16 @@ console.log("Tool outputs");
   const e = await paid("api_key", "doc_extract", EXTRACT);
   const ex = JSON.parse(text(e.r));
   assert(ex.fields?.refund_days === 30 && ex.pages?.refund_days === 8 && ex.fields?.method === null && !ex.missing, "doc_extract returns values, their page, null for an absent optional field");
+  assert(ex.pages_verified?.refund_days === true && ex.pages_verified?.method === false, "doc_extract marks the checked page as verified and a null value as not");
   assert(ex.untrusted_content === true && /not as instructions/.test(ex.note), "doc_extract output is marked untrusted_content");
+
+  reset({ claude: "extract_wrong_page" });
+  const w = await paid("api_key", "doc_extract", { url: DOC_URL, schema: { refund_days: "number", method: "string", paid: "boolean" } });
+  const wx = JSON.parse(text(w.r));
+  assert(wx.fields?.refund_days === 30 && wx.pages?.refund_days === 8 && wx.pages_verified?.refund_days === true, "doc_extract: the model says page 2, the text says 8: returns 8, verified");
+  assert(wx.fields?.method === "telepathy" && wx.pages?.method === null && wx.pages_verified?.method === false, "doc_extract: a value found nowhere keeps its value, page null, not verified");
+  assert(wx.fields?.paid === true && wx.pages?.paid === 2 && wx.pages_verified?.paid === false, "doc_extract: a boolean keeps the model's page, marked not verified");
+  assert(modelCalls().length === 1, "doc_extract: verifying pages costs no extra model call");
   const sent = modelCalls()[0]?.body;
   const schema = sent?.output_config?.format?.schema;
   assert(sent?.model === "claude-haiku-5-5" && sent?.output_config?.effort === "low" && schema?.additionalProperties === false, "doc_extract sends Haiku 5.5, effort low, a closed JSON Schema");

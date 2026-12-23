@@ -7,7 +7,11 @@
 //   is refused here, before anything is sent.
 // - API key: the server debits the account. The companion checks the list
 //   price first (from the server's free `pricing` tool) and counts what the
-//   server reports it charged, or the list price when it does not say.
+//   server reports it charged (a failed call it could not refund included), or
+//   the list price when it does not say or cannot tell. When the server
+//   announces that it enforces a maximum sent by the client
+//   (src/x402/max-charge.ts), every call carries one, and the tools priced by
+//   their arguments are allowed.
 // - Wallet: the logic of scripts/pay-proxy.mjs, but the wallet signs only
 //   what is fixed in x402-fixed.ts (Base, USDC, ToolSnap's address, at most
 //   600 s); the server only chooses the amount, within the caps. It is off
@@ -15,7 +19,8 @@
 //   imported only when a signature is actually needed.
 
 import { pathToFileURL } from "node:url";
-import type { RpcResponse } from "./remote.js";
+import { MAX_CHARGE_META_KEY } from "../src/x402/max-charge.js";
+import { NotDelivered, type RpcResponse } from "./remote.js";
 import type { Wallet } from "./wallet.js";
 import { PAY_MAX_VALID_SECONDS, rejectAccept, type AcceptLike } from "./x402-fixed.js";
 
@@ -40,6 +45,8 @@ export interface PaymentConfig {
   walletModule: string;
   /** The server's price list: balance price (micro-USDC) of each paid tool, and the free tools. */
   listPrices(): Promise<PriceList>;
+  /** Whether the server enforces a maximum charge sent with an API key call, as it said at most `maxAgeMs` ago. Rejects if it cannot be reached. */
+  enforcesMaxCharge(maxAgeMs?: number): Promise<boolean>;
   log(msg: string): void;
 }
 
@@ -63,17 +70,44 @@ export function paymentRequired(resp: RpcResponse | null): { accepts?: AcceptLik
   return null;
 }
 
-/** What the server says it charged, in micro-USDC: a number, 0 when it says it did not charge, null when it does not say. */
-function reportedCharge(resp: RpcResponse): bigint | null {
-  const meta = (resp.result as { _meta?: Record<string, unknown> } | undefined)?._meta?.["x402/payment-response"] as
-    | { success?: unknown; charged_usdc?: unknown }
-    | undefined;
+interface PaymentResponse {
+  success?: unknown;
+  /** On a failed call: false while the charge has not been given back. */
+  refunded?: unknown;
+  refund_pending?: unknown;
+  charged_usdc?: unknown;
+  error?: unknown;
+  price_micro_usdc?: unknown;
+  max_charge_micro_usdc?: unknown;
+}
+const paymentResponse = (resp: RpcResponse) => (resp.result as { _meta?: Record<string, unknown> } | undefined)?._meta?.["x402/payment-response"] as PaymentResponse | undefined;
+
+/**
+ * What the server says it charged for a call, in micro-USDC. "unknown" when it
+ * says that it cannot tell, or says it in a way this version does not know:
+ * that never gives a reservation back. Null when it says nothing (a free tool,
+ * or a server from before it reported this in its errors).
+ */
+type Charge = bigint | "unknown" | null;
+
+function reportedCharge(resp: RpcResponse): Charge {
+  // An error of the server (src/d1-errors.ts): `charged` is false or "unknown".
+  const charged = (resp.error?.data as { charged?: unknown } | null | undefined)?.charged;
+  if (charged !== undefined) return charged === false ? 0n : "unknown";
+  const meta = paymentResponse(resp);
   if (!meta) return null;
-  if (meta.success !== true) return 0n;
+  const { success, refunded, refund_pending, charged_usdc } = meta;
+  const silent = refunded === undefined && refund_pending === undefined && charged_usdc === undefined;
+  if (success === true && silent) return null;
+  // It failed and was refunded, or it was refused before any charge, which says nothing about money.
+  if (success === false && refunded !== false) return refunded === true || silent ? 0n : "unknown";
+  if (typeof success !== "boolean" || typeof charged_usdc !== "string") return "unknown";
   try {
-    return typeof meta.charged_usdc === "string" ? usdcToMicro(meta.charged_usdc) : null;
+    const micro = usdcToMicro(charged_usdc);
+    // success: false with refunded: false (src/x402/pending-refunds.ts): the charge stands, so it is not 0.
+    return success || micro > 0n ? micro : "unknown";
   } catch {
-    return null;
+    return "unknown";
   }
 }
 
@@ -83,19 +117,58 @@ export interface PriceList {
 }
 
 /**
- * Tools whose price depends on their arguments (fal.ai media). With an API
- * key the server debits whatever the arguments cost, so no local cap can bound
- * one call: they are refused here (review of PR #179, decision 12) until the
- * server enforces a maximum sent by the client on the account rail.
+ * Tools whose price depends on their arguments (fal.ai media): the list price
+ * is only a default quote. With an API key the server debits whatever the
+ * arguments cost, so they run only when the server enforces the maximum this
+ * companion sends; otherwise they are refused here (review of PR #179,
+ * decision 12).
  */
 export const DYNAMIC_PRICE_TOOLS: ReadonlySet<string> = new Set(["image_generate", "image_upscale", "audio_transcribe", "text_to_speech", "video_generate"]);
+
+/** The most the server accepts as a maximum (15 digits); a per-call limit above it is sent as this. */
+const MAX_SENDABLE = 999_999_999_999_999n;
+
+/** Before a call priced by its arguments, the server's announcement is read again if it is older than this. */
+export const ANNOUNCEMENT_MAX_AGE_MS = 5 * 60_000;
+
+/** JSON-RPC errors that say the call never ran: a bad message, an unknown method, bad parameters, or a companion too old. */
+const NOT_RUN = new Set([-32700, -32600, -32601, -32602]);
+const neverRan = (e: NonNullable<RpcResponse["error"]>) => NOT_RUN.has(e.code) || (e.data as { code?: unknown } | undefined)?.code === "client_too_old";
+
+const staysCounted = (micro: bigint) => `${microToUsdc(micro)} USDC stay counted in this session's limit until the companion restarts.`;
+const mayBeCharged = (micro: bigint) => (micro > 0n ? `The server may have run and charged this call, so its ${staysCounted(micro)}` : "The server may have run and charged this call.");
+
+/** About a deposit nobody confirmed: a balance of 0 does not prove that it was not paid. */
+const checkFirst = (address: string | undefined) => `The money may have left the wallet even if account_balance does not show it. Before you deposit again or restart the companion, look at the USDC transfers of ${address ?? "the wallet"} on Base.`;
+
+/** A call that was sent, and what it holds of the session limit. */
+interface Sent {
+  tool: string;
+  /** Its price, or the per-call limit: the most it may cost. */
+  reserved: bigint;
+  /** Its price was read (or it is priced by its arguments and carries a maximum). */
+  known: boolean;
+  dynamic: boolean;
+  /** With an API key: the maximum the server is asked to enforce, or null if it does not. */
+  max: bigint | null;
+  /** A deposit made for this call and already counted: only what the call costs above it counts too. */
+  deposit: bigint;
+}
+const counts = (c: Sent, micro: bigint) => (micro > c.deposit ? micro - c.deposit : 0n);
 
 const refusal = (text: string): RpcResponse => ({ result: { content: [{ type: "text", text }], isError: true } });
 
 export class Payer {
   private wallet: Promise<Wallet | null> | null = null;
   private prices: Promise<PriceList | null> | null = null;
-  private deposited = false;
+  /** The one automatic deposit of the run. "unconfirmed": signed, and ToolSnap did not say that it was credited. */
+  private autoDeposit: "none" | "under way" | "unconfirmed" | "made" = "none";
+  /** What ToolSnap answered to a deposit it did not confirm (it may carry the transaction), as ": text", or nothing. */
+  private depositFailure = "";
+  /** The server charged a call without confirming its maximum: it is no longer trusted to enforce one. */
+  private maxChargeUnconfirmed = false;
+  /** Tools whose price came from an answer of the server, not from its list. */
+  private learned = new Set<string>();
   /** Spent (or authorized) this session, micro-USDC. */
   spentMicro = 0n;
 
@@ -105,12 +178,12 @@ export class Payer {
   depositCall: (payment: unknown) => Promise<RpcResponse | null> = async () => null;
 
   /** Null when a charge of `price` fits both caps; otherwise the reason, with how to raise the cap. */
-  private overCap(price: bigint, tool: string, known = true): string | null {
+  private overCap(price: bigint, tool: string, why: "known" | "unknown" | "dynamic" = "known"): string | null {
     if (price > this.cfg.maxPriceMicro) {
       return `Not run: ${tool} costs ${microToUsdc(price)} USDC, above the per-call limit TOOLSNAP_MAX_PRICE_USDC=${microToUsdc(this.cfg.maxPriceMicro)}. Raise it in the companion's environment to allow it. Nothing was sent.`;
     }
     if (this.spentMicro + price > this.cfg.maxSessionMicro) {
-      const cost = known ? `costs ${microToUsdc(price)}` : `has no known price, so it counts as the per-call limit (${microToUsdc(price)})`;
+      const cost = why === "known" ? `costs ${microToUsdc(price)}` : `${why === "dynamic" ? "is priced by its arguments" : "has no known price"}, so it counts as the per-call limit (${microToUsdc(price)})`;
       return `Not run: this session has spent or reserved ${microToUsdc(this.spentMicro)} USDC and ${tool} ${cost}, which would pass the session limit TOOLSNAP_MAX_SESSION_USDC=${microToUsdc(this.cfg.maxSessionMicro)}. Raise it in the companion's environment (or restart the companion) to allow more. Nothing was sent.`;
     }
     return null;
@@ -132,6 +205,17 @@ export class Payer {
     const list = await this.prices;
     if (!list) return null;
     return list.paid.get(tool) ?? 0n;
+  }
+
+  /** Takes the price the server gave for a tool over the one in its list; with none, the list is read again. */
+  private async learn(tool: string, price: bigint | null): Promise<void> {
+    const list = await this.prices;
+    if (price === null || !list) {
+      this.prices = null;
+      return;
+    }
+    list.paid.set(tool, price);
+    this.learned.add(tool);
   }
 
   /** Loads the wallet module only if a key exists. Never twice, never with an API key. */
@@ -160,62 +244,66 @@ export class Payer {
    */
   async call(send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, tool: string): Promise<RpcResponse> {
     const balanceMode = this.cfg.apiKey || (this.cfg.prepaid && this.cfg.walletEnabled);
-    if (this.cfg.apiKey && DYNAMIC_PRICE_TOOLS.has(tool)) {
-      return refusal(
-        `Not run: ${tool} is priced by its arguments, and with an API key the server charges whatever they cost, so the companion cannot hold one call to TOOLSNAP_MAX_PRICE_USDC. ` +
-          `Use it with a prepaid wallet balance (TOOLSNAP_PREPAID=1, where each call carries a maximum), or connect to ToolSnap's server directly. Nothing was sent.`,
-      );
-    }
+    // A tool priced by its arguments, paid from a balance: the call carries
+    // the per-call limit as its maximum (signed in a prepaid authorization,
+    // or enforced by the server with an API key), and the charge settles it.
+    const dynamic = balanceMode && DYNAMIC_PRICE_TOOLS.has(tool);
     // Decisions 10 and 11: in balance mode every call that may cost reserves
     // its price (an unknown price counts as the per-call limit) before it is
     // sent, synchronously, so calls in parallel cannot pass the cap together.
     let reserved = 0n;
     let known = true;
-    let dynamicPrepaid = false;
+    /** With an API key: the maximum the server is asked to enforce, or null if it does not. */
+    let max: bigint | null = null;
     if (balanceMode) {
-      const price = await this.listPrice(tool);
-      if (price === null) known = false;
-      // A tool priced by its arguments, paid from a prepaid balance: the
-      // authorization carries the per-call limit as its maximum (the list
-      // price is only a default quote), and the charge settles it after.
-      dynamicPrepaid = !this.cfg.apiKey && DYNAMIC_PRICE_TOOLS.has(tool);
-      const toReserve = dynamicPrepaid ? this.cfg.maxPriceMicro : (price ?? this.cfg.maxPriceMicro);
-      if (dynamicPrepaid) known = false;
+      const price = dynamic ? null : await this.listPrice(tool);
+      if (price === null && !dynamic) known = false;
+      const toReserve = price ?? this.cfg.maxPriceMicro;
+      if (this.cfg.apiKey) {
+        const enforced = await this.cfg.enforcesMaxCharge(dynamic ? ANNOUNCEMENT_MAX_AGE_MS : undefined);
+        if (enforced && !this.maxChargeUnconfirmed) {
+          // Never more than what is reserved. For a tool the list does not
+          // price that is 0: if it charges after all, the server refuses it
+          // and says the price, and the next call reserves it (PR #205).
+          max = toReserve > MAX_SENDABLE ? MAX_SENDABLE : toReserve;
+        } else if (dynamic) {
+          return refusal(
+            `Not run: ${tool} is priced by its arguments, and this server does not confirm that it holds a call to a maximum sent with an API key, so the companion cannot hold one call to TOOLSNAP_MAX_PRICE_USDC. ` +
+              `Use it with a prepaid wallet balance (TOOLSNAP_PREPAID=1, where each call carries a maximum), or connect to ToolSnap's server directly. ${this.maxChargeUnconfirmed ? "Restart the companion to try again" : "The server is asked again every few minutes"}. Nothing was sent.`,
+          );
+        }
+      }
       if (toReserve > 0n) {
-        const why = this.overCap(toReserve, tool, known);
-        if (why) return refusal(why);
+        const why = this.overCap(toReserve, tool, dynamic ? "dynamic" : known ? "known" : "unknown");
+        if (why) {
+          // Over the per-call limit at a price learned from an answer: it may
+          // have come down since, so the list is read again for the next call.
+          // Not without a maximum: a list that does not name the tool would let
+          // that call go out, and be charged, as a free one.
+          if (max !== null && toReserve > this.cfg.maxPriceMicro && this.learned.delete(tool)) this.prices = null;
+          return refusal(why);
+        }
         this.spentMicro += toReserve; // no await between the check and this line
         reserved = toReserve;
       }
     }
 
     let meta: Record<string, unknown> | undefined;
-    if (this.cfg.prepaid && reserved > 0n) {
+    if (max !== null) meta = { [MAX_CHARGE_META_KEY]: max.toString() };
+    else if (this.cfg.prepaid && reserved > 0n) {
       const w = await this.getWallet();
       if (w) meta = { "x402/prepaid-spend": await w.signSpend(tool, reserved) };
     }
-    let resp: RpcResponse;
-    try {
-      resp = await send(meta);
-    } catch (err) {
-      // Network error or timeout: no answer, so nothing was charged on the
-      // account rail (the server debits and refunds within the call).
-      this.spentMicro -= reserved;
-      throw err;
-    }
-    const pr = paymentRequired(resp);
-    if (!pr) {
-      // Silent about the charge: a known price, or the maximum a dynamic prepaid call authorized, stays counted.
-      this.settle(resp, reserved, known || dynamicPrepaid);
-      return resp;
-    }
+    const c: Sent = { tool, reserved, known, dynamic, max, deposit: 0n };
+    const { resp, asked: pr } = await this.run(send, meta, c);
+    if (!pr) return resp;
     // Asked to pay: nothing was charged on the balance.
     this.spentMicro -= reserved;
     if (this.cfg.apiKey) return resp; // insufficient balance: shown as is, never paid by a wallet
     const accept = pr.accepts?.[0];
     if (!accept) return resp;
     const isDeposit = String(pr.resource?.url ?? "").includes("account_deposit");
-    if (isDeposit) return this.deposit(resp, accept, send, tool);
+    if (isDeposit) return this.deposit(resp, accept, send, c);
 
     if (!this.cfg.walletEnabled) return resp;
     const bad = rejectAccept(accept, this.cfg.allowedPayTo);
@@ -236,53 +324,180 @@ export class Payer {
     return send({ "x402/payment": payment });
   }
 
-  /** Replaces the reservation by what the server reports it charged; if it says nothing, a known price stays and an unknown one is released. */
-  private settle(resp: RpcResponse, reserved: bigint, known: boolean): void {
-    const reported = reportedCharge(resp);
-    let actual: bigint;
-    if (reported !== null) actual = reported;
-    else if (resp.error || resp.result?.isError) actual = 0n;
-    else actual = known ? reserved : 0n;
-    this.spentMicro += actual - reserved;
+  /**
+   * Sends a call that has reserved what it may cost, and settles that with the
+   * answer. When the server asks to be paid instead, nothing was charged:
+   * `asked` says so, and the caller gives the reservation back.
+   */
+  private async run(send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, meta: Record<string, unknown> | undefined, c: Sent): Promise<{ resp: RpcResponse; asked: ReturnType<typeof paymentRequired> }> {
+    const { tool, reserved, known, dynamic, max } = c;
+    const held = counts(c, reserved);
+    let resp: RpcResponse;
+    try {
+      resp = await send(meta);
+    } catch (err) {
+      if (reserved === 0n) throw err;
+      if (err instanceof NotDelivered) {
+        this.spentMicro -= held;
+        throw err;
+      }
+      // Timeout, cut connection, unreadable answer: the server may have run
+      // the call and charged it, so its reservation stays counted.
+      throw new Error(`${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${mayBeCharged(held)}`);
+    }
+    const charge = reportedCharge(resp);
+    const asked = paymentRequired(resp);
+    // An answer that asks for payment and also reports a charge, or that it cannot tell, is not paid again.
+    if (asked && charge !== "unknown" && (charge ?? 0n) === 0n) return { resp, asked };
+    if (resp.error && reserved > 0n && (charge === "unknown" || (charge === null && !neverRan(resp.error)))) {
+      // An error of the server itself (its database, say), which may come after the charge.
+      // One that says "unknown" explains itself; only the session's limit is left to tell.
+      const why = charge === null ? ` ${mayBeCharged(held)}` : held > 0n ? ` Its ${staysCounted(held)}` : "";
+      return { resp: { ...resp, error: { ...resp.error, message: `${String(resp.error.message).replace(/\.$/, "")}.${why}` } }, asked: null };
+    }
+    // Silent about the charge: a known price, or the maximum a dynamic call carried, stays counted.
+    const counted = this.settle(resp, charge, c);
+    // Charged more than reserved (a server that enforces no maximum): from now on, that is its price.
+    if (!dynamic && known && typeof charge === "bigint" && charge > reserved) await this.learn(tool, charge);
+    const answer = max === null ? resp : await this.afterMax(resp, charge, max, tool);
+    // Failed and still charged: a refund that comes later is not seen here.
+    return { resp: resp.result?.isError && counted > 0n ? note(answer, `Even if it is refunded later, its ${staysCounted(counted)}`) : answer, asked: null };
   }
 
-  private async deposit(resp: RpcResponse, accept: AcceptLike, send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, tool: string): Promise<RpcResponse> {
+  /** With an API key and a maximum sent: checks that the server applied it, and explains a refusal over it. */
+  private async afterMax(resp: RpcResponse, charge: Charge, max: bigint, tool: string): Promise<RpcResponse> {
+    const p = paymentResponse(resp);
+    const charged = p?.success === true || p?.refunded === false;
+    if (charged && (p.max_charge_micro_usdc !== max.toString() || (typeof charge === "bigint" && charge > max))) {
+      this.maxChargeUnconfirmed = true;
+      this.cfg.log(`ToolSnap charged ${tool} without confirming the maximum sent with the call: tools priced by their arguments are refused until the companion restarts`);
+      return resp;
+    }
+    if (p?.error !== "max_charge_exceeded") return resp;
+    if (max >= this.cfg.maxPriceMicro || max === MAX_SENDABLE) {
+      return note(resp, `That maximum is the companion's per-call limit, TOOLSNAP_MAX_PRICE_USDC=${microToUsdc(this.cfg.maxPriceMicro)}. Raise it in the companion's environment to allow this call.`);
+    }
+    // The maximum was the list price and the server asks for more. Its price is
+    // taken for the next call, where both limits apply to it.
+    await this.learn(tool, typeof p.price_micro_usdc === "string" && /^[0-9]{1,15}$/.test(p.price_micro_usdc) ? BigInt(p.price_micro_usdc) : null);
+    return note(resp, `That maximum was the price of ${tool} in the list the companion read${max === 0n ? " (it did not say that it is paid)" : ""}. Call it again to accept the server's price, if it is within TOOLSNAP_MAX_PRICE_USDC=${microToUsdc(this.cfg.maxPriceMicro)}.`);
+  }
+
+  /**
+   * Replaces the reservation by what the server reports it charged, and returns
+   * what stays counted for the call. If the server cannot tell, the reservation stays; if it
+   * says nothing, a known price stays and an unknown one is released.
+   */
+  private settle(resp: RpcResponse, charge: Charge, c: Sent): bigint {
+    let actual: bigint;
+    if (typeof charge === "bigint") actual = charge;
+    else if (charge === "unknown") actual = c.reserved;
+    else if (resp.error || resp.result?.isError) actual = 0n;
+    else actual = c.known ? c.reserved : 0n;
+    this.spentMicro += counts(c, actual) - counts(c, c.reserved);
+    return counts(c, actual);
+  }
+
+  /**
+   * The balance does not cover a call: makes the one automatic deposit of the
+   * run and sends the call again. The deposit counts whole, and the call only
+   * in what it costs above it: together they never count less than what left
+   * the wallet, nor less than what the calls cost.
+   */
+  private async deposit(resp: RpcResponse, accept: AcceptLike, send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, call: Sent): Promise<RpcResponse> {
     if (!this.cfg.prepaid || this.cfg.autoDepositMicro === 0n || !this.cfg.walletEnabled) return resp;
-    if (this.deposited) return note(resp, "Not deposited: the companion makes at most one automatic deposit per run. Top up yourself or restart it.");
+    const amount = this.cfg.autoDepositMicro; // set by the person, never by the server
+    if (this.autoDeposit === "under way") return note(resp, `Not deposited again: an automatic deposit of ${microToUsdc(amount)} USDC is under way. Call it again in a moment.`);
+    if (this.autoDeposit === "unconfirmed") return note(resp, `Not deposited again: ToolSnap did not confirm the automatic deposit of ${microToUsdc(amount)} USDC signed before${this.depositFailure}. ${checkFirst((await this.getWallet())?.address)}`);
+    if (this.autoDeposit === "made") {
+      const once = `the companion makes at most one automatic deposit per run, and it already made one of ${microToUsdc(amount)} USDC`;
+      // The answer may have crossed with that deposit: the balance may cover the call by now.
+      return note(resp, call.tool === "account_deposit" ? `Not deposited: ${once}. Top up yourself or restart it.` : `Not deposited: ${once}. Call it again, and top up yourself only if the balance still does not cover it.`);
+    }
     const bad = rejectAccept(accept, this.cfg.allowedPayTo);
     if (bad) return note(resp, `Not deposited: ${bad}.`);
     const need = BigInt(accept.amount as string);
-    const amount = this.cfg.autoDepositMicro; // set by the person, never by the server
     if (amount < need) {
       this.cfg.log(`auto-deposit ${microToUsdc(amount)} is below the minimum ${microToUsdc(need)}: not depositing`);
       return resp;
     }
-    if (this.spentMicro + amount > this.cfg.maxSessionMicro) {
-      return note(resp, `Not deposited: ${microToUsdc(amount)} USDC would pass the session limit TOOLSNAP_MAX_SESSION_USDC=${microToUsdc(this.cfg.maxSessionMicro)}.`);
+    // Asked for by name: the deposit is the call, and there is nothing to send after it.
+    // It goes to the wallet's own balance: a credit_to in the call is not passed on.
+    const only = call.tool === "account_deposit";
+    if (!only && call.reserved === 0n) return note(resp, `Not deposited: ToolSnap's price list does not price ${call.tool}, so there is no maximum to sign for it.`);
+    const c: Sent = { ...call, reserved: only ? 0n : call.reserved, deposit: amount };
+    const extra = counts(c, c.reserved);
+    if (this.spentMicro + amount + extra > this.cfg.maxSessionMicro) {
+      return note(resp, `Not deposited: ${microToUsdc(amount + extra)} USDC would pass the session limit TOOLSNAP_MAX_SESSION_USDC=${microToUsdc(this.cfg.maxSessionMicro)}.`);
     }
-    this.deposited = true;
-    this.spentMicro += amount; // reserved before any await
-    const w = await this.getWallet();
-    if (!w) {
-      this.deposited = false;
-      this.spentMicro -= amount;
-      return resp;
+    this.autoDeposit = "under way"; // with the next line, before any await
+    this.spentMicro += amount + extra;
+    let w: Wallet | null = null;
+    let payment: unknown;
+    try {
+      w = await this.getWallet();
+      if (w) payment = await w.signPayment({ amount, payTo: accept.payTo as string, validSeconds: PAY_MAX_VALID_SECONDS });
+    } finally {
+      if (!payment) {
+        // No wallet, or it failed: nothing was signed.
+        this.autoDeposit = "none";
+        this.spentMicro -= amount + extra;
+      }
     }
+    if (!w) return resp;
     this.cfg.log(`prepaid balance empty: depositing ${microToUsdc(amount)} USDC (non-refundable)`);
-    const dep = await this.depositCall(await w.signPayment({ amount, payTo: accept.payTo as string, validSeconds: PAY_MAX_VALID_SECONDS }));
-    if (!dep || paymentRequired(dep) || dep.result?.isError) {
-      this.cfg.log("deposit failed");
-      return resp;
+    let dep: RpcResponse | null = null;
+    let failure = "";
+    try {
+      dep = await this.depositCall(payment);
+    } catch (err) {
+      failure = err instanceof Error ? err.message : String(err);
     }
-    const list = await this.listPrice(tool);
-    return send({ "x402/prepaid-spend": await w.signSpend(tool, list && list > 0n ? list : this.cfg.maxPriceMicro) });
+    if (!dep || dep.error || dep.result?.isError) {
+      // What was signed can still be settled, so the deposit stays counted. The call is not sent again.
+      this.autoDeposit = "unconfirmed";
+      this.spentMicro -= extra;
+      failure ||= dep?.error ? str(dep.error.message) : textOf(dep);
+      // The transaction, if any, comes first; what follows may be a long internal error.
+      failure = failure.split("\n")[0].slice(0, 300).trim();
+      this.depositFailure = failure ? `: ${failure.replace(/\.$/, "")}` : "";
+      this.cfg.log(`deposit not confirmed${failure ? `: ${failure}` : ""}`);
+      return note(resp, `An automatic deposit of ${microToUsdc(amount)} USDC was signed, but ToolSnap did not confirm it${this.depositFailure}. ${checkFirst(w.address)} Its ${staysCounted(amount)}`);
+    }
+    this.autoDeposit = "made";
+    if (only) return dep;
+    // Whatever becomes of the call, its answer says that this money left the wallet.
+    const made = `An automatic deposit of ${microToUsdc(amount)} USDC (non-refundable) was made for this call, to the balance of ${w.address}.`;
+    try {
+      // Signed for what the call reserved, as the first time: never for more.
+      const { resp: again, asked } = await this.run(send, { "x402/prepaid-spend": await w.signSpend(c.tool, c.reserved) }, c);
+      if (asked) this.spentMicro -= extra;
+      return note(again, made);
+    } catch (err) {
+      const text = `${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${made}`;
+      throw err instanceof NotDelivered ? new NotDelivered(text) : new Error(text);
+    }
   }
 }
 
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+/** The text of a result, whatever its shape. */
+const textOf = (resp: RpcResponse | null) => {
+  const content: unknown = resp?.result?.content;
+  return Array.isArray(content) ? content.map((p) => str(p?.text)).join(" ").trim() : "";
+};
+
+/** Adds a line of the companion to an answer. In an error it goes in the message too: clients rarely show `data`. */
 function note(resp: RpcResponse, text: string): RpcResponse {
-  if (resp.error) return { ...resp, error: { ...resp.error, data: { ...(resp.error.data as object), proxy_note: text } } };
+  if (resp.error) {
+    const data: unknown = resp.error.data;
+    return { ...resp, error: { ...resp.error, message: `${String(resp.error.message).replace(/\.$/, "")}. ${text}`, data: { ...(typeof data === "object" ? data : { data }), proxy_note: text } } };
+  }
   const result = resp.result ?? {};
-  return { ...resp, result: { ...result, content: [...(result.content ?? []), { type: "text", text }] } };
+  // A content that is not a list is kept as text: this may be the answer of a call already paid.
+  const content: unknown = result.content ?? [];
+  const before = Array.isArray(content) ? content : [{ type: "text", text: typeof content === "string" ? content : JSON.stringify(content) }];
+  return { ...resp, result: { ...result, content: [...before, { type: "text", text }] } };
 }
 
 /** Reads the server's free `pricing` tool: balance price in micro-USDC of each paid tool, and the free tools. */

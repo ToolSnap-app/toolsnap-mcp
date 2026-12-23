@@ -46,6 +46,7 @@ import { jevUsd, type JevScore } from "../ai/jev.js";
 import { judgePassages, judgeUsageOf, type AiJudgeEnv } from "../ai/judge.js";
 import { countTokens, messagesCreate, messageUsd, type CreateBody } from "../ai/anthropic.js";
 import { MAX_QUESTION_CHARS, MAX_TOPIC_CHARS, parseAskArgs, parseExtractArgs, parseFindArgs, toJsonSchema } from "../ai/args.js";
+import { checkPage, PageIndex } from "../ai/page-verify.js";
 import { docAskCogsUsd, docExtractCogsUsd, docFindCogsUsd } from "../ai/pricing.js";
 import { reserveAiSpend, type AiBudgetEnv } from "../ai/daily-budget.js";
 import { VIDEO_PAYMENT_CONTEXT_KEY } from "./video-generate.js";
@@ -362,7 +363,7 @@ function documentText(pages: DocPage[]): string {
 export const docExtractTool: McpTool = {
   name: "doc_extract",
   description:
-    `Extract typed fields from a document (invoice, contract, form, product page) without reading it: give a flat schema like {"invoice_number": "string", "total": "number", "due": "date?", "paid": {"type": "boolean", "description": "..."}} (types string, number, boolean, date; ? marks optional; max 30 fields) and get the values plus the page each came from. Fields not in the document come back null (required ones are listed as missing). Uses Claude Haiku with structured output. Documents over 90,000 tokens are rejected without charge: narrow them with pages. Input: url (PDF, HTML, text), pages ([{page, text}]) or text. ${PRICE_LINE} The model can be wrong: check the values. ${UNTRUSTED_LINE} ${AI_EXTRACT_PRIVACY_LINE}`,
+    `Extract typed fields from a document (invoice, contract, form, product page) without reading it: give a flat schema like {"invoice_number": "string", "total": "number", "due": "date?", "paid": {"type": "boolean", "description": "..."}} (types string, number, boolean, date; ? marks optional; max 30 fields) and get the values plus the page each came from (pages), checked in the text by the server: pages_verified[field] is true when the value was found in that page (a wrong page from the model is corrected or set to null when the value is nowhere in the text); booleans and other inferred values cannot be checked and come back false. Fields not in the document come back null (required ones are listed as missing). Uses Claude Haiku with structured output. Documents over 90,000 tokens are rejected without charge: narrow them with pages. Input: url (PDF, HTML, text), pages ([{page, text}]) or text. ${PRICE_LINE} The model can be wrong: check the values. ${UNTRUSTED_LINE} ${AI_EXTRACT_PRIVACY_LINE}`,
   inputSchema: {
     type: "object",
     properties: {
@@ -428,19 +429,23 @@ export const docExtractTool: McpTool = {
         );
       }
       // Null-prototype objects: no field name can reach Object.prototype (decision 7).
-      const known = new Set(pages.map((p) => p.page));
+      const index = new PageIndex(pages);
       const fields: Record<string, unknown> = Object.create(null);
       const fieldPages: Record<string, number | null> = Object.create(null);
+      const pagesVerified: Record<string, boolean> = Object.create(null);
       const missing: string[] = [];
       for (const f of a.fields) {
         const v = parsed.values && Object.prototype.hasOwnProperty.call(parsed.values, f.name) ? parsed.values[f.name] : undefined;
         fields[f.name] = v === undefined ? null : v;
         const pg = parsed.pages && Object.prototype.hasOwnProperty.call(parsed.pages, f.name) ? parsed.pages[f.name] : undefined;
-        fieldPages[f.name] = typeof pg === "number" && known.has(pg) && fields[f.name] !== null ? pg : null;
+        // The model's page is only a claim: the code looks for the value in that page and the others.
+        const chk = checkPage(fields[f.name], f.type, typeof pg === "number" ? pg : null, pages, index);
+        fieldPages[f.name] = chk.page;
+        pagesVerified[f.name] = chk.verified;
         if (fields[f.name] === null && !f.optional) missing.push(f.name);
       }
       spend.outcome = truncated ? "truncated" : "ok";
-      return JSON.stringify({ ...base, fields, pages: fieldPages, ...(missing.length ? { missing } : {}), ...(truncated ? { truncated: true } : {}) }, null, 2);
+      return JSON.stringify({ ...base, fields, pages: fieldPages, pages_verified: pagesVerified, ...(missing.length ? { missing } : {}), ...(truncated ? { truncated: true } : {}) }, null, 2);
     });
   },
 };

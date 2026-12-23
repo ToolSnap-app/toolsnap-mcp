@@ -63,7 +63,7 @@ options, transport stdio. To keep everything on your machine, add `--offline`.
 Check it from a terminal: `npx -y toolsnap --version`.
 
 `npx -y toolsnap` takes the latest version each time it starts. To stay on one
-version (it can sign payments if you give it a wallet), write `toolsnap@0.1.0`
+version (it can sign payments if you give it a wallet), write `toolsnap@0.2.0`
 instead and update on purpose. Every version is published from this
 repository's workflow with npm provenance: `npm audit signatures` checks it.
 
@@ -80,7 +80,12 @@ In both modes the tools that run here have no network access: a URL is
 fetched by the server, behind its own SSRF guard, not from your IP. Requests
 to the server never follow a redirect, and a server that does not answer the
 handshake or `tools/list` within 5 s leaves only the local tools listed
-(with a note); local tools never wait for it.
+(with a note); local tools never wait for it. A connection that fails at once
+is tried one more time before that list is sent. After it, the companion
+keeps trying in the background (after 1 s, 2 s, 4 s, up to every 5 minutes)
+and, when the server answers, sends `notifications/tools/list_changed` so
+that your client asks for the full list. If your client ignores that notice,
+restart it. The note and stderr say why the connection failed, never your key.
 
 **Online, the session as a whole can move local content out.** An agent
 that can both read local files and ask the server to fetch a URL can put what
@@ -96,7 +101,7 @@ In this order:
    `chmod 600`). It is sent only as `Authorization: Bearer` to the server, and
    never printed or logged: messages name where it came from, never the value.
    Paid tools are charged to your balance; if the tool fails, the server
-   refunds it.
+   refunds it (later, if its database is down at that moment).
 2. **x402 wallet, optional:** `TOOLSNAP_WALLET_KEY`, `~/.toolsnap/wallet.key`
    or, on macOS, the `toolsnap-agent-wallet` keychain entry (skip it with
    `TOOLSNAP_NO_KEYCHAIN=1`). Used only without an API key, only with the
@@ -110,7 +115,9 @@ In this order:
    code is a separate file (`dist/wallet.mjs`) loaded only then: a start
    without a wallet loads no crypto code at all. `TOOLSNAP_PREPAID=1` signs a
    spending authorization for paid tools instead; `TOOLSNAP_AUTO_DEPOSIT_USDC`
-   (an amount you choose, non-refundable) deposits at most once per run.
+   (an amount you choose, non-refundable) deposits at most once per run, to
+   that wallet's own balance, when the balance does not cover a call or when
+   `account_deposit` is called by name.
 3. **None:** free tools work; a paid tool returns the server's payment notice
    as is.
 
@@ -120,20 +127,41 @@ Limits, with the API key and with the wallet alike:
   refused here, before anything is sent.
 - `TOOLSNAP_MAX_SESSION_USDC` (default 1.00): once a session has spent that,
   paid calls are refused here until you raise it or restart the companion.
-  With an API key, each call first reserves its list price (from the server's
-  free `pricing` tool) against this limit, before anything is sent, so calls
-  made at once cannot pass it together; the reservation is then replaced by
-  what the server reports it charged, and given back whole when the call is
-  not charged (an error, a network failure, a timeout). The list names the
-  paid tools: a tool it does not name is free and reserves nothing. Only while
-  the list cannot be read does every call reserve the per-call limit.
-- With an API key, the media tools priced by their arguments
-  (`image_generate`, `image_upscale`, `audio_transcribe`, `text_to_speech`,
-  `video_generate`) are refused here: the server would charge whatever the
-  arguments cost, so no local limit can bound one call. Use them with a
-  prepaid wallet balance (`TOOLSNAP_PREPAID=1`, where each call carries a
-  maximum, here the per-call limit: the list price is only a default quote),
-  or connect to ToolSnap's server directly.
+  Paying from a balance (an API key, or a prepaid wallet balance), each call
+  first reserves its list price (from the server's free `pricing` tool)
+  against this limit, before anything is sent, so calls made at once cannot
+  pass it together. The reservation is then replaced by what the server
+  reports it charged, and given back whole when the server answers that it
+  charged nothing, or never got the call. A call that failed and could not be
+  refunded yet counts what it was charged, even if the refund comes later.
+  When a call was sent and it is not known whether it was charged (a timeout,
+  a cut connection, an error of the server that does not say it, or that says
+  it cannot tell), the reservation stays counted until you restart the
+  companion. A tool the list does not price reserves nothing; if the server
+  charges it after all, its price is reserved from the next call on. While
+  the list cannot be read, every call reserves the per-call limit. A payment
+  the wallet signs for one call counts from the moment it is signed, even if
+  the server then turns it down. So does an automatic deposit; of the call it
+  was made for, only what it costs above the deposit counts on top.
+- With an API key, each call also carries the most the server may charge for
+  it (`_meta["toolsnap/max-charge"]`): exactly what the call reserved, so 0
+  for a tool the list does not price. The server refuses a call that costs
+  more before it runs or charges anything. The companion sends it only to a
+  server that announces that it enforces it; with an older server, the price
+  list is all there is to go by. The companion does not take that key from its
+  own client: a call that carries it is refused (except with `--offline`), and
+  the two limits above are the ones to set.
+- The media tools priced by their arguments (`image_generate`,
+  `image_upscale`, `audio_transcribe`, `text_to_speech`, `video_generate`)
+  reserve, and carry as their maximum, the per-call limit: their list price is
+  only a default quote. This holds with an API key and with a prepaid wallet
+  balance (`TOOLSNAP_PREPAID=1`). With an API key they are refused here if the
+  server does not announce that it enforces the maximum (it is asked again
+  every five minutes) and, until a restart, if it ever charges a call without
+  confirming it. Some calls cost more than the default 0.10, such as
+  `video_generate` with `kling-pro`, a long `text_to_speech` or several images
+  at once: the answer says the price, and raising `TOOLSNAP_MAX_PRICE_USDC`
+  (and the session limit) allows them.
 
 ToolSnap's credential files are never read by the tools, with any option
 (`--allow-hidden` included): `~/.toolsnap/` and `~/.config/toolsnap/`. A

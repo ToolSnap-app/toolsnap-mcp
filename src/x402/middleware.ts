@@ -50,6 +50,12 @@ export const PRICE_MICRO_USDC_STR = "20000";
  */
 const BYTES32 = /^0x[0-9a-f]{64}$/i;
 
+/** r, s and v of a 65-byte signature. Some signers write v as 0 or 1 instead of 27 or 28. */
+const SIGNATURE_65 = /^0x([0-9a-f]{64})([0-9a-f]{64})(00|01|1b|1c)$/i;
+
+/** Half the secp256k1 order: USDC only accepts signatures whose s is not above it. */
+const MAX_S = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
+
 /** EIP-3009 typed-data types (from x402 EVM constants). */
 const AUTHORIZATION_TYPES = {
   TransferWithAuthorization: [
@@ -170,7 +176,8 @@ export interface VerifyResult {
   ok: boolean;
   reason?: string;
   authorization?: Eip3009Authorization;
-  signature?: string;
+  /** The payer's signature as USDC takes it: v written as 27 or 28. */
+  signature?: Hex;
   payer?: string;
 }
 
@@ -479,18 +486,20 @@ export async function isWhitelistedPayer(
   return null;
 }
 
-/** Split a 65-byte hex signature into { v, r, s } components. */
-function splitSignature(sig: string): { v: number; r: Hex; s: Hex } {
-  const clean = sig.startsWith("0x") ? sig.slice(2) : sig;
-  if (clean.length !== 130) {
-    throw new Error(`Invalid signature length: expected 130 hex chars, got ${clean.length}`);
-  }
-  const r = `0x${clean.slice(0, 64)}` as Hex;
-  const s = `0x${clean.slice(64, 128)}` as Hex;
-  let v = parseInt(clean.slice(128, 130), 16);
-  // Normalise Ethereum legacy v: 0 → 27, 1 → 28
-  if (v < 27) v += 27;
-  return { v, r, s };
+/**
+ * Split a payment signature into the v, r and s of transferWithAuthorization,
+ * or null if it does not have the form USDC's ECRecover library requires:
+ * exactly 65 bytes, v 27 or 28 (0 and 1 are converted) and s in the lower half
+ * of the curve order. Both the check before running anything and the
+ * settlement go through here.
+ */
+function splitSignature(sig: string): { v: 27 | 28; r: Hex; s: Hex } | null {
+  const m = SIGNATURE_65.exec(sig);
+  if (!m) return null;
+  const s = `0x${m[2]}` as Hex;
+  if (BigInt(s) > MAX_S) return null;
+  const v = m[3] === "00" || m[3].toLowerCase() === "1b" ? 27 : 28;
+  return { v, r: `0x${m[1]}` as Hex, s };
 }
 
 // ---------------------------------------------------------------------------
@@ -591,7 +600,8 @@ export function isPaymentRequiredResult(rpc: unknown): boolean {
  * Verify an x402 PaymentPayload (EIP-3009 / exact scheme).
  *
  * Steps:
- *  1. Parse and validate the payload structure (the nonce, exactly bytes32).
+ *  1. Parse and validate the payload structure (the nonce, exactly bytes32; the
+ *     signature, one that USDC accepts: see splitSignature).
  *  2. Recover EIP-712 signer and assert it equals authorization.from.
  *  3. Assert authorization.to === env.X402_PAY_TO_ADDRESS (case-insensitive).
  *  4. Assert value >= PRICE_MICRO_USDC.
@@ -625,8 +635,8 @@ export async function verifyPayment(
     return { ok: false, reason: "Missing payload field" };
   }
 
-  const signature = innerPayload["signature"] as string | undefined;
-  if (!signature || typeof signature !== "string") {
+  const rawSignature = innerPayload["signature"] as string | undefined;
+  if (!rawSignature || typeof rawSignature !== "string") {
     return { ok: false, reason: "Missing payload.signature" };
   }
 
@@ -652,6 +662,15 @@ export async function verifyPayment(
   if (!BYTES32.test(nonce)) {
     return { ok: false, reason: "Invalid nonce: expected bytes32 (0x and 64 hex characters)" };
   }
+  const parts = splitSignature(rawSignature);
+  if (!parts) {
+    return {
+      ok: false,
+      reason:
+        "Invalid signature: expected 65 bytes in hex (r, s, v) from a regular wallet, with v 27 or 28 (or 0 or 1) and s in the lower half of the curve order. Contract wallet signatures (EIP-1271, EIP-6492) are not supported",
+    };
+  }
+  const signature = `${parts.r}${parts.s.slice(2)}${parts.v.toString(16)}` as Hex;
 
   // --- 2. Recover EIP-712 signer ---
   let recovered: string;
@@ -673,7 +692,7 @@ export async function verifyPayment(
         validBefore: BigInt(validBefore),
         nonce: nonce as Hex,
       },
-      signature: signature as Hex,
+      signature,
     });
   } catch (err) {
     return {
@@ -882,7 +901,9 @@ export async function settlePayment(
     transport: http(env.BASE_RPC_URL),
   });
 
-  const { v, r, s } = splitSignature(signature);
+  const parts = splitSignature(signature);
+  if (!parts) throw new Error("Invalid signature: not the 65-byte form USDC requires");
+  const { v, r, s } = parts;
 
   const txHash = await walletClient.writeContract({
     address: USDC_ADDRESS,

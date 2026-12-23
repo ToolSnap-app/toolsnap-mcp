@@ -1499,8 +1499,10 @@ export async function dispatch(
         let settleDetail = "settler=relayer";
         if (cdpEnabled(env)) {
           const discovery = mcpDiscoveryFields(toolName, price.payPerCallStr);
+          const received = paymentPayload as { payload: Record<string, unknown> };
           cdpRequest = buildCdpRequest(
-            paymentPayload as Record<string, unknown>,
+            // The signature as we checked it: v 27 or 28, the only ones USDC takes.
+            { ...received, payload: { ...received.payload, signature: verifyResult.signature } },
             env.X402_PAY_TO_ADDRESS,
             price.payPerCallMicro,
             {

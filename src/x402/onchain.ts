@@ -37,8 +37,8 @@
  *                exact call to us.
  *  - pending:    a transaction we know of is not mined yet, nonce still unused.
  *  - unresolved: the nonce is spent but the transaction is not visible yet (a
- *                lagging load-balanced RPC), or the chain could not be read.
- *                Callers withhold and page a human.
+ *                lagging load-balanced RPC), ours included, or the chain could
+ *                not be read. Callers withhold and page a human.
  *
  * Reads use retryCount 0 (decision 16): this loop is the retry. RPC calls per
  * check: at most 6 per attempt plus one block-number read, and the expensive
@@ -200,10 +200,9 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
     await sleep(delay);
     try {
       // 1. The transaction we know of, if any.
-      let oursExact = false;
+      const tx = req.txHash ? await getTx(req.txHash) : null;
+      const oursExact = !!tx && isExactAuthorizationCall(tx, want);
       if (req.txHash) {
-        const tx = await getTx(req.txHash);
-        oursExact = !!tx && isExactAuthorizationCall(tx, want);
         if (oursExact) {
           const status = await getReceiptStatus(req.txHash);
           if (status === "success") return { status: "paid", txHash: req.txHash };
@@ -250,11 +249,12 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
         continue;
       }
       if (req.txHash && usedBy.toLowerCase() === req.txHash.toLowerCase()) {
-        if (!oursExact) {
+        if (tx && !oursExact) {
           return { status: "unpaid", reason: `nonce spent by ${usedBy}, which is not a direct transferWithAuthorization of this authorization to us` };
         }
-        // Our exact call spent it, its receipt is just not served yet (lagging RPC).
-        last = { status: "unresolved", reason: `nonce spent by ${usedBy} (ours), receipt not visible yet` };
+        // Not seen is not "not ours": the RPC that answered getTx, or the
+        // receipt, may be behind the one that served the logs.
+        last = { status: "unresolved", reason: `nonce spent by ${usedBy} (ours), ${tx ? "receipt" : "transaction"} not visible yet` };
         continue;
       }
       const theirs = await getTx(usedBy);

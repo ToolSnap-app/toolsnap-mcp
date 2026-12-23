@@ -1292,6 +1292,54 @@ console.log("N2. Honest deposit, our tx mined, RPC lagging on receipts and logs"
   assert(!hasData(r) && meta(r)?.result_withheld === true && unresolvedPages().length === 1, "pay-per-call with a lagging RPC: withheld and paged (never delivered unpaid)");
 }
 
+console.log("N3. The RPCs disagree: the nonce already shows as spent, our transaction not yet");
+{
+  const pay = async (what: "call" | "deposit", h: Harness, p?: Record<string, any>) => {
+    p ??= await signedPayload(what === "call" ? IMAGE_PRICE : 500_000n);
+    const r = what === "call" ? await imageCall(h.env, p) : await call(h.env, "account_deposit", {}, p);
+    await flushBackground();
+    const row = h.d1.sqlite.prepare("SELECT balance_micro AS b FROM balances WHERE address = ?").get(p.payload.authorization.from.toLowerCase()) as { b: number } | undefined;
+    return { r, credited: row?.b ?? 0, tx: chain.spentBy.get(key(p.payload.authorization.from, p.payload.authorization.nonce)) };
+  };
+  const inDoubt = (what: "call" | "deposit", { r, credited }: Awaited<ReturnType<typeof pay>>) =>
+    r.result?.isError === true && credited === 0 && !/not charged/.test(text(r)) && unresolvedPages().length === 1 &&
+    (what === "call" ? meta(r)?.result_withheld === true && /may still go through/.test(text(r)) : meta(r)?.errorReason === "deposit_unconfirmed");
+  const harness = (what: "call" | "deposit") => makeHarness({ spareRpc: true, settler: what === "call" ? "cdp" : "relayer" });
+
+  // Our relayer's transaction, not seen by the first read of it, or by any.
+  for (const what of ["call", "deposit"] as const) {
+    for (const unseen of [1, Infinity]) {
+      reset("unreachable");
+      let reads = 0;
+      rpcFault = (_rpc, m) => (m === "eth_getTransactionByHash" && ++reads <= unseen ? "none" : undefined);
+      const out = await pay(what, harness(what));
+      if (unseen === 1) {
+        assert(reads === 2 && meta(out.r)?.success === true && meta(out.r)?.transaction === out.tx && (what === "call" ? hasImage(out.r) : out.credited === 500_000), `${what}: our tx seen at the second attempt: paid, ${what === "call" ? "delivered" : "credited"}`, text(out.r).slice(0, 250));
+        assert(unresolvedPages().length === 0, `${what}: and nobody is paged`, unresolvedPages()[0]);
+      } else {
+        assert(inDoubt(what, out) && text(out.r).includes(out.tx!), `${what}: our tx never seen: in doubt with its hash and paged, never "not charged"`, text(out.r).slice(0, 250));
+      }
+    }
+  }
+
+  // The hash CDP gave us, unseen at first: ours is paid; one that spent the
+  // nonce on something else is unpaid for good as soon as it is seen.
+  const CDP_PENDING = "0x" + "ee".repeat(32);
+  for (const [unseen, ours] of [[1, true], [0, false], [1, false]] as const) {
+    reset("pending_forever");
+    const p = await signedPayload(IMAGE_PRICE);
+    const a = authOf(p);
+    onFal = () => { mineTwa(CDP_PENDING, ours ? a : { ...a, to: a.from, value: 1n }); onFal = null; };
+    let reads = 0;
+    rpcFault = (_rpc, m) => (m === "eth_getTransactionByHash" && ++reads <= unseen ? "none" : undefined);
+    const { r } = await pay("call", harness("call"), p);
+    const label = `CDP's hash, ${unseen ? "unseen at first" : "seen at once"}, ${ours ? "our payment" : "another transfer"}`;
+    if (ours) assert(hasImage(r) && meta(r)?.transaction === CDP_PENDING && !meta(r)?.pending, `${label}: paid and delivered`, text(r).slice(0, 250));
+    else assert(!hasImage(r) && /You were not charged/.test(text(r)) && /not a direct transferWithAuthorization/.test(text(r)) && reads === unseen + 1 && unresolvedPages().length === 0, `${label}: unpaid for good, nobody paged`, `${reads} reads; ${text(r).slice(0, 250)}`);
+  }
+  chain.txs.delete(CDP_PENDING);
+}
+
 console.log("H2. Every deposit with a transaction sent and no credit pages someone");
 {
   reset();
@@ -1613,6 +1661,12 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
   rpcFault = (rpc, m) => (rpc === 0 && /^eth_getTransaction(ByHash|Receipt)$/.test(m) ? { code: -32602, message: "Archive requests require a personal token" } : undefined);
   h = makeHarness({ spareRpc: true });
   await measure("4 images: CDP down -> relayer, tx not seen by the first RPC (-32602)", () => images(h.env));
+  // The logs say our transaction spent the nonce, and no RPC shows it.
+  await presign(FOUR_PRICE, 1);
+  reset("unreachable");
+  rpcFault = (rpc, m) => (m !== "eth_getTransactionByHash" ? undefined : rpc === 0 ? { code: -32602, message: "Archive requests require a personal token" } : "none");
+  h = makeHarness({ spareRpc: true });
+  await measure("4 images: CDP down -> relayer, tx in the logs but never seen", () => images(h.env));
   reset("unreachable");
   h = makeHarness({ spareRpc: true });
   onFal = () => { rpcDown = true; onFal = null; };

@@ -13,7 +13,6 @@
 import {
   createPublicClient,
   createWalletClient,
-  http,
   recoverTypedDataAddress,
   getAddress,
   BaseError,
@@ -23,6 +22,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { usdcToMicro } from "./prepaid.js";
+import { baseTransport, type BaseRpcEnv } from "./rpc.js";
 import { FAL_DYNAMIC_PRICERS } from "../fal/pricing.js";
 import { AI_DYNAMIC_PRICERS } from "../ai/pricing.js";
 
@@ -117,11 +117,10 @@ const EIP3009_ABI = [
 // ---------------------------------------------------------------------------
 
 /** Bindings relevant to x402 (subset of full Env). */
-export interface X402Env {
+export interface X402Env extends BaseRpcEnv {
   X402_PAY_TO_ADDRESS: string;
   X402_NETWORK: string;
   X402_PRICE_USDC: string;
-  BASE_RPC_URL: string;
   RELAYER_PRIVATE_KEY: string;
   X402_NONCES: KVNamespace;
 }
@@ -856,10 +855,7 @@ export async function verifyPayment(
   try {
     const publicClient = createPublicClient({
       chain: base,
-      // viem shares batches across the whole isolate, keyed by URL, and a Worker
-      // request cannot wait on another request's fetch: it would hang. The
-      // fragment (never sent) keeps each payment's batch its own.
-      transport: http(`${env.BASE_RPC_URL}#${crypto.randomUUID()}`, { batch: true }),
+      transport: baseTransport(env, { batch: true }),
       ccipRead: false, // a revert must never make this server fetch a URL
     });
 
@@ -985,7 +981,7 @@ export async function settlePayment(
   const walletClient = createWalletClient({
     account,
     chain: base,
-    transport: http(env.BASE_RPC_URL),
+    transport: baseTransport(env),
   });
 
   const parts = splitSignature(signature);

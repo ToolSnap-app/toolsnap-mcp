@@ -46,7 +46,6 @@
  */
 import {
   createPublicClient,
-  http,
   getAddress,
   parseAbiItem,
   encodeEventTopics,
@@ -57,6 +56,7 @@ import {
 } from "viem";
 import { base } from "viem/chains";
 import { USDC_ADDRESS } from "./middleware.js";
+import { baseTransport, type BaseRpcEnv } from "./rpc.js";
 
 const AUTHORIZATION_STATE_ABI = [
   {
@@ -108,9 +108,7 @@ export type PaidCheck =
   | { status: "pending"; reason: string }
   | { status: "unresolved"; reason: string };
 
-export interface PaidCheckEnv {
-  BASE_RPC_URL: string;
-}
+export type PaidCheckEnv = BaseRpcEnv;
 
 /** This authorization, as signed and verified, plus our receiving address. */
 export interface PaidCheckRequest {
@@ -171,7 +169,7 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
     args: { authorizer: from, nonce },
   }) as Hex[];
   const canceledSig = (encodeEventTopics({ abi: [AUTHORIZATION_CANCELED_EVENT], eventName: "AuthorizationCanceled" }) as Hex[])[0];
-  const client = createPublicClient({ chain: base, transport: http(env.BASE_RPC_URL, { retryCount: 0 }) });
+  const client = createPublicClient({ chain: base, transport: baseTransport(env, { retryCount: 0 }) });
 
   const txCache = new Map<string, { to: string | null; input: string } | null>();
   const getTx = async (hash: string) => {
@@ -194,13 +192,14 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
     }
   };
 
+  // Kept across attempts: a later one may ask an RPC that has not seen the receipt.
+  let oursMined = false;
   let latest: bigint | null = null;
   let last: PaidCheck = { status: "unresolved", reason: "not checked" };
   for (const delay of pollDelaysMs) {
     await sleep(delay);
     try {
       // 1. The transaction we know of, if any.
-      let oursMined = false;
       let oursExact = false;
       if (req.txHash) {
         const tx = await getTx(req.txHash);
@@ -208,7 +207,7 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
         if (oursExact) {
           const status = await getReceiptStatus(req.txHash);
           if (status === "success") return { status: "paid", txHash: req.txHash };
-          oursMined = status !== null;
+          oursMined ||= status !== null;
         } else if (tx) {
           oursMined = true; // not our call (a settler returned an unrelated hash): ignore it
         }

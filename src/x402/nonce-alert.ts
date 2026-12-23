@@ -111,12 +111,13 @@ export function alertPaymentUnresolved(
   const text = [
     info.kind === "deposit"
       ? "⚠️ *x402: depósito sin abonar*"
-      : `⚠️ *x402: pago sin resolver, resultado ${info.delivered ? "entregado" : "retenido"}* (${info.tool ?? "?"})`,
+      : `⚠️ *x402: pago sin resolver, resultado ${info.delivered ? "entregado" : "retenido"}* (\`${info.tool ?? "?"}\`)`,
     `payer: \`${info.payer}\``,
     `importe: ${Number(info.amountMicro) / 1_000_000} USDC`,
     `tx: \`${info.txHash ?? "(ninguna enviada por nosotros)"}\``,
     `nonce: \`${info.nonce}\``,
-    `motivo: ${info.reason.slice(0, 200)}`,
+    // As code: settlers' error codes (insufficient_funds) carry underscores too.
+    `motivo: \`${info.reason.slice(0, 200).replaceAll("`", "'")}\``,
     info.kind === "deposit"
       ? "Mirar en Basescan la transacción con AuthorizationUsed(payer, nonce): si lleva un Transfer del payer a nuestra dirección por el importe, abonar a mano (el nonce está reservado: no se abonará dos veces). Consulta de conciliación en la PR #181."
       : `Mirar en Basescan la transacción con AuthorizationUsed(payer, nonce): ${info.delivered ? "si no nos pagó, el cliente recibió el resultado gratis" : "si nos pagó, el cliente pagó sin recibir el resultado"}. Avisos de este tipo, como mucho uno cada 10 min.`,

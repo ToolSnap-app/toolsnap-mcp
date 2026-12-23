@@ -24,7 +24,7 @@
  * log lookup in onchain.ts needs 1,800 blocks: dRPC's free plan refuses it, so
  * if only dRPC is left that check ends "unresolved" and pages someone.
  */
-import { ExecutionRevertedError, http, keccak256, type Hex, type Transport } from "viem";
+import { ExecutionRevertedError, http, keccak256, type Hex, type HttpTransportConfig, type Transport } from "viem";
 
 export interface BaseRpcEnv {
   BASE_RPC_URL: string;
@@ -32,6 +32,9 @@ export interface BaseRpcEnv {
   BASE_RPC_FALLBACK_URLS?: string;
 }
 
+const BROADCAST = "eth_sendRawTransaction";
+/** dRPC's free plan refuses a batch of more than 3 (code 31, seen 2026-12-23). */
+const BATCH_SIZE = 3;
 const COOLDOWN_MS = 60_000;
 /** Per RPC, when there are spares: three hanging in a row must not take 30 s. */
 const TIMEOUT_MS = 4_000;
@@ -57,19 +60,40 @@ export function resetRpcCooldownForTest(): void {
   coolingUntil.clear();
 }
 
+/**
+ * http() with a batch for everything but the broadcast. That one has nothing to
+ * share a request with, and an RPC that refuses a batch as such would read as
+ * one that refused the transaction. In a batch, viem takes a reply with neither
+ * result nor error for a result; here it is no answer, as it is outside one.
+ */
+function batchedHttp(url: string, config: HttpTransportConfig): Transport {
+  return ((args) => {
+    const batched = http(url, { ...config, batch: { batchSize: BATCH_SIZE } })(args);
+    const alone = http(url, config)(args);
+    const request = async (...params: Parameters<typeof batched.request>) => {
+      if ((params[0] as { method: string }).method === BROADCAST) return alone.request(...params);
+      const result = await batched.request(...params);
+      if (result === undefined) throw new Error("The RPC answered with neither a result nor an error");
+      return result;
+    };
+    return { ...batched, request };
+  }) as Transport;
+}
+
 export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCount?: number } = {}): Transport {
   // A batch must stay within its request: a Worker request cannot wait on
   // another request's fetch, it would hang. viem shared batches across the whole
   // isolate, keyed by URL, until 2.58 made them per http(). The fragment (never
   // sent) keeps each client's batch its own either way.
   const own = opts.batch ? `#${crypto.randomUUID()}` : "";
+  const rpcHttp = opts.batch ? batchedHttp : http;
   const spare = (env.BASE_RPC_FALLBACK_URLS ?? "").split(",").map((u) => u.trim()).filter(Boolean);
-  if (!spare.length) return http(env.BASE_RPC_URL + own, opts);
+  if (!spare.length) return rpcHttp(env.BASE_RPC_URL + own, { retryCount: opts.retryCount });
 
   return ((args) => {
     const rpcs = [env.BASE_RPC_URL, ...spare].map((url) => ({
       url,
-      transport: http(url + own, { batch: opts.batch, retryCount: 0, timeout: TIMEOUT_MS })({ ...args, retryCount: 0 }),
+      transport: rpcHttp(url + own, { retryCount: 0, timeout: TIMEOUT_MS })({ ...args, retryCount: 0 }),
     }));
     const request = async (...params: Parameters<(typeof rpcs)[0]["transport"]["request"]>) => {
       const { method, params: rpcParams } = params[0] as { method: string; params?: unknown[] };
@@ -87,7 +111,7 @@ export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCou
           const limited = LIMITED_CODES.has(code as number) || LIMITED_TEXT.test(said);
           const judged = typeof code === "number" && !noSuchMethod && !limited;
           // Answers, not failures: another RPC must not be asked.
-          if (method === "eth_sendRawTransaction" && judged) {
+          if (method === BROADCAST && judged) {
             if (ALREADY_KNOWN.test(said) || (unanswered && NONCE_TOO_LOW.test(said))) return keccak256(rpcParams![0] as Hex);
             throw err;
           }
@@ -100,7 +124,7 @@ export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCou
         }
       }
       // Nobody could tell, and one of them may have taken it: let the chain decide.
-      if (method === "eth_sendRawTransaction" && unanswered) return keccak256(rpcParams![0] as Hex);
+      if (method === BROADCAST && unanswered) return keccak256(rpcParams![0] as Hex);
       throw failure;
     };
     return { ...rpcs[0].transport, request };

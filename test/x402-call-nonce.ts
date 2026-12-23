@@ -30,6 +30,7 @@ import {
   encodeFunctionData,
   toFunctionSelector,
   encodeEventTopics,
+  recoverTypedDataAddress,
   type Address,
   type Hex,
 } from "viem";
@@ -88,8 +89,16 @@ const TWA_ABI = [
     ],
   },
 ] as const;
+const USDC_DOMAIN = { name: USDC_EIP712_NAME, version: USDC_EIP712_VERSION, chainId: 8453, verifyingContract: USDC_ADDRESS } as const;
+const TWA_TYPES = {
+  TransferWithAuthorization: [
+    { name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" },
+    { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" },
+  ],
+} as const;
 const SEL_BALANCE = toFunctionSelector("balanceOf(address)");
 const SEL_AUTH_STATE = toFunctionSelector("authorizationState(address,bytes32)");
+const SEL_TWA = toFunctionSelector("transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,uint8,bytes32,bytes32)");
 const SEL_CANCEL = toFunctionSelector("cancelAuthorization(address,bytes32,uint8,bytes32,bytes32)");
 const BLOCK = 0x100000n;
 /** A batching contract the attacker controls (finding H1). */
@@ -104,7 +113,18 @@ const chain = {
   txs: new Map<string, ChainTx>(), // tx hash -> mined transaction
   spentBy: new Map<string, string>(), // payer:nonce -> tx hash that used it
   canceledBy: new Map<string, string>(), // payer:nonce -> tx hash that canceled it
+  /** Accounts with code (EIP-7702): whether their isValidSignature accepts the payer's plain signature. */
+  delegated: new Map<string, "accepts" | "rejects" | "accepts, for 5M gas">(),
+  blacklisted: new Set<string>(),
 };
+/** Base mines every 2 s: the timestamp of the latest block. */
+const blockTime = () => BigInt(Math.floor(Date.now() / 2000) * 2);
+/** Seconds the node answering eth_call is behind the chain (up to 23 s seen on the public RPC). */
+let rpcBlocksBehindSec = 0n;
+/** The simulated transfer gets this JSON-RPC error instead of an answer. */
+let simulationRpcError: { code: number; message: string } | null = null;
+/** JSON-RPC methods of each HTTP request to the RPC. */
+const rpcRequests: string[][] = [];
 /** What the relayer's raw transaction does once broadcast. */
 let relayerTx: "mine" | "revert" | "stuck" = "mine";
 /** A load-balanced RPC lagging behind: this many tx/receipt/log reads come back empty. */
@@ -126,10 +146,39 @@ function ecrecoverError(v: number, s: Hex): string | null {
   if (v !== 27 && v !== 28) return "ECRecover: invalid signature 'v' value";
   return null;
 }
-/** A facilitator that forwards the signature as it came. */
-function rawSignatureError(sig: string): string | null {
-  if (sig.length !== 132) return "FiatTokenV2: invalid signature";
-  return ecrecoverError(parseInt(sig.slice(130), 16), `0x${sig.slice(66, 130)}`);
+/**
+ * Why USDC would revert this transferWithAuthorization in a block with that
+ * timestamp, or null. Same conditions and messages as the real contract
+ * (compared with eth_call on Base).
+ */
+async function twaRevert(input: Hex, time: bigint, gas = 30_000_000n): Promise<string | null> {
+  const [from, to, value, validAfter, validBefore, nonce, v, r, s] = decodeFunctionData({ abi: TWA_ABI, data: input }).args;
+  if ([from, to].some((a) => chain.blacklisted.has(a.toLowerCase()))) return "Blacklistable: account is blacklisted";
+  if (time <= validAfter) return "FiatTokenV2: authorization is not yet valid";
+  if (time >= validBefore) return "FiatTokenV2: authorization is expired";
+  if (spent(from, nonce)) return "FiatTokenV2: authorization is used or canceled";
+  const code = chain.delegated.get(from.toLowerCase());
+  if (code) return code === "accepts" || (code !== "rejects" && gas > 5_000_000n) ? null : "FiatTokenV2: invalid signature";
+  if (gas < 100_000n) return "out of gas"; // about what a regular account needs on Base
+  const bad = ecrecoverError(v, s);
+  if (bad) return bad;
+  const signer = await recoverTypedDataAddress({
+    domain: USDC_DOMAIN,
+    types: TWA_TYPES,
+    primaryType: "TransferWithAuthorization",
+    message: { from, to, value, validAfter, validBefore, nonce },
+    signature: `${r}${s.slice(2)}${v.toString(16)}` as Hex,
+  });
+  return signer === from ? null : "FiatTokenV2: invalid signature";
+}
+/** The calldata of a facilitator that forwards the signature as it came. */
+function rawInput(a: Auth, sig: string): Hex | null {
+  if (sig.length !== 132) return null;
+  return encodeFunctionData({
+    abi: TWA_ABI,
+    functionName: "transferWithAuthorization",
+    args: [getAddress(a.from), getAddress(a.to), a.value, a.validAfter, a.validBefore, a.nonce as Hex, parseInt(sig.slice(130), 16), sig.slice(0, 66) as Hex, `0x${sig.slice(66, 130)}`],
+  });
 }
 
 function usedLog(a: Auth): Log {
@@ -209,7 +258,7 @@ function receiptJson(hash: string, t: ChainTx) {
   };
 }
 
-function rpcResult(method: string, params: any[]): unknown {
+async function rpcResult(method: string, params: any[]): Promise<unknown> {
   switch (method) {
     case "eth_call": {
       const data = String(params[0]?.data ?? params[0]?.input ?? "");
@@ -218,15 +267,23 @@ function rpcResult(method: string, params: any[]): unknown {
         const [from, nonce] = decodeAbiParameters([{ type: "address" }, { type: "bytes32" }], ("0x" + data.slice(10)) as Hex);
         return "0x" + (spent(from, nonce) ? "1" : "0").padStart(64, "0");
       }
+      if (data.startsWith(SEL_TWA)) {
+        if (simulationRpcError) throw Object.assign(new Error(simulationRpcError.message), { code: simulationRpcError.code });
+        const time = params[3]?.time ? BigInt(params[3].time) : blockTime() - rpcBlocksBehindSec;
+        const bad = await twaRevert(data as Hex, time, params[0].gas ? BigInt(params[0].gas) : undefined);
+        if (bad) throw new Error(`execution reverted: ${bad}`);
+        return "0x";
+      }
       throw new Error("unmocked eth_call");
     }
     case "eth_chainId": return "0x2105";
     case "eth_blockNumber": return blockHex;
-    case "eth_getTransactionCount": onRelayerPrepare?.(); return "0x0";
+    case "eth_getTransactionCount":
+      onRelayerPrepare?.();
+      await sleep(20); // parallel copies reach the reservation before the first one is mined
+      return "0x0";
     case "eth_estimateGas": {
-      const { args } = decodeFunctionData({ abi: TWA_ABI, data: params[0].data ?? params[0].input });
-      if (spent(args[0], args[5])) throw new Error("execution reverted: FiatTokenV2: authorization is used or canceled");
-      const bad = ecrecoverError(args[6], args[8]);
+      const bad = await twaRevert(params[0].data ?? params[0].input, blockTime());
       if (bad) throw new Error(`execution reverted: ${bad}`);
       return "0x186a0";
     }
@@ -298,18 +355,20 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const text = req.method === "GET" ? "" : await req.text();
   const body = text && (text.startsWith("{") || text.startsWith("[")) ? JSON.parse(text) : null;
 
-  if (url === RPC_URL) {
+  if (url.replace(/#.*/, "") === RPC_URL) {
     if (rpcDown) return new Response("<html>503 Service Unavailable</html>", { status: 503 });
-    const one = (m: { id: number; method: string; params: any[] }) => {
+    rpcRequests.push((Array.isArray(body) ? body : [body]).map((m: { method: string }) => m.method));
+    const one = async (m: { id: number; method: string; params: any[] }) => {
       try {
-        return { jsonrpc: "2.0", id: m.id, result: rpcResult(m.method, m.params ?? []) };
+        return { jsonrpc: "2.0", id: m.id, result: await rpcResult(m.method, m.params ?? []) };
       } catch (e) {
         const msg = (e as Error).message;
         // Unknown methods answer "method not found" like a real node (viem then falls back).
-        return { jsonrpc: "2.0", id: m.id, error: { code: msg.startsWith("unmocked RPC") ? -32601 : 3, message: msg } };
+        const code = (e as { code?: number }).code ?? (msg.startsWith("unmocked RPC") ? -32601 : 3);
+        return { jsonrpc: "2.0", id: m.id, error: { code, message: msg } };
       }
     };
-    return json(Array.isArray(body) ? body.map(one) : one(body));
+    return json(Array.isArray(body) ? await Promise.all(body.map(one)) : await one(body));
   }
   if (url === `${CDP}/verify`) {
     const a = body?.paymentPayload?.payload?.authorization;
@@ -323,8 +382,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     await sleep(5);
     const cdpTx = txHashOf(`cdp:${a.nonce}:${cdpSettleCalls}`);
     if (settleMode === "unreachable") throw new TypeError("fetch failed");
-    const bad = rawSignatureError(body.paymentPayload.payload.signature);
-    if (bad) return json({ success: false, errorReason: "invalid_exact_evm_transaction_failed", errorMessage: bad, transaction: "", network: "eip155:8453" }, 400);
+    const input = rawInput(auth, body.paymentPayload.payload.signature);
+    const bad = input ? await twaRevert(input, blockTime()) : "FiatTokenV2: invalid signature";
+    // A nonce already spent keeps the answers of each settle mode below.
+    const alreadySpent = spent(a.from, a.nonce);
+    if (bad && !alreadySpent) return json({ success: false, errorReason: "invalid_exact_evm_transaction_failed", errorMessage: bad, transaction: "", network: "eip155:8453" }, 400);
     if (settleMode === "fail") return json({ success: false, errorReason: "insufficient_funds", transaction: "", network: "eip155:8453" }, 400);
     if (settleMode === "pending_then_nonce_used") {
       if (!spent(a.from, a.nonce) && mineTwa(cdpTx, auth, CDP_SUFFIX)) {
@@ -429,6 +491,11 @@ const flushBackground = async () => {
 function reset(mode: SettleMode = "chain") {
   settleMode = mode;
   relayerTx = "mine";
+  chain.delegated.clear();
+  chain.blacklisted.clear();
+  rpcBlocksBehindSec = 0n;
+  simulationRpcError = null;
+  rpcRequests.length = 0;
   rpcLag = 0;
   rpcDown = false;
   onRelayerPrepare = null;
@@ -443,17 +510,12 @@ function reset(mode: SettleMode = "chain") {
 }
 
 const randomNonce = () => ("0x" + Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString("hex")) as Hex;
-async function signedPayload(value: bigint, account: PrivateKeyAccount = privateKeyToAccount(generatePrivateKey()), validFor = 300, nonce: Hex = randomNonce()): Promise<Record<string, any>> {
+async function signedPayload(value: bigint, account: PrivateKeyAccount = privateKeyToAccount(generatePrivateKey()), validFor = 300, nonce: Hex = randomNonce(), validSince = 60): Promise<Record<string, any>> {
   const now = Math.floor(Date.now() / 1000);
-  const authorization = { from: account.address, to: getAddress(PAY_TO), value, validAfter: BigInt(now - 60), validBefore: BigInt(now + validFor), nonce };
+  const authorization = { from: account.address, to: getAddress(PAY_TO), value, validAfter: BigInt(now - validSince), validBefore: BigInt(now + validFor), nonce };
   const signature = await account.signTypedData({
-    domain: { name: USDC_EIP712_NAME, version: USDC_EIP712_VERSION, chainId: 8453, verifyingContract: USDC_ADDRESS },
-    types: {
-      TransferWithAuthorization: [
-        { name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" },
-        { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" },
-      ],
-    },
+    domain: USDC_DOMAIN,
+    types: TWA_TYPES,
     primaryType: "TransferWithAuthorization",
     message: authorization,
   });
@@ -655,6 +717,124 @@ console.log("A4c. A signature USDC does not accept is refused before anything ru
   }
 }
 
+console.log("A4d. The transfer is simulated before anything runs");
+{
+  const rows = (h: Harness) => h.d1.sqlite.prepare("SELECT nonce FROM x402_call_nonces").all().length;
+  const newAccount = () => privateKeyToAccount(generatePrivateKey());
+  const refuses = async (settler: "relayer" | "cdp", label: string, setup: (payer: string) => void, reason: RegExp) => {
+    const rejected = (r: Record<string, any>) => isPaymentRequired(r) && reason.test(JSON.stringify(r.result.structuredContent));
+    const start = async (value: bigint) => {
+      reset();
+      const account = newAccount();
+      setup(account.address.toLowerCase());
+      return { h: makeHarness({ settler }), p: await signedPayload(value, account) };
+    };
+    let { h, p } = await start(IMAGE_PRICE);
+    const r = await imageCall(h.env, p);
+    assert(rejected(r) && falCalls === 0, `${settler}, ${label}: image_generate does not run`, `fal ${falCalls}: ${text(r).slice(0, 200)}`);
+    assert(cdpSettleCalls === 0 && rawTxSent === 0 && rows(h) === 0, `${settler}, ${label}: nothing settles and the nonce is not taken`);
+
+    ({ h, p } = await start(QUERY_PRICE));
+    const viaTool = await call(h.env, TOOL, QUERY_ARGS, p, true);
+    const viaHttp = await handleX402HttpTool(
+      new Request(`https://mcp.toolsnap.app/x402/tools/${TOOL}`, {
+        method: "POST",
+        headers: { "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(p)).toString("base64"), "content-type": "application/json" },
+        body: JSON.stringify(QUERY_ARGS),
+      }),
+      h.env,
+      ctx
+    );
+    assert(rejected(viaTool) && viaHttp.status === 402 && dataFetches === 0, `${settler}, ${label}: nor through use_tool or the HTTP door`, `status ${viaHttp.status}, ran ${dataFetches}`);
+
+    ({ h, p } = await start(500_000n));
+    let relayerAsked = false;
+    onRelayerPrepare = () => { relayerAsked = true; };
+    const d = await call(h.env, "account_deposit", {}, p);
+    assert(reason.test(String(d.error?.message)) && !relayerAsked && rows(h) === 0, `${settler}, ${label}: a deposit is refused before settling`, JSON.stringify(d).slice(0, 200));
+  };
+
+  for (const settler of ["relayer", "cdp"] as const) {
+    await refuses(settler, "account whose code rejects the signature", (a) => chain.delegated.set(a, "rejects"), /cannot be settled.*invalid signature/);
+    await refuses(settler, "blacklisted payer", (a) => chain.blacklisted.add(a), /cannot be settled.*blacklisted/);
+    await refuses(settler, "account whose code takes 5M gas", (a) => chain.delegated.set(a, "accepts, for 5M gas"), /cannot be settled.*invalid signature/);
+    // Not a revert: the node could not answer. Fail closed, and do not blame the payment.
+    await refuses(settler, "simulation without an answer", () => { simulationRpcError = { code: -32000, message: "header not found" }; }, /RPC error: header not found/);
+    await refuses(settler, "node with an internal error", () => { simulationRpcError = { code: -32603, message: "internal error" }; }, /RPC error: internal error/);
+
+    const pays = async (label: string, setup: (payer: string) => void, validSince = 600) => {
+      reset();
+      const account = newAccount();
+      setup(account.address.toLowerCase());
+      const h = makeHarness({ settler });
+      const r = await imageCall(h.env, await signedPayload(IMAGE_PRICE, account, 300, randomNonce(), validSince));
+      assert(hasImage(r) && meta(r)?.success === true, `${settler}, ${label}: paid and delivered`, text(r).slice(0, 200));
+      const d = await call(h.env, "account_deposit", {}, await signedPayload(500_000n, account, 300, randomNonce(), validSince));
+      assert(d.result && !d.result.isError, `${settler}, ${label}: a deposit is credited`, JSON.stringify(d).slice(0, 200));
+    };
+    await pays("regular account", () => {});
+    await pays("account whose code accepts the signature", (a) => chain.delegated.set(a, "accepts"));
+    // The simulation must not depend on how fresh the answering node is.
+    await pays("validAfter = now - 10, node 23 s behind", () => { rpcBlocksBehindSec = 23n; }, 10);
+  }
+
+  // USDC wants a block strictly after validAfter: wait for it, then run.
+  reset();
+  const fresh = await Promise.all(
+    (["relayer", "cdp"] as const).flatMap((settler) =>
+      [0, 1].map(async (validSince) => {
+        const h = makeHarness({ settler });
+        const [r, d] = await Promise.all([
+          imageCall(h.env, await signedPayload(IMAGE_PRICE, newAccount(), 300, randomNonce(), validSince)),
+          call(h.env, "account_deposit", {}, await signedPayload(500_000n, newAccount(), 300, randomNonce(), validSince)),
+        ]);
+        return { label: `${settler}, validAfter = now - ${validSince}`, r, d };
+      })
+    )
+  );
+  for (const { label, r, d } of fresh) {
+    assert(hasImage(r) && meta(r)?.success === true, `${label}: paid and delivered`, text(r).slice(0, 200));
+    assert(d.result && !d.result.isError, `${label}: a deposit is credited`, JSON.stringify(d).slice(0, 200));
+  }
+
+  reset();
+  const h = makeHarness();
+  await queryCall(h.env, await signedPayload(QUERY_PRICE));
+  assert(rpcRequests[0]?.join() === "eth_call,eth_call,eth_call", "balance, nonce and simulation travel in one HTTP request", JSON.stringify(rpcRequests));
+
+  // On Workers a request that waits on another request's fetch hangs.
+  reset();
+  const pair = await Promise.all([signedPayload(QUERY_PRICE), signedPayload(QUERY_PRICE)]);
+  await Promise.all(pair.map((p) => queryCall(h.env, p)));
+  assert(rpcRequests.filter((m) => m.join() === "eth_call,eth_call,eth_call").length === 2, "two payments at once never share an HTTP request", JSON.stringify(rpcRequests));
+
+  // The error a client reads carries neither the RPC URL nor the calldata.
+  reset();
+  rpcDown = true;
+  const down = JSON.stringify(await queryCall(h.env, await signedPayload(QUERY_PRICE)));
+  assert(/RPC error/.test(down) && !down.includes(RPC_URL) && !down.includes("0xe3ee160e"), "an RPC failure does not leak the RPC URL or the calldata", down.slice(0, 300));
+
+  for (const down of [true, false]) {
+    // Past the check, settlement fails: the RPC goes down, or USDC reverts.
+    reset();
+    onFal = () => { rpcDown = down; };
+    const account = newAccount();
+    if (!down) onFal = () => void chain.delegated.set(account.address.toLowerCase(), "rejects");
+    const p = await signedPayload(IMAGE_PRICE, account);
+    const out = JSON.stringify(await imageCall(makeHarness({ settler: "relayer" }).env, p));
+    const sig = p.payload.signature.slice(2, 66);
+    assert(/withheld/.test(out) && !out.includes(RPC_URL) && !out.includes(sig), `nor does a failed settlement (${down ? "RPC down" : "revert"})`, out.slice(0, 400));
+  }
+
+  // The wait counts against validBefore, and the simulated time is not ahead of ours.
+  reset();
+  const deposit = async (validFor: number, validSince: number) =>
+    call(makeHarness({ settler: "relayer" }).env, "account_deposit", {}, await signedPayload(500_000n, newAccount(), validFor, randomNonce(), validSince));
+  const [tight, enough] = await Promise.all([deposit(8, 0), deposit(20, 60)]);
+  assert(/expiring too soon/.test(String(tight.error?.message)), "a deposit that would expire while waiting is refused", JSON.stringify(tight).slice(0, 200));
+  assert(enough.result && !enough.result.isError, "a deposit with 20 s left is credited", JSON.stringify(enough).slice(0, 200));
+}
+
 console.log("A5. Five different authorizations from one wallet in parallel");
 {
   reset();
@@ -808,7 +988,7 @@ console.log("H. account_deposit");
   const bal = h.d1.sqlite.prepare("SELECT balance_micro AS b FROM balances WHERE address = ?").get(addr) as { b: number } | undefined;
   const ok = rs.filter((r) => r.result && !r.result.isError);
   const refused = rs.filter((r) => r.error?.code === 402 && /already in use/.test(r.error.message));
-  assert(rawTxSent === 1 && ok.length === 1 && refused.length === 2, "same authorization x3 in parallel: one transfer, one success, two 402", `tx ${rawTxSent}`);
+  assert(rawTxSent === 1 && ok.length === 1 && refused.length === 2, "same authorization x3 in parallel: one transfer, one success, two 402", `tx ${rawTxSent}: ${JSON.stringify(rs.map((r) => r.error?.message ?? "ok"))}`);
   assert(bal?.b === 500_000, "credited once", `balance ${bal?.b}`);
   const again = await call(h.env, "account_deposit", {}, p);
   const bal2 = h.d1.sqlite.prepare("SELECT balance_micro AS b FROM balances WHERE address = ?").get(addr) as { b: number };

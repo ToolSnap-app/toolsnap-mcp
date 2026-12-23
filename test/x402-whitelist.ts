@@ -55,7 +55,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     dataFetches++;
     return new Response(JSON.stringify({ items: [{ name: "alpha" }, { name: "beta" }] }), { headers: { "content-type": "application/json" } });
   }
-  if (req.url === RPC_URL) {
+  if (req.url.replace(/#.*/, "") === RPC_URL) {
     rpcCalls++;
     return new Response("<html>503 Service Unavailable</html>", { status: 503 });
   }

@@ -90,7 +90,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   calls.push({ url, body, at: tick++ });
   order.push(url);
 
-  if (url === RPC_URL) {
+  if (url.replace(/#.*/, "") === RPC_URL) {
     const one = (m: { id: number; method: string }) => ({ jsonrpc: "2.0", id: m.id, result: rpcResult(m.method) });
     return json(Array.isArray(body) ? body.map(one) : one(body));
   }

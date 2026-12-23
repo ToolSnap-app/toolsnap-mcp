@@ -143,8 +143,8 @@ export async function verifySpendAuthorization(
   if (!address || !nonce) {
     return { ok: false, reason: "Incomplete authorization fields" };
   }
-  // Exactly bytes32. A nonce ending in 0 recovers the same signer without that
-  // last character, and spend_nonces would take it for a different one.
+  // Exactly bytes32. A nonce starting with 0 recovers the same signer without
+  // that character, and spend_nonces would take it for a different one.
   if (!/^0x[0-9a-f]{64}$/i.test(nonce)) {
     return { ok: false, reason: "Invalid nonce: expected bytes32 (0x and 64 hex characters)" };
   }

@@ -138,7 +138,7 @@ let rpcDown = false;
 let rpcLimited = false;
 let limitedAnswers = 0;
 /** Per RPC (0 = RPC_URL, then the spares): "drop" does the work and answers 504; an error is the answer; undefined = normal. */
-let rpcFault: ((rpc: number, method: string) => "drop" | "none" | { code: number; message: string } | undefined) | null = null;
+let rpcFault: ((rpc: number, method: string) => "drop" | "none" | "unused" | { code: number; message: string } | undefined) | null = null;
 /** Called when the relayer starts preparing its transaction (before broadcasting). */
 let onRelayerPrepare: (() => void) | null = null;
 /** Called when fal.ai is hit (the tool is running, settlement not started). */
@@ -378,6 +378,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     let dropped = false;
     const one = async (m: { id: number; method: string; params: any[] }) => {
       const fault = rpcFault?.(rpc, m.method);
+      if (fault === "unused") return { jsonrpc: "2.0", id: m.id, result: "0x" + "0".repeat(64) }; // authorizationState, from a node behind
       if (fault === "none") return { jsonrpc: "2.0", id: m.id, result: null };
       if (typeof fault === "object") return { jsonrpc: "2.0", id: m.id, error: fault };
       if (fault === "drop") dropped = true;
@@ -922,6 +923,23 @@ console.log("R2. A broadcast is judged once");
     await flushBackground();
     assert(hasImage(r) === mined && unresolvedPages().length === (mined ? 0 : 1), `answer lost, then "nonce too low", ${mined ? "mined: paid" : "never mined: withheld and paged"}`, text(r).slice(0, 200));
   }
+  // The first one mined it and its answer got lost, the others are limited, and
+  // afterwards a spare that is behind answers the reads.
+  for (const what of ["call", "deposit"] as const) {
+    reset();
+    let sent = false;
+    rpcFault = (rpc, m) => {
+      if (m === "eth_sendRawTransaction") sent = true;
+      if (!sent) return undefined;
+      if (rpc === 0) return "drop";
+      if (m === "eth_sendRawTransaction") return { code: -32005, message: "rate limit exceeded" };
+      return m === "eth_call" ? "unused" : "none";
+    };
+    r = what === "call" ? await imageCall(h.env, await signedPayload(IMAGE_PRICE)) : await deposit();
+    await flushBackground();
+    assert(r.result?.isError === true && rawTxSent > 0 && unresolvedPages().length === 1 && !/not charged/.test(text(r)) && /0x[0-9a-f]{64}/.test(text(r)), `${what}: nobody confirms the broadcast: paged with its hash, never "not charged"`, text(r).slice(0, 250));
+  }
+
   // Without a lost answer, "nonce too low" is a plain rejection (a rate limit is an answer).
   reset();
   rpcFault = (rpc, m) => (m !== "eth_sendRawTransaction" ? undefined : rpc === 0 ? { code: -32005, message: "rate limit exceeded" } : { code: -32000, message: "nonce too low" });
@@ -1066,6 +1084,8 @@ console.log("C6. A transaction we know of is not mined yet: CDP's is delivered a
   const h = makeHarness();
   let r = await queryCall(h.env, await signedPayload(QUERY_PRICE));
   assert(hasData(r) && meta(r)?.success === true && meta(r)?.pending === true, "CDP pending, no receipt yet: result + pending: true");
+  await flushBackground();
+  assert(unresolvedPages().length === 1 && /resultado entregado/.test(unresolvedPages()[0]), "and it is paged as delivered", unresolvedPages()[0]);
   reset();
   relayerTx = "stuck";
   const h2 = makeHarness({ settler: "relayer" });

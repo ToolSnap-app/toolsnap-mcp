@@ -65,6 +65,8 @@ export interface PaymentUnresolvedInfo {
   /** A transaction we (or CDP) submitted for this authorization, if any. */
   txHash: string | null;
   reason: string;
+  /** Pay-per-call: the result went out anyway (CDP's transaction not mined yet). */
+  delivered?: boolean;
 }
 
 const PAYMENT_ALERT_MIN_INTERVAL_MS = 10 * 60 * 1000;
@@ -109,7 +111,7 @@ export function alertPaymentUnresolved(
   const text = [
     info.kind === "deposit"
       ? "⚠️ *x402: depósito sin abonar*"
-      : `⚠️ *x402: pago sin resolver, resultado retenido* (${info.tool ?? "?"})`,
+      : `⚠️ *x402: pago sin resolver, resultado ${info.delivered ? "entregado" : "retenido"}* (${info.tool ?? "?"})`,
     `payer: \`${info.payer}\``,
     `importe: ${Number(info.amountMicro) / 1_000_000} USDC`,
     `tx: \`${info.txHash ?? "(ninguna enviada por nosotros)"}\``,
@@ -117,7 +119,7 @@ export function alertPaymentUnresolved(
     `motivo: ${info.reason.slice(0, 200)}`,
     info.kind === "deposit"
       ? "Mirar en Basescan la transacción con AuthorizationUsed(payer, nonce): si lleva un Transfer del payer a nuestra dirección por el importe, abonar a mano (el nonce está reservado: no se abonará dos veces). Consulta de conciliación en la PR #181."
-      : "Mirar en Basescan la transacción con AuthorizationUsed(payer, nonce): si nos pagó, el cliente pagó sin recibir el resultado. Avisos de este tipo, como mucho uno cada 10 min.",
+      : `Mirar en Basescan la transacción con AuthorizationUsed(payer, nonce): ${info.delivered ? "si no nos pagó, el cliente recibió el resultado gratis" : "si nos pagó, el cliente pagó sin recibir el resultado"}. Avisos de este tipo, como mucho uno cada 10 min.`,
   ].join("\n");
   ctx.waitUntil(
     sendTelegram(env, text).catch((err) => {

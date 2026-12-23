@@ -12,10 +12,10 @@
  * A broadcast is different: once an RPC has judged our transaction, asking
  * another could get a rejected one accepted and never mined. Only an RPC that
  * did not judge it (no answer, rate limit) passes it on, always the same
- * signed bytes; and "already known" means it is out there, so it is a success. So does
- * "nonce too low" right after an RPC that did not answer: that one probably
- * took it and it is mined. If not, the hash never shows up on-chain, and the
- * callers withhold and page.
+ * signed bytes; and "already known" means it is out there, so it is a success. So
+ * may "nonce too low" after an RPC that did not answer, or no answer from any:
+ * the hash is returned too. If it never shows up on-chain, the callers
+ * withhold and page.
  *
  * Not viem's fallback(): it takes "method not found" for a failure, waits for
  * the Retry-After of a URL we no longer need, and has no rule for broadcasts.
@@ -98,6 +98,8 @@ export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCou
           failure = err;
         }
       }
+      // Nobody could tell, and one of them may have taken it: let the chain decide.
+      if (method === "eth_sendRawTransaction" && unanswered) return keccak256(rpcParams![0] as Hex);
       throw failure;
     };
     return { ...rpcs[0].transport, request };

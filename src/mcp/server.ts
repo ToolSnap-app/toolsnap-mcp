@@ -1767,9 +1767,19 @@ export async function dispatch(
               if (settleErr) settleDetail = `${settleDetail}; settle error but paid on-chain: ${settleErr}`;
             } else if (settlement && !relayerSettled && check.status === "pending") {
               // CDP's transaction is out there, not mined yet, and the nonce is
-              // still unused: delivered marked pending, as before.
+              // still unused: delivered marked pending, as before, and paged.
               paidTx = settlement.txHash;
               pending = true;
+              alertPaymentUnresolved(env, ctx, {
+                kind: "pay_per_call",
+                tool: toolName,
+                payer,
+                amountMicro: auth.value,
+                nonce: auth.nonce,
+                txHash: settlement.txHash,
+                reason: `pending: ${check.reason}`,
+                delivered: true,
+              });
             } else {
               unpaidReason = settleErr ? `${settleErr} (on-chain: ${check.reason})` : `transfer not confirmed on-chain: ${check.reason}`;
               if (check.status !== "unpaid") {
@@ -1834,7 +1844,7 @@ export async function dispatch(
                 {
                   type: "text",
                   text: maybePaid
-                    ? `Your payment could not be confirmed on-chain, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. It may still go through, and it will be reviewed manually. Before paying again, check whether the transfer reached us; keep this ${settlement ? "tx hash" : "authorization nonce"} (${settlement?.txHash ?? auth.nonce}). Detail: ${unpaidReason}`
+                    ? `Your payment could not be confirmed on-chain, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. It may still go through. Before paying again, check whether the transfer reached us; keep this ${settlement ? "tx hash" : "authorization nonce"} (${settlement?.txHash ?? auth.nonce}). Detail: ${unpaidReason}`
                     : `Payment did not go through, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. You were not charged. Sign a new payment authorization (new nonce) and retry. Detail: ${unpaidReason}`,
                 },
               ],

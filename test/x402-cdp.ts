@@ -57,7 +57,8 @@ let rawTxSent = 0;
 
 function rpcResult(method: string, params?: any[]): unknown {
   switch (method) {
-    case "eth_call": // authorizationState(address,bytes32): never used; balanceOf: 1,000,000 USDC
+    case "eth_call": // simulated transfer: accepted; authorizationState: never used; balanceOf: 1,000,000 USDC
+      if (params?.[0]?.data?.startsWith("0xe3ee160e")) return "0x";
       return params?.[0]?.data?.startsWith("0xe94a0102") ? "0x" + "0".repeat(64) : "0x" + (10n ** 12n).toString(16).padStart(64, "0");
     case "eth_chainId": return "0x2105";
     case "eth_getTransactionCount": return "0x0";

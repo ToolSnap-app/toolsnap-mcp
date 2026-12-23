@@ -12,7 +12,7 @@ import vm from "node:vm";
 import path from "node:path";
 import type { PDFiumDocument } from "@hyzyla/pdfium";
 import type { LoadedEngine, Lang } from "./engine.js";
-import { busiestWindow, inkRatio, isWhite, prepare, quarterTurn, toGray, toPgm, type Gray } from "./image.js";
+import { busiestWindow, inkRatio, isWhite, median3, prepare, printRatio, quarterTurn, toGray, toPgm, type Gray } from "./image.js";
 import type { OcrPageLayer, OcrWord } from "./pdf.js";
 
 /** Pages are rendered at this resolution, unless the long side would pass MAX_SIDE_PX. */
@@ -23,13 +23,23 @@ export const MIN_PAGE_CONFIDENCE = 50;
 /** Words under this confidence are counted per page (low_confidence_words). */
 export const LOW_WORD_CONFIDENCE = 30;
 /**
- * Under this share of dark pixels, after the clean-up has taken the specks
- * out, the page is blank and not read. One printed line of 60 characters is
- * near 0.0018 of a letter page, so the bar is ten times lower (second review,
- * N7). A page between this and FAINT_INK where nothing is read is blank too.
+ * What counts as print when deciding whether a page is blank: pixels this much
+ * darker than the paper around them, once the median has taken the specks out.
+ * Light grey print on white is 50 or more; the other side of the sheet showing
+ * through, about 20.
+ */
+export const PRINT_CONTRAST = 32;
+/**
+ * Under this share of print the page is blank and not read. One printed line
+ * of 60 characters is near 0.0018 of a letter page, so the bar is ten times
+ * lower (second review, N7). A page between this and FAINT_INK where nothing
+ * is read is blank too.
  */
 export const BLANK_INK = 0.0002;
 export const FAINT_INK = 0.002;
+/** A blank page with this much fainter marking says so: it may be the other side, or very faint print. */
+const TRACE_CONTRAST = 12;
+const TRACE_INK = 0.005;
 /** Under this many characters of its own a page counts as having no text layer. */
 export const HAS_TEXT_CHARS = 25;
 /**
@@ -275,10 +285,14 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
     textCoverage = Math.round(Math.min(1, (existingChars * INK_PX_PER_CHAR) / inkPx) * 100) / 100;
     if (textCoverage >= MIN_TEXT_COVERAGE) return { page: n, status: "has_text", existingChars, textCoverage, text: "", seconds: secs() };
   }
+  median3(gray);
+  const print = printRatio(gray, PRINT_CONTRAST);
+  if (!opts.force && print < BLANK_INK) {
+    const trace = printRatio(gray, TRACE_CONTRAST) >= TRACE_INK;
+    return { ...blank(), ...(trace ? { note: "only marks much fainter than print: usually paper grain or the other side of the sheet showing through; force_ocr reads the page anyway" } : {}) };
+  }
   const { image, skew } = prepare(gray);
   gray = null as never;
-  const cleanInk = inkRatio(image);
-  if (!opts.force && cleanInk < BLANK_INK) return blank();
   tess.current ??= await startTesseract(engine, langs);
   // Which way up, on a sample; then the whole page once. If the sample does not settle it, a page
   // that reads badly may still be sideways or upside down: try the other three quarter turns.
@@ -301,7 +315,7 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
   const { text, words, confidence } = best;
   const extra = { ...(existingChars ? { existingChars } : {}), ...(textCoverage !== undefined ? { textCoverage } : {}) };
   // Next to no ink and not one word in it: specks or a smudge on a blank page.
-  if (cleanInk < FAINT_INK && !words.some((w) => /[\p{L}\p{N}]{2}/u.test(w.text))) return blank();
+  if (print < FAINT_INK && !words.some((w) => /[\p{L}\p{N}]{2}/u.test(w.text))) return blank();
   if (!words.length || confidence < MIN_PAGE_CONFIDENCE) {
     // The page's own text is still there: say so rather than call the page illegible.
     if (existingChars >= HAS_TEXT_CHARS) return { page: n, status: "has_text", ...extra, confidence, skew, text: "", seconds: secs() };

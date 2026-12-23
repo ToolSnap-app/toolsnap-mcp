@@ -28,6 +28,47 @@ export function inkRatio(g: Gray): number {
   return n ? ink / n : 0;
 }
 
+/** Calls `each` for every 24-pixel cell with its histogram and its paper level: the 90th percentile of its pixels. */
+function eachCell(g: Gray, each: (x0: number, y0: number, x1: number, y1: number, paper: number, hist: Uint16Array) => void): void {
+  const { width: w, height: h, px } = g;
+  const cell = 24, hist = new Uint16Array(256);
+  for (let y0 = 0; y0 < h; y0 += cell)
+    for (let x0 = 0; x0 < w; x0 += cell) {
+      const y1 = Math.min(h, y0 + cell), x1 = Math.min(w, x0 + cell);
+      hist.fill(0);
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) hist[px[y * w + x]]++;
+      let paper = 255;
+      for (let acc = hist[255], tenth = (y1 - y0) * (x1 - x0) * 0.1; acc < tenth && paper > 0; ) acc += hist[--paper];
+      each(x0, y0, x1, y1, paper, hist);
+    }
+}
+
+/**
+ * Share of pixels at least `contrast` levels darker than the paper around
+ * them. Print stands out from its paper; a shadow, a light that falls off
+ * across the glass, the grain of a grey scan or the other side showing
+ * through do not, whatever their level.
+ */
+export function printRatio(g: Gray, contrast: number): number {
+  let marks = 0;
+  eachCell(g, (_x0, _y0, _x1, _y1, paper, hist) => {
+    for (let v = 0; v <= paper - contrast; v++) marks += hist[v];
+  });
+  return g.px.length ? marks / g.px.length : 0;
+}
+
+/** Marks up to this much darker than their paper are taken as paper by flatten. */
+const PAPER_NOISE = 24;
+
+/** The paper around each mark to white, what stands out from it to black, in place. */
+function flatten(g: Gray): void {
+  const { width: w, px } = g;
+  eachCell(g, (x0, y0, x1, y1, paper) => {
+    for (let y = y0; y < y1; y++)
+      for (let i = y * w + x0; i < y * w + x1; i++) px[i] = 255 - Math.max(0, Math.min(255, Math.round(((paper - px[i] - PAPER_NOISE) * 255) / 56)));
+  });
+}
+
 /** 3×3 median, in place. */
 export function median3(g: Gray): void {
   const { width: w, height: h, px } = g;
@@ -42,7 +83,15 @@ export function median3(g: Gray): void {
     }
 }
 
-/** 1st percentile to black, 99th to white, in place. Skipped on a nearly flat page. */
+/** With less than this between the 1st and the 99th percentile there is next to no print on the page, or only faint print. */
+export const MIN_SPAN = 80;
+
+/**
+ * 1st percentile to black, 99th to white, in place. Skipped on a nearly flat
+ * page. When both percentiles are paper, that would turn its grain and shade
+ * black and Tesseract would spend its 30 s on them: the paper is flattened
+ * instead (third pass, R1).
+ */
 export function stretch(g: Gray): void {
   const { px } = g;
   const hist = new Uint32Array(256);
@@ -53,6 +102,7 @@ export function stretch(g: Gray): void {
   acc = 0;
   for (; hi > 0 && (acc += hist[hi]) < n * 0.01; hi--);
   if (hi - lo < 16) return;
+  if (hi - lo < MIN_SPAN) return flatten(g);
   const lut = new Uint8Array(256);
   for (let v = 0; v < 256; v++) lut[v] = Math.max(0, Math.min(255, Math.round(((v - lo) * 255) / (hi - lo))));
   for (let i = 0; i < n; i++) px[i] = lut[px[i]];
@@ -157,9 +207,8 @@ export function toPgm(g: Gray): Uint8Array {
   return out;
 }
 
-/** The clean-up of the measured configuration; returns the skew it removed. */
+/** The clean-up of the measured configuration, on a page median3 has already cleaned; returns the skew it removed. */
 export function prepare(g: Gray): { image: Gray; skew: number } {
-  median3(g);
   stretch(g);
   const skew = skewAngle(g);
   // rotate(g, -skew) undoes the measured tilt (checked in local/test/ocr.ts); pdf.ts maps the word boxes back.

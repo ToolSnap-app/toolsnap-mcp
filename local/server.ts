@@ -204,9 +204,9 @@ export function createServer(opts: ServerOptions) {
   }
 
   /** Calls still without an answer, so that notifications/cancelled can reach them. */
-  const calls = new Map<unknown, AbortController>();
+  const calls = new Map<unknown, { abort: AbortController; at: number }>();
 
-  async function callLocal(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  async function callLocal(name: string, args: Record<string, unknown>, signal?: AbortSignal, receivedAt?: number): Promise<unknown> {
     const tool = byName.get(name);
     if (!tool) return text(`Tool not found: ${name}. This companion runs offline and only has: ${[...byName.keys()].join(", ")}.`, true);
 
@@ -223,6 +223,7 @@ export function createServer(opts: ServerOptions) {
             checkPdf: (target, ow) => checkOutput(guard, opts.outDir, target, ow, quota, [".pdf"]),
             writePdf: (target, data, ow) => writeOutput(guard, opts.outDir, target, data, ow, quota, [".pdf"]),
             signal,
+            receivedAt,
           }),
         );
       }
@@ -286,11 +287,11 @@ export function createServer(opts: ServerOptions) {
     return ok({ ...result, content: [...(Array.isArray(result.content) ? result.content : []), { type: "text", text: l }] });
   }
 
-  async function callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<Outcome> {
-    if (offline) return ok(await callLocal(name, args, signal));
+  async function callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal, receivedAt?: number): Promise<Outcome> {
+    if (offline) return ok(await callLocal(name, args, signal, receivedAt));
     const d = decide(name, args);
     if (d.where === "error") return ok(text(d.message, true));
-    if (d.where === "local") return ok(await callLocal(d.tool, d.args, signal));
+    if (d.where === "local") return ok(await callLocal(d.tool, d.args, signal, receivedAt));
     return callRemote(d, signal);
   }
 
@@ -375,7 +376,7 @@ export function createServer(opts: ServerOptions) {
       if (method === "notifications/roots/list_changed" && wantRoots) requestRoots();
       // A call waiting its turn is dropped, pdf_ocr is stopped, and a remote call not sent yet is not sent. One
       // already sent runs to its end (it may have been charged); in every case the client gets no answer.
-      if (method === "notifications/cancelled") calls.get(params.requestId)?.abort();
+      if (method === "notifications/cancelled") calls.get(params.requestId)?.abort.abort();
       return;
     }
     switch (method) {
@@ -417,9 +418,10 @@ export function createServer(opts: ServerOptions) {
           );
           return;
         }
-        const signal = calls.get(id)?.signal;
+        const call = calls.get(id);
+        const signal = call?.abort.signal;
         if (signal?.aborted) return;
-        const out = await callTool(name, args, signal);
+        const out = await callTool(name, args, signal, call?.at);
         if (signal?.aborted) return;
         opts.send("error" in out ? JSON.stringify({ jsonrpc: "2.0", id, error: out.error }) : reply(id, out.result));
         return;
@@ -458,7 +460,7 @@ export function createServer(opts: ServerOptions) {
         }
         return queue;
       }
-      const call = msg.method === "tools/call" && msg.id !== undefined ? new AbortController() : null;
+      const call = msg.method === "tools/call" && msg.id !== undefined ? { abort: new AbortController(), at: performance.now() } : null;
       if (call) calls.set(msg.id, call);
       const answered = () => void (call && calls.get(msg.id) === call && calls.delete(msg.id));
       if (isLocalCall(msg)) {

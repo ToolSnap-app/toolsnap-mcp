@@ -39,6 +39,27 @@ export function noisePng(w = 1700, h = 2200): Uint8Array {
 }
 
 /**
+ * The grey picture a flatbed gives of a sheet: paper that is not white, darker
+ * towards the bottom, with grain. Same numbers on every run.
+ */
+export function greyScan(w: number, h: number, ink: (i: number) => number, { paper = 245, fall = 25, grain = 3 } = {}): Uint8Array {
+  let seed = 1;
+  const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const px = new Uint8Array(w * h);
+  for (let i = 0; i < px.length; i++) {
+    const noise = (rnd() + rnd() + rnd() + rnd() - 2) * 1.73 * grain;
+    px[i] = Math.max(0, Math.min(255, Math.round(paper - (fall * Math.floor(i / w)) / h - ink(i) + noise)));
+  }
+  return px;
+}
+
+/** Adds a cross-reference stream that claims two thousand million entries; pdf-lib used to build them all. */
+export function addXrefBomb(doc: PDFDocument): void {
+  const n = 2_000_000_000;
+  doc.context.register(doc.context.flateStream(new Uint8Array(10), { Type: "XRef", Size: n, W: [0, 0, 0], Index: [0, n], Root: doc.context.trailerInfo.Root! }));
+}
+
+/**
  * Adds to a PDF an object stream of about 40 KB that inflates to 24 GB of
  * spaces (Flate inside Flate). No page refers to it, so PDFium never opens
  * it; pdf-lib inflates every object stream when it loads a document.

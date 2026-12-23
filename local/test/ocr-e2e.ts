@@ -17,7 +17,7 @@ import { BUNDLE, check, done, initialized, startClient, tmpDir } from "./_suppor
 import { engineDir, engineStatus, loadEngine } from "../ocr/engine.js";
 import { startTesseract } from "../ocr/ocr.js";
 import { rotate } from "../ocr/image.js";
-import { noisePng, png } from "./_ocr-fixtures.js";
+import { addXrefBomb, greyScan, noisePng, png } from "./_ocr-fixtures.js";
 
 if (process.env.TOOLSNAP_OCR_E2E !== "1") {
   console.log("skipped: set TOOLSNAP_OCR_E2E=1 to run pdf_ocr with its real engine");
@@ -180,6 +180,32 @@ check(faxOut.pages[0].existing_text_chars >= 25, `the header's own text is repor
   check(/white, or it could not be decoded/.test(s2.pages[1].note ?? "") && !s2.pages[0].note, "a picture that shows nothing at all is pointed out");
 }
 
+// A duplex scan in grey: the blank back of a sheet is blank at once, even with the front showing through; one
+// line on the same grey paper is read. Taking the paper for print cost 30 s a page (third pass, R1).
+{
+  const { width: gw, height: gh } = r, front = new Uint8Array(r.data);
+  const mirror = (i: number) => 255 - front[i - (i % gw) + gw - 1 - (i % gw)];
+  const band = (i: number) => (Math.floor(i / gw) < gh * 0.13 ? 255 - front[i] : 0); // only the first printed line
+  const grey = await PDFDocument.create();
+  for (const ink of [() => 0, (i: number) => mirror(i) * 0.08, (i: number) => band(i) * 0.75]) {
+    grey.addPage([612, 792]).drawImage(await grey.embedPng(png(gw, gh, greyScan(gw, gh, ink))), { x: 0, y: 0, width: 612, height: 792 });
+  }
+  await writeFile(path.join(root, "grey.pdf"), await grey.save());
+  const s = JSON.parse((await c.tool("pdf_ocr", { path: "grey.pdf" })).text);
+  console.log(`grey pages: ${s.pages.map((p: { status: string; seconds: number }) => `${p.status} ${p.seconds} s`).join(", ")}`);
+  check(s.pages[0].status === "blank" && s.pages[1].status === "blank", `the blank back of a grey scan is blank, also with the front showing through (${s.pages[0].status}, ${s.pages[1].status})`);
+  check(s.pages[2].status === "ocr" && /Alpha Industries/.test(s.pages[2].text ?? ""), `one line on grey paper is read (${s.pages[2].status}: ${s.pages[2].text ?? ""})`);
+}
+
+// A cross-reference stream that claims two thousand million entries used to end the whole companion (third pass, R3).
+{
+  const x = await PDFDocument.load(await scan.save());
+  addXrefBomb(x);
+  await writeFile(path.join(root, "xref.pdf"), await x.save({ useObjectStreams: false }));
+  const r = await c.tool("pdf_ocr", { path: "xref.pdf", pages: "1", output_path: "scans/xref.pdf" });
+  check(!r.isError && !!JSON.parse(r.text).searchable_pdf, `a PDF with a cross-reference table that lies about its size gets its copy (${r.isError ? r.text : JSON.parse(r.text).searchable_pdf_error ?? "ok"})`);
+}
+
 // force_ocr reads a page that has its own full text layer.
 const forced = JSON.parse((await c.tool("pdf_ocr", { path: "toolsnap-out/scans/scan-ocr.pdf", pages: "1", force_ocr: true })).text);
 check(forced.pages[0].status === "ocr" && String(forced.pages[0].text).includes("Alpha Industries"), `force_ocr reads a page that already has text (${forced.pages[0].status})`);
@@ -218,6 +244,7 @@ const c2 = startClient(["--offline", "--root", root], { env: { ...env, TOOLSNAP_
 await initialized(c2);
 const tn = Date.now();
 const noisy = c2.tool("pdf_ocr", { path: "noise.pdf" });
+const queued = c2.tool("pdf_ocr", { path: "noise.pdf", pages: "2" }).then((r) => ({ r, at: Date.now() - tn }));
 const other = c2.tool("pdf_text_extract", { path: "scan.pdf" }).then((r) => ({ r, at: Date.now() - tn }));
 const nres = await noisy;
 const nsec = (Date.now() - tn) / 1000;
@@ -229,6 +256,9 @@ check(nout.pages[0].status === "timeout" && !nout.pages[0].text, "a noise page i
 check(nout.pages.some((p: { status: string }) => p.status === "not_processed") && /^\d/.test(String(nout.next_pages)), "the pages the call had no time for are not_processed and in next_pages");
 check(nout.pages.every((p: { status: string; text?: string }) => !p.text), "no text is invented for any of them");
 check(nsec < 20, `the call ends near its 12 s budget (${nsec.toFixed(1)} s), not after minutes`);
+// Time spent waiting counts (third pass, R2): the second call does not start another 12 s, and says what to do.
+const late = await queued;
+check(late.r.isError && /one pdf_ocr call at a time/.test(late.r.text) && late.at < nsec * 1000 + 1500, `a second pdf_ocr sent at the same time answers right after the first (${(late.at / 1000).toFixed(1)} s: ${late.r.text.slice(0, 60)}…)`);
 const o = await other;
 check(!o.r.isError && o.at < 25_000, `another local tool sent meanwhile answers right after (${(o.at / 1000).toFixed(1)} s)`);
 await c2.close();

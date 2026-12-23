@@ -7,7 +7,9 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { check, done, initialized, startClient, tmpDir } from "./_support.js";
 import { parsePages, MAX_PAGES_PER_CALL, ocrLimits, PAGE_SECONDS, CALL_SECONDS, LAYER_SECONDS, OPEN_SECONDS, pdfOcrTool, MAX_OUTPUT_PDF_BYTES, MAX_PDF_BYTES } from "../ocr/tool.js";
-import { busiestWindow, isWhite, quarterTurn, rotate, skewAngle, stretch, type Gray } from "../ocr/image.js";
+import { busiestWindow, inkRatio, isWhite, median3, prepare, printRatio, quarterTurn, rotate, skewAngle, stretch, type Gray } from "../ocr/image.js";
+import { BLANK_INK, PRINT_CONTRAST } from "../ocr/ocr.js";
+import { greyScan } from "./_ocr-fixtures.js";
 import { displayToUser, toPageImage } from "../ocr/pdf.js";
 import { engineDir, installEngine, PACKAGES, removeEngine, untar, ENGINE_LAYOUT } from "../ocr/engine.js";
 
@@ -77,6 +79,33 @@ check(q.width === 2 && q.height === 3 && q.px.join() === "4,1,5,2,6,3", "quarter
   const small = busiestWindow({ width: 300, height: 120, px: new Uint8Array(300 * 120).fill(255) }, 500);
   check(small.width === 300 && small.height === 100, "a page smaller than the sample gives what it has");
   check(!isWhite(page) && isWhite({ width: 2, height: 1, px: Uint8Array.from([255, 255]) }) && !isWhite({ width: 2, height: 1, px: Uint8Array.from([255, 254]) }), "a page is white only if every pixel is");
+}
+
+// --- what counts as print: not the shade, the grain or the other side of a grey scan (third pass, R1)
+{
+  const w = 1200, h = 1600;
+  const line = (i: number) => {
+    const x = i % w, y = Math.floor(i / w);
+    return y >= 800 && y < 824 && x >= 100 && x < 1000 && x % 8 < 4 ? 1 : 0; // one printed line, 0.6 % of the page
+  };
+  const page = (ink: (i: number) => number, o = {}): Gray => {
+    const g = { width: w, height: h, px: greyScan(w, h, ink, o) };
+    median3(g);
+    return g;
+  };
+  const print = (g: Gray) => printRatio(g, PRINT_CONTRAST);
+  for (const [name, g] of [
+    ["a light that falls 60 levels", page(() => 0, { fall: 60 })],
+    ["coarse grain", page(() => 0, { grain: 12 })],
+    ["the other side showing through", page((i) => (Math.floor(i / w) % 30 < 12 && i % 8 < 4 ? 20 : 0))],
+  ] as const) check(print(g) < BLANK_INK, `${name} is not print (${print(g).toFixed(5)})`);
+  for (const [name, ink] of [["black", 200], ["light grey", 60]] as const) {
+    const g = page((i) => line(i) * ink);
+    check(print(g) > BLANK_INK * 5, `one ${name} line on grey paper is print (${print(g).toFixed(5)})`);
+  }
+  const clean = prepare(page((i) => line(i) * 200, { fall: 40, grain: 6 })).image;
+  const ink = inkRatio(clean);
+  check(ink > 0.003 && ink < 0.012 && clean.px.filter((v) => v > 250).length > clean.px.length * 0.97, `the paper around a single line turns white, not black (${(ink * 100).toFixed(2)} % ink)`);
 }
 
 // --- geometry: a point of the image Tesseract read goes back to the same spot of the page image

@@ -8,8 +8,9 @@
 // inverse rotation, then from the page as displayed to PDF user space, which
 // handles /Rotate and a CropBox that does not start at 0,0.
 
-import { PDFDocument, PDFNumber, PDFOperator, StandardFonts, beginText, endText, popGraphicsState, pushGraphicsState, setFontAndSize, setTextRenderingMode, showText, TextRenderingMode, type PDFFont } from "pdf-lib";
+import { ParseSpeeds, PDFDocument, PDFNumber, PDFOperator, StandardFonts, beginText, endText, popGraphicsState, pushGraphicsState, setFontAndSize, setTextRenderingMode, showText, TextRenderingMode, type PDFFont } from "pdf-lib";
 import DecodeStream from "pdf-lib/cjs/core/streams/DecodeStream.js";
+import XRefStreamParser from "pdf-lib/cjs/core/parser/PDFXRefStreamParser.js";
 
 /**
  * Most bytes pdf-lib may inflate from one document. It inflates every object
@@ -40,6 +41,10 @@ const TOO_MUCH = `its compressed structure takes more than ${MAX_INFLATED_BYTES 
     inflated += out.byteLength - had;
     return out;
   };
+  // pdf-lib builds the entries of a cross-reference stream and never uses them. As many as the file
+  // claims: two thousand million of them, in a PDF of 20 KB, took the whole process down (third pass, R3).
+  const xref = ((XRefStreamParser as unknown as { default?: typeof XRefStreamParser }).default ?? XRefStreamParser).prototype as unknown as { parseEntries(): unknown[] };
+  xref.parseEntries = () => [];
 }
 
 export interface OcrWord {
@@ -118,7 +123,8 @@ function encodable(font: PDFFont, text: string): string {
 export async function addTextLayers(original: Uint8Array, layers: OcrPageLayer[], expectedPages?: number): Promise<Uint8Array> {
   inflated = 0;
   overflowed = false;
-  const doc = await PDFDocument.load(original, { updateMetadata: false });
+  // Without pauses: this runs in a worker, which can be terminated, and yielding every few objects took ten times longer.
+  const doc = await PDFDocument.load(original, { updateMetadata: false, parseSpeed: ParseSpeeds.Fastest });
   // pdf-lib's parser skips an object it cannot read: a copy without it would be broken.
   if (overflowed) throw new Error(TOO_MUCH);
   // PDFium repairs broken files and pdf-lib does not: if they disagree on the pages, a layer could land on the wrong one.
@@ -161,7 +167,7 @@ export async function addTextLayers(original: Uint8Array, layers: OcrPageLayer[]
     page.pushOperators(...ops);
   }
   doc.setProducer(`${doc.getProducer() ?? ""}${doc.getProducer() ? "; " : ""}text layer by ToolSnap pdf_ocr (Tesseract)`);
-  return doc.save({ useObjectStreams: false });
+  return doc.save({ useObjectStreams: false, objectsPerTick: Infinity });
 }
 
 const round = (v: number) => Math.round(v * 100) / 100;

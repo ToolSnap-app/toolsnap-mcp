@@ -8,11 +8,15 @@
  *  - never throw and never block the response (the send goes to waitUntil),
  *    even when Telegram itself is down or unconfigured.
  *
+ * And alertPaymentUnresolved: tool names and settlers' error codes carry
+ * underscores, which Telegram's legacy Markdown refuses outside a code span when
+ * unpaired (the page then goes out twice).
+ *
  * Pure logic — captured fetch, fake ExecutionContext. No network.
  *
  * Run: npx tsx test/x402-nonce-alert.ts
  */
-import { alertNonceNotRecorded, resetNonceAlertThrottle } from "../src/x402/nonce-alert.js";
+import { alertNonceNotRecorded, alertPaymentUnresolved, resetNonceAlertThrottle, resetPaymentAlertThrottle } from "../src/x402/nonce-alert.js";
 
 let passed = 0;
 let failed = 0;
@@ -29,11 +33,16 @@ function assert(name: string, condition: boolean, detail = ""): void {
 const sent: string[] = [];
 const realFetch = globalThis.fetch;
 let telegramDown = false;
+/** What Telegram's legacy Markdown takes for sure: outside code spans, only escaped characters and paired asterisks. */
+function parsesAsLegacyMarkdown(text: string): boolean {
+  const outside = text.replace(/`[^`]*`/g, "").replace(/\\[_*`[]/g, "");
+  return !/[_`\[]/.test(outside) && (outside.match(/\*/g) ?? []).length % 2 === 0;
+}
 globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
   if (telegramDown) throw new Error("ECONNRESET");
   const body = JSON.parse(String(init?.body ?? "{}")) as { text?: string };
   sent.push(body.text ?? "");
-  return new Response("{}", { status: 200 });
+  return new Response("{}", { status: parsesAsLegacyMarkdown(body.text ?? "") ? 200 : 400 });
 }) as typeof fetch;
 
 function makeCtx(): { ctx: Pick<ExecutionContext, "waitUntil">; pending: Promise<unknown>[] } {
@@ -112,6 +121,16 @@ async function run(): Promise<void> {
       threw = err instanceof Error ? err.message : String(err);
     }
     assert("no TELEGRAM_* configured → no throw", threw === "", threw);
+  }
+
+  // 6. Payment unresolved: neither the tool's name nor the reason breaks the Markdown.
+  for (const [delivered, reason] of [[false, "unresolved: transaction not visible yet"], [true, "pending: not mined yet"], [false, "unresolved: CDP settle: insufficient_funds `x"]] as const) {
+    resetPaymentAlertThrottle();
+    sent.length = 0;
+    const { ctx, pending } = makeCtx();
+    alertPaymentUnresolved(env, ctx, { ...info, kind: "pay_per_call", tool: "image_generate", amountMicro: "20000", reason, delivered }, T0);
+    await Promise.all(pending);
+    assert(`payment unresolved (${delivered ? "delivered" : "withheld"}, ${reason.split(":").at(-1)?.trim()}): names the tool, sent once`, sent.length === 1 && sent[0].includes("image_generate"), `sent ${sent.length} times: ${sent[0]?.split("\n")[0]}`);
   }
 
   globalThis.fetch = realFetch;

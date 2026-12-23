@@ -6,13 +6,16 @@
  * people's Workers: on 2026-12-23 BASE_RPC_URL answered most of our payment
  * checks with 429 while it worked from elsewhere. So a request that fails goes
  * to the next URL of BASE_RPC_FALLBACK_URLS at once, each URL once, and a URL
- * that did not answer is tried last for a minute, which keeps the subrequest
- * count down.
+ * that fails is tried last for a minute (the one that failed longest ago first),
+ * which keeps the subrequest count down.
  *
  * A broadcast is different: once an RPC has judged our transaction, asking
  * another could get a rejected one accepted and never mined. Only an RPC that
  * did not judge it (no answer, rate limit) passes it on, always the same
- * signed bytes; and "already known" means it is out there, so it is a success.
+ * signed bytes; and "already known" means it is out there, so it is a success. So does
+ * "nonce too low" right after an RPC that did not answer: that one probably
+ * took it and it is mined. If not, the hash never shows up on-chain, and the
+ * callers withhold and page.
  *
  * Not viem's fallback(): it takes "method not found" for a failure, waits for
  * the Retry-After of a URL we no longer need, and has no rule for broadcasts.
@@ -39,9 +42,13 @@ const LIMITED_TEXT = /too many requests|rate.?limit|(request|usage) limit/i;
 const NO_SUCH_METHOD_CODES = new Set([-32601, -32004]);
 /** viem has its own plan B when these are missing. */
 const OPTIONAL_METHODS = new Set(["eth_fillTransaction", "eth_maxPriorityFeePerGas"]);
-/** PublicNode's answer to a transaction it has not seen. It is working, so it keeps its place. */
-const NOT_SEEN_CODE = -32602;
+/**
+ * Refusals of one kind of query by an RPC that works, so it keeps its place:
+ * PublicNode for a transaction it has not seen, dRPC for our log range.
+ */
+const KEEPS_PLACE_CODES = new Set([-32602, 35]);
 const ALREADY_KNOWN = /\balready known\b|\bknown transaction\b|already imported|already in (the )?mempool/i;
+const NONCE_TOO_LOW = /nonce too low/i;
 /** URL -> until when it goes last. Per isolate, best effort. */
 const coolingUntil = new Map<string, number>();
 
@@ -66,25 +73,28 @@ export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCou
     const request = async (...params: Parameters<(typeof rpcs)[0]["transport"]["request"]>) => {
       const { method, params: rpcParams } = params[0] as { method: string; params?: unknown[] };
       const now = Date.now();
-      const cooling = (r: (typeof rpcs)[0]) => (coolingUntil.get(r.url) ?? 0) > now;
+      const until = (r: (typeof rpcs)[0]) => Math.max((coolingUntil.get(r.url) ?? 0) - now, 0);
       let failure: unknown;
-      for (const rpc of [...rpcs.filter((r) => !cooling(r)), ...rpcs.filter(cooling)]) {
+      let unanswered = false;
+      for (const rpc of [...rpcs].sort((a, b) => until(a) - until(b))) {
         try {
           return await rpc.transport.request(...params);
         } catch (err) {
           const { code, details, message } = err as { code?: unknown; details?: string; message: string };
           const said = details || message;
           const noSuchMethod = NO_SUCH_METHOD_CODES.has(code as number);
-          const judged = typeof code === "number" && !noSuchMethod && !LIMITED_CODES.has(code) && !LIMITED_TEXT.test(said);
+          const limited = LIMITED_CODES.has(code as number) || LIMITED_TEXT.test(said);
+          const judged = typeof code === "number" && !noSuchMethod && !limited;
           // Answers, not failures: another RPC must not be asked.
           if (method === "eth_sendRawTransaction" && judged) {
-            if (ALREADY_KNOWN.test(said)) return keccak256(rpcParams![0] as Hex);
+            if (ALREADY_KNOWN.test(said) || (unanswered && NONCE_TOO_LOW.test(said))) return keccak256(rpcParams![0] as Hex);
             throw err;
           }
           if (judged && ExecutionRevertedError.nodeMessage.test(message)) throw err;
           if (noSuchMethod && OPTIONAL_METHODS.has(method)) throw err;
 
-          if (code !== NOT_SEEN_CODE) coolingUntil.set(rpc.url, Date.now() + COOLDOWN_MS);
+          unanswered ||= typeof code !== "number" && !limited;
+          if (!noSuchMethod && !KEEPS_PLACE_CODES.has(code as number)) coolingUntil.set(rpc.url, Date.now() + COOLDOWN_MS);
           failure = err;
         }
       }

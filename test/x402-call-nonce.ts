@@ -44,6 +44,7 @@ const TRANSFER_EVENT = parseAbiItem("event Transfer(address indexed from, addres
 import { resetPaymentAlertThrottle } from "../src/x402/nonce-alert.js";
 import { creditDepositOnce } from "../src/x402/prepaid.js";
 import { resetRpcCooldownForTest } from "../src/x402/rpc.js";
+import { resetRelayerBalanceThrottle } from "../src/alerts/relayer-balance.js";
 import type { Env } from "../src/index.js";
 import { makeSqliteD1, type SqliteD1 } from "./_support/sqlite-d1.js";
 
@@ -281,9 +282,13 @@ async function rpcResult(method: string, params: any[]): Promise<unknown> {
         if (bad) throw new Error(`execution reverted: ${bad}`);
         return "0x";
       }
+      if (data.startsWith("0xfeaf968c")) { // latestRoundData(): ETH at $3,000, just now
+        return "0x" + [1n, 3_000n * 10n ** 8n, blockTime(), blockTime(), 1n].map((n) => n.toString(16).padStart(64, "0")).join("");
+      }
       throw new Error("unmocked eth_call");
     }
     case "eth_chainId": return "0x2105";
+    case "eth_getBalance": return "0x" + (2n * 10n ** 15n).toString(16);
     case "eth_blockNumber": return blockHex;
     case "eth_getTransactionCount":
       onRelayerPrepare?.();
@@ -908,6 +913,22 @@ console.log("R2. A broadcast is judged once");
     assert(res.result && !res.result.isError && rawTxSent - before === 1 && unresolvedPages().length === 0, `${what}: answer lost, "already known" by the next: sent once and paid`, JSON.stringify(res).slice(0, 200));
   }
 
+  // Same, but the next RPC says "nonce too low" (it is mined). The reads lag.
+  for (const mined of [true, false]) {
+    reset();
+    relayerTx = mined ? "mine" : "stuck"; // stuck: another transaction took the nonce, ours never lands
+    rpcFault = (rpc, m) => (m !== "eth_sendRawTransaction" ? undefined : rpc === 0 ? "drop" : { code: -32000, message: "nonce too low: next nonce 9, tx nonce 8" });
+    r = await imageCall(h.env, await signedPayload(IMAGE_PRICE));
+    await flushBackground();
+    assert(hasImage(r) === mined && unresolvedPages().length === (mined ? 0 : 1), `answer lost, then "nonce too low", ${mined ? "mined: paid" : "never mined: withheld and paged"}`, text(r).slice(0, 200));
+  }
+  // Without a lost answer, "nonce too low" is a plain rejection (a rate limit is an answer).
+  reset();
+  rpcFault = (rpc, m) => (m !== "eth_sendRawTransaction" ? undefined : rpc === 0 ? { code: -32005, message: "rate limit exceeded" } : { code: -32000, message: "nonce too low" });
+  r = await imageCall(h.env, await signedPayload(IMAGE_PRICE));
+  await flushBackground();
+  assert(!hasImage(r) && /not charged/.test(text(r)) && unresolvedPages().length === 0, "nonce too low with no lost answer: withheld, not charged, nobody paged", text(r).slice(0, 200));
+
   // Not judged: rate-limited, whatever the wording, or the method is missing.
   for (const e of [{ code: -32005, message: "x" }, { code: -32603, message: "Rate limit exceeded" }, { code: -32601, message: "method not found" }]) {
     reset();
@@ -918,7 +939,7 @@ console.log("R2. A broadcast is judged once");
 
   // Who is asked first after a failure: any failing RPC goes last, except when
   // the "failure" is PublicNode's way of saying it has not seen a transaction.
-  for (const [code, message, first] of [[-32603, "Internal error", 1], [-32602, "Archive requests require a personal token", 0]] as const) {
+  for (const [code, message, first] of [[-32603, "Internal error", 1], [-32602, "Archive requests require a personal token", 0], [35, "ranges over 100 blocks are not supported on free plan", 0], [-32601, "method not found", 0]] as const) {
     reset();
     rpcFault = (rpc, m) => (rpc === 0 && m === "eth_getTransactionByHash" ? { code, message } : undefined);
     await deposit();
@@ -928,13 +949,25 @@ console.log("R2. A broadcast is judged once");
     assert(asked[0] === first, `after ${code} from the first RPC, the next payment starts with ${first ? "a spare" : "the first one"}`, `asked ${asked}`);
   }
 
+  // With every RPC failing, the one that failed longest ago is asked first.
+  reset();
+  rpcFault = (rpc) => (rpc === 0 ? { code: -32603, message: "Internal error" } : undefined);
+  await deposit();
+  await sleep(5);
+  rpcFault = () => ({ code: -32603, message: "Internal error" });
+  await deposit(); // spare 1 first, then spare 2, then the first one again
+  const order: number[] = [];
+  rpcFault = (rpc) => void order.push(rpc);
+  await deposit();
+  assert(order[0] === 1, "all of them failing: oldest failure first", `asked ${order}`);
+
   // Our transaction reverted; the last attempts ask an RPC without its receipt.
   reset();
   relayerTx = "revert";
   let receipts = 0;
   rpcFault = (_rpc, m) => (m === "eth_getTransactionReceipt" && ++receipts > 1 ? "none" : undefined);
   r = await imageCall(h.env, await signedPayload(IMAGE_PRICE));
-  assert(receipts > 1 && !hasImage(r), "a reverted payment stays reverted when a later RPC has not seen it", text(r).slice(0, 150));
+  assert(receipts > 1 && !hasImage(r) && /You were not charged/.test(text(r)), "a reverted payment stays reverted when a later RPC has not seen it", text(r).slice(0, 150));
 }
 
 console.log("A5. Five different authorizations from one wallet in parallel");
@@ -1027,7 +1060,7 @@ console.log("C5. Relayer transfer reverts (payer moved its USDC) -> withheld");
   assert(!hasData(r) && meta(r)?.result_withheld === true, "reverted receipt, authorization unused: withheld");
 }
 
-console.log("C6. A transaction we know of is not mined yet -> delivered as pending (as before)");
+console.log("C6. A transaction we know of is not mined yet: CDP's is delivered as pending (as before), our relayer's is withheld");
 {
   reset("pending_forever");
   const h = makeHarness();
@@ -1037,7 +1070,9 @@ console.log("C6. A transaction we know of is not mined yet -> delivered as pendi
   relayerTx = "stuck";
   const h2 = makeHarness({ settler: "relayer" });
   r = await queryCall(h2.env, await signedPayload(QUERY_PRICE));
-  assert(hasData(r) && meta(r)?.pending === true, "relayer tx not mined yet: result + pending: true");
+  await flushBackground();
+  assert(!hasData(r) && meta(r)?.result_withheld === true && unresolvedPages().length === 1, "relayer tx not mined yet: withheld and paged", text(r).slice(0, 200));
+  assert(/may still go through/.test(text(r)) && !/not charged/.test(text(r)) && /0x[0-9a-f]{64}/.test(text(r)), "and the payer is not told it was not charged, but which tx to check", text(r).slice(0, 300));
 }
 
 console.log("F. validBefore window");
@@ -1406,7 +1441,7 @@ console.log("H9. Odd calldata encodings (review 4)");
 
 console.log("S. Subrequests per invocation, worst cases, production polling (4 attempts)");
 {
-  await presign(IMAGE_PRICE, 12);
+  await presign(IMAGE_PRICE, 13);
   await presign(500_000n, 1);
   setChainPollDelaysForTest([0, 1, 1, 1]);
   const worst: Array<[string, number]> = [];
@@ -1423,7 +1458,7 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
   reset("unreachable");
   relayerTx = "stuck";
   h = makeHarness();
-  await measure("image_generate: CDP settle down -> relayer, tx not mined (pending)", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
+  await measure("image_generate: CDP settle down -> relayer, tx not mined (withheld, paged)", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
   reset("fail");
   h = makeHarness();
   await measure("image_generate: CDP settle fails, nothing landed (withheld)", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
@@ -1457,6 +1492,18 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
     h = makeHarness({ spareRpc: true });
     await measure(`image_generate: CDP down -> relayer, RPC lagging, ${failing} RPC(s) answering -32603`, () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
   }
+  // The two that serve logs limited once the tool runs, dRPC refusing the log
+  // range, and the relayer balance check on top.
+  resetRelayerBalanceThrottle();
+  reset("unreachable");
+  h = makeHarness({ spareRpc: true });
+  h.env.RELAYER_ADDRESS = "0x" + "9".repeat(40);
+  rpcLag = 1_000;
+  onFal = () => {
+    rpcFault = (rpc, m) => (rpc < 2 ? { code: -32005, message: "rate limit exceeded" } : m === "eth_getLogs" ? { code: 35, message: "ranges over 100 blocks are not supported on free plan" } : undefined);
+    onFal = null;
+  };
+  await measure("image_generate: CDP down -> relayer, only dRPC left after verification, RPC lagging", () => imageCall(h.env, signedPayloadSync(IMAGE_PRICE)));
   // PublicNode's 403 for a transaction it has not seen.
   reset("unreachable");
   relayerTx = "stuck";

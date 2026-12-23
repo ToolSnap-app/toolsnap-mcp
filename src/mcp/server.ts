@@ -1726,8 +1726,10 @@ export async function dispatch(
           // provoked at will (short validBefore, replay after KV forgot the nonce).
           //  - CDP settled and confirmed: paid.
           //  - CDP pending or relayer submitted: confirmed on-chain (receipt with
-          //    AuthorizationUsed); if still unconfirmed, a tx we know of is in
-          //    flight, so the result goes out marked pending, as before.
+          //    AuthorizationUsed). Still not mined: with CDP, which looks after its
+          //    own transactions, the result goes out marked pending, as before.
+          //    With our relayer it is withheld and paged: nobody resends that
+          //    transaction, and blocks take 0.2 s, so it may never be mined.
           //  - settlement threw: the chain decides (the settler's error does not
           //    prove nothing landed: CDP "pending" then "nonce used", or CDP
           //    timing out after submitting). Used -> paid. Otherwise withheld.
@@ -1750,6 +1752,7 @@ export async function dispatch(
           let paidTx: string | null = null;
           let pending = false;
           let unpaidReason = "";
+          let maybePaid = false;
           const relayerSettled = settlement !== null && settlement.detail.startsWith("settler=relayer");
           if (settlement && !settlement.pending && !relayerSettled) {
             paidTx = settlement.txHash;
@@ -1762,16 +1765,18 @@ export async function dispatch(
             if (check.status === "paid") {
               paidTx = check.txHash;
               if (settleErr) settleDetail = `${settleDetail}; settle error but paid on-chain: ${settleErr}`;
-            } else if (settlement && check.status === "pending") {
-              // Our (or CDP's) transaction is out there, not mined yet, and the
-              // nonce is still unused: delivered marked pending, as before.
+            } else if (settlement && !relayerSettled && check.status === "pending") {
+              // CDP's transaction is out there, not mined yet, and the nonce is
+              // still unused: delivered marked pending, as before.
               paidTx = settlement.txHash;
               pending = true;
             } else {
               unpaidReason = settleErr ? `${settleErr} (on-chain: ${check.reason})` : `transfer not confirmed on-chain: ${check.reason}`;
               if (check.status !== "unpaid") {
-                // Decision 9: spent without a visible transaction, or the chain
-                // could not be read. Withheld, and a human looks it up.
+                // Decision 9: spent without a visible transaction, the relayer's
+                // not mined, or the chain could not be read. Withheld, and a
+                // human looks it up.
+                maybePaid = true;
                 alertPaymentUnresolved(env, ctx, {
                   kind: "pay_per_call",
                   tool: toolName,
@@ -1828,7 +1833,9 @@ export async function dispatch(
               content: [
                 {
                   type: "text",
-                  text: `Payment did not go through, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. You were not charged. Sign a new payment authorization (new nonce) and retry. Detail: ${unpaidReason}`,
+                  text: maybePaid
+                    ? `Your payment could not be confirmed on-chain, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. It may still go through, and it will be reviewed manually. Before paying again, check whether the transfer reached us; keep this ${settlement ? "tx hash" : "authorization nonce"} (${settlement?.txHash ?? auth.nonce}). Detail: ${unpaidReason}`
+                    : `Payment did not go through, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. You were not charged. Sign a new payment authorization (new nonce) and retry. Detail: ${unpaidReason}`,
                 },
               ],
               isError: true,

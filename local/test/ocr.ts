@@ -7,8 +7,8 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { check, done, initialized, startClient, tmpDir } from "./_support.js";
 import { parsePages, MAX_PAGES_PER_CALL, ocrLimits, PAGE_SECONDS, CALL_SECONDS, LAYER_SECONDS, OPEN_SECONDS, pdfOcrTool, MAX_OUTPUT_PDF_BYTES, MAX_PDF_BYTES } from "../ocr/tool.js";
-import { busiestWindow, inkRatio, isWhite, median3, prepare, printRatio, quarterTurn, rotate, skewAngle, stretch, type Gray } from "../ocr/image.js";
-import { BLANK_INK, PRINT_CONTRAST } from "../ocr/ocr.js";
+import { busiestWindow, inkRatio, isWhite, median3, prepare, PRINT_CONTRAST, printRatio, quarterTurn, rotate, skewAngle, stretch, type Gray } from "../ocr/image.js";
+import { BLANK_INK } from "../ocr/ocr.js";
 import { greyScan } from "./_ocr-fixtures.js";
 import { displayToUser, toPageImage } from "../ocr/pdf.js";
 import { engineDir, installEngine, PACKAGES, removeEngine, untar, ENGINE_LAYOUT } from "../ocr/engine.js";
@@ -106,6 +106,15 @@ check(q.width === 2 && q.height === 3 && q.px.join() === "4,1,5,2,6,3", "quarter
   const clean = prepare(page((i) => line(i) * 200, { fall: 40, grain: 6 })).image;
   const ink = inkRatio(clean);
   check(ink > 0.003 && ink < 0.012 && clean.px.filter((v) => v > 250).length > clean.px.length * 0.97, `the paper around a single line turns white, not black (${(ink * 100).toFixed(2)} % ink)`);
+  // Low contrast is not next to no print (fourth pass, S1): light print on amber keeps its ground, a wide pale stroke its inside.
+  const text = (i: number) => (Math.floor(i / w) % 30 < 12 && i % 8 < 4 ? 1 : 0);
+  const amber = prepare(page((i) => -60 * text(i), { paper: 190, fall: 0, grain: 1 })).image;
+  check(inkRatio(amber) > 0.7, `white print on amber: the ground turns black, the print white (${(inkRatio(amber) * 100).toFixed(0)} % ink)`);
+  const stroke = (i: number) => (Math.floor(i / w) >= 700 && Math.floor(i / w) < 850 && i % w >= 580 && i % w < 620 ? 1 : 0);
+  const title = prepare(page((i) => 65 * stroke(i))).image;
+  let inside = 0;
+  for (let y = 705; y < 845; y++) for (let x = 585; x < 615; x++) if (title.px[y * w + x] < 128) inside++;
+  check(inside > 140 * 30 * 0.98, `a pale stroke wider than a cell stays solid (${((inside / (140 * 30)) * 100).toFixed(0)} %)`);
 }
 
 // --- geometry: a point of the image Tesseract read goes back to the same spot of the page image

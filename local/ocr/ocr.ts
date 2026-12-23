@@ -12,7 +12,7 @@ import vm from "node:vm";
 import path from "node:path";
 import type { PDFiumDocument } from "@hyzyla/pdfium";
 import type { LoadedEngine, Lang } from "./engine.js";
-import { busiestWindow, inkRatio, isWhite, median3, prepare, printRatio, quarterTurn, toGray, toPgm, type Gray } from "./image.js";
+import { busiestWindow, inkRatio, isWhite, median3, prepare, PRINT_CONTRAST, printRatio, quarterTurn, toGray, toPgm, type Gray } from "./image.js";
 import type { OcrPageLayer, OcrWord } from "./pdf.js";
 
 /** Pages are rendered at this resolution, unless the long side would pass MAX_SIDE_PX. */
@@ -23,14 +23,10 @@ export const MIN_PAGE_CONFIDENCE = 50;
 /** Words under this confidence are counted per page (low_confidence_words). */
 export const LOW_WORD_CONFIDENCE = 30;
 /**
- * What counts as print when deciding whether a page is blank: pixels this much
- * darker than the paper around them, once the median has taken the specks out.
- * Light grey print on white is 50 or more; the other side of the sheet showing
- * through, about 20.
- */
-export const PRINT_CONTRAST = 32;
-/**
- * Under this share of print the page is blank and not read. One printed line
+ * Print is what stands out from the paper around it by PRINT_CONTRAST levels,
+ * once the median has taken the specks out: light grey print on white is 50 or
+ * more, the other side of the sheet showing through about 20. Under this share
+ * of print the page is blank and not read. One printed line
  * of 60 characters is near 0.0018 of a letter page, so the bar is ten times
  * lower (second review, N7). A page between this and FAINT_INK where nothing
  * is read is blank too.
@@ -39,7 +35,7 @@ export const BLANK_INK = 0.0002;
 export const FAINT_INK = 0.002;
 /** A blank page with this much fainter marking says so: it may be the other side, or very faint print. */
 const TRACE_CONTRAST = 12;
-const TRACE_INK = 0.005;
+const TRACE_INK = 0.0005;
 /** Under this many characters of its own a page counts as having no text layer. */
 export const HAS_TEXT_CHARS = 25;
 /**

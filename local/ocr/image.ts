@@ -28,13 +28,16 @@ export function inkRatio(g: Gray): number {
   return n ? ink / n : 0;
 }
 
-/** Calls `each` for every 24-pixel cell with its histogram and its paper level: the 90th percentile of its pixels. */
+/** Side of the cells the paper level is measured in: a letter of body text at 300 dpi. */
+const CELL = 24;
+
+/** Calls `each` for every cell with its histogram and its paper level: the 90th percentile of its pixels. */
 function eachCell(g: Gray, each: (x0: number, y0: number, x1: number, y1: number, paper: number, hist: Uint16Array) => void): void {
   const { width: w, height: h, px } = g;
-  const cell = 24, hist = new Uint16Array(256);
-  for (let y0 = 0; y0 < h; y0 += cell)
-    for (let x0 = 0; x0 < w; x0 += cell) {
-      const y1 = Math.min(h, y0 + cell), x1 = Math.min(w, x0 + cell);
+  const hist = new Uint16Array(256);
+  for (let y0 = 0; y0 < h; y0 += CELL)
+    for (let x0 = 0; x0 < w; x0 += CELL) {
+      const y1 = Math.min(h, y0 + CELL), x1 = Math.min(w, x0 + CELL);
       hist.fill(0);
       for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) hist[px[y * w + x]]++;
       let paper = 255;
@@ -60,13 +63,22 @@ export function printRatio(g: Gray, contrast: number): number {
 /** Marks up to this much darker than their paper are taken as paper by flatten. */
 const PAPER_NOISE = 24;
 
-/** The paper around each mark to white, what stands out from it to black, in place. */
+/**
+ * The paper around each mark to white, what stands out from it to black, in
+ * place. A cell's paper is the lightest of it and its eight neighbours, so a
+ * cell that falls inside the stroke of a large title is not taken for paper.
+ */
 function flatten(g: Gray): void {
-  const { width: w, px } = g;
-  eachCell(g, (x0, y0, x1, y1, paper) => {
-    for (let y = y0; y < y1; y++)
-      for (let i = y * w + x0; i < y * w + x1; i++) px[i] = 255 - Math.max(0, Math.min(255, Math.round(((paper - px[i] - PAPER_NOISE) * 255) / 56)));
-  });
+  const { width: w, height: h, px } = g;
+  const cols = Math.ceil(w / CELL), rows = Math.ceil(h / CELL), own: number[] = [];
+  eachCell(g, (_x0, _y0, _x1, _y1, paper) => void own.push(paper));
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++) {
+      let paper = 0;
+      for (let y = Math.max(0, r - 1); y <= Math.min(rows - 1, r + 1); y++) for (let x = Math.max(0, c - 1); x <= Math.min(cols - 1, c + 1); x++) paper = Math.max(paper, own[y * cols + x]);
+      for (let y = r * CELL; y < Math.min(h, (r + 1) * CELL); y++)
+        for (let i = y * w + c * CELL; i < y * w + Math.min(w, (c + 1) * CELL); i++) px[i] = 255 - Math.max(0, Math.min(255, Math.round(((paper - px[i] - PAPER_NOISE) * 255) / 56)));
+    }
 }
 
 /** 3×3 median, in place. */
@@ -83,14 +95,18 @@ export function median3(g: Gray): void {
     }
 }
 
-/** With less than this between the 1st and the 99th percentile there is next to no print on the page, or only faint print. */
-export const MIN_SPAN = 80;
+/** What counts as print: pixels this much darker than the paper around them (see ocr.ts). */
+export const PRINT_CONTRAST = 32;
+/** With less than this between the 1st and the 99th percentile, and less than this share of print, both percentiles are paper. */
+const MIN_SPAN = 80;
+const SPARSE_PRINT = 0.01;
 
 /**
  * 1st percentile to black, 99th to white, in place. Skipped on a nearly flat
  * page. When both percentiles are paper, that would turn its grain and shade
  * black and Tesseract would spend its 30 s on them: the paper is flattened
- * instead (third pass, R1).
+ * instead (third pass, R1). Only then: on a page with a low contrast all over,
+ * such as white print on amber, it would lose the text (fourth pass, S1).
  */
 export function stretch(g: Gray): void {
   const { px } = g;
@@ -102,7 +118,7 @@ export function stretch(g: Gray): void {
   acc = 0;
   for (; hi > 0 && (acc += hist[hi]) < n * 0.01; hi--);
   if (hi - lo < 16) return;
-  if (hi - lo < MIN_SPAN) return flatten(g);
+  if (hi - lo < MIN_SPAN && printRatio(g, PRINT_CONTRAST) < SPARSE_PRINT) return flatten(g);
   const lut = new Uint8Array(256);
   for (let v = 0; v < 256; v++) lut[v] = Math.max(0, Math.min(255, Math.round(((v - lo) * 255) / (hi - lo))));
   for (let i = 0; i < n; i++) px[i] = lut[px[i]];

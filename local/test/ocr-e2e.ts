@@ -187,14 +187,16 @@ check(faxOut.pages[0].existing_text_chars >= 25, `the header's own text is repor
   const mirror = (i: number) => 255 - front[i - (i % gw) + gw - 1 - (i % gw)];
   const band = (i: number) => (Math.floor(i / gw) < gh * 0.13 ? 255 - front[i] : 0); // only the first printed line
   const grey = await PDFDocument.create();
-  for (const ink of [() => 0, (i: number) => mirror(i) * 0.08, (i: number) => band(i) * 0.75]) {
-    grey.addPage([612, 792]).drawImage(await grey.embedPng(png(gw, gh, greyScan(gw, gh, ink))), { x: 0, y: 0, width: 612, height: 792 });
+  const amber = (i: number) => (front[i] - 255) * 0.25; // white print on a coloured ground (fourth pass, S1)
+  for (const [ink, o] of [[() => 0], [(i: number) => mirror(i) * 0.08], [(i: number) => band(i) * 0.75], [amber, { paper: 190, fall: 0 }]] as [(i: number) => number, object?][]) {
+    grey.addPage([612, 792]).drawImage(await grey.embedPng(png(gw, gh, greyScan(gw, gh, ink, o))), { x: 0, y: 0, width: 612, height: 792 });
   }
   await writeFile(path.join(root, "grey.pdf"), await grey.save());
   const s = JSON.parse((await c.tool("pdf_ocr", { path: "grey.pdf" })).text);
   console.log(`grey pages: ${s.pages.map((p: { status: string; seconds: number }) => `${p.status} ${p.seconds} s`).join(", ")}`);
   check(s.pages[0].status === "blank" && s.pages[1].status === "blank", `the blank back of a grey scan is blank, also with the front showing through (${s.pages[0].status}, ${s.pages[1].status})`);
   check(s.pages[2].status === "ocr" && /Alpha Industries/.test(s.pages[2].text ?? ""), `one line on grey paper is read (${s.pages[2].status}: ${s.pages[2].text ?? ""})`);
+  check(s.pages[3].status === "ocr" && /Beta Logistics/.test(s.pages[3].text ?? ""), `white print on a coloured ground is read (${s.pages[3].status})`);
 }
 
 // A cross-reference stream that claims two thousand million entries used to end the whole companion (third pass, R3).

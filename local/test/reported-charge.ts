@@ -10,7 +10,7 @@ import { ACCEPT, basics, rpcResult, startFake, TEST_PAY_TO, type FakeAnswer } fr
 import { d1UnavailableRpc, type ChargeReport } from "../../src/d1-errors.js";
 import { MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY } from "../../src/x402/max-charge.js";
 import { describeRefund, type RefundOutcome } from "../../src/x402/pending-refunds.js";
-import { Payer, usdcToMicro, type PriceList } from "../payments.js";
+import { depositVia, Payer, usdcToMicro, type PriceList } from "../payments.js";
 import { Remote } from "../remote.js";
 import { createServer } from "../server.js";
 
@@ -46,10 +46,11 @@ function companion(url: string, rail: Rail, opts: { session?: string; prices?: (
     allowedPayTo: [TEST_PAY_TO],
     prepaid: rail === "prepaid",
     autoDepositMicro: 0n,
-    walletKey: () => WALLET,
+    walletKey: async () => WALLET,
     walletModule: opts.walletModule ?? path.resolve(here, "../wallet.ts"),
     listPrices: opts.prices ?? (async () => ({ paid: new Map([["paid_tool", COST.paid_tool]]), free: new Set<string>() })),
     enforcesMaxCharge: (maxAgeMs) => remote.enforcesMaxCharge(maxAgeMs),
+    depositCall: depositVia(remote),
     log: () => {},
   });
   const out: string[] = [];

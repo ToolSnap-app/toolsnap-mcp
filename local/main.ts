@@ -168,9 +168,9 @@ async function main(): Promise<void> {
       walletModule: path.join(path.dirname(fileURLToPath(import.meta.url)), "wallet.mjs"),
       listPrices: async () => parsePriceList(await r.callTool("pricing", {})),
       enforcesMaxCharge: (maxAgeMs) => r.enforcesMaxCharge(maxAgeMs),
+      depositCall: depositVia(r),
       log: warn,
     });
-    payer.depositCall = depositVia(r);
     if (!key && !walletEnabled && process.env.TOOLSNAP_WALLET_KEY) warn("the wallet is off: it only pays the default ToolSnap server, and TOOLSNAP_REMOTE points elsewhere");
     warn(`online: ${new URL(checked.url).origin}${key ? `, API key from ${key.source}` : ", no API key (free tools only, unless a wallet pays)"}`);
   }

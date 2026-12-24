@@ -4,7 +4,7 @@
 // so the parent can watch, through load-spy.mjs, when it comes in.
 // argv: <remote url> <root>. Prints one JSON line of results on stdout.
 import path from "node:path";
-import { Payer, usdcToMicro } from "../payments.js";
+import { depositVia, Payer, usdcToMicro } from "../payments.js";
 import { Remote } from "../remote.js";
 import { createServer } from "../server.js";
 import { TEST_PAY_TO } from "./_remote.js";
@@ -20,10 +20,11 @@ const payer = new Payer({
   allowedPayTo: [TEST_PAY_TO],
   prepaid: false,
   autoDepositMicro: 0n,
-  walletKey: () => process.env.TEST_WALLET_KEY ?? null,
+  walletKey: async () => process.env.TEST_WALLET_KEY ?? null,
   walletModule: path.join(repo, "local/dist/wallet.mjs"),
   listPrices: async () => ({ paid: new Map(), free: new Set() }),
   enforcesMaxCharge: async () => false,
+  depositCall: depositVia(remote),
   log: (m) => process.stderr.write(`[payer] ${m}\n`),
 });
 const out: string[] = [];

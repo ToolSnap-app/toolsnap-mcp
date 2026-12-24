@@ -6,10 +6,13 @@
 //
 // Nothing here ever prints a key: messages name the source, never the value.
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
 
 const API_KEY_SHAPE = /^sk_(live|test)_[0-9A-Za-z]{20,64}$/;
 
@@ -54,10 +57,11 @@ function checked(value: string, source: string, warn: (msg: string) => void): Ap
 
 // ---------------------------------------------------------------------------
 // Wallet key (same sources as scripts/pay-proxy.mjs). Plain file and env
-// reads: no crypto here.
+// reads: no crypto here. macOS may ask the person before it gives the keychain
+// entry, for as long as they take, so that read never stops this process.
 // ---------------------------------------------------------------------------
 
-export function resolveWalletKey(env: NodeJS.ProcessEnv, home = os.homedir()): string | null {
+export async function resolveWalletKey(env: NodeJS.ProcessEnv, home = os.homedir()): Promise<string | null> {
   const fromEnv = env.TOOLSNAP_WALLET_KEY?.trim();
   if (fromEnv) return normalizeWalletKey(fromEnv);
   try {
@@ -68,10 +72,12 @@ export function resolveWalletKey(env: NodeJS.ProcessEnv, home = os.homedir()): s
   }
   if (process.platform === "darwin" && env.TOOLSNAP_NO_KEYCHAIN !== "1") {
     try {
-      const out = execFileSync("security", ["find-generic-password", "-s", "toolsnap-agent-wallet", "-a", "default", "-w"], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
+      const asking = run("security", ["find-generic-password", "-s", "toolsnap-agent-wallet", "-a", "default", "-w"], { encoding: "utf8" });
+      // If the companion ends first (its client left), nobody is asked any more.
+      const stop = () => void asking.child.kill();
+      process.once("exit", stop);
+      const { stdout } = await asking.finally(() => process.off("exit", stop));
+      const out = stdout.trim();
       if (out) return normalizeWalletKey(out);
     } catch {
       /* not in the keychain */

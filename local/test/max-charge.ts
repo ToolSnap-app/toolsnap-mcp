@@ -4,7 +4,7 @@
 import { check, done, tmpDir } from "./_support.js";
 import { basics, rpcResult, startFake, type FakeAnswer } from "./_remote.js";
 import { MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY, readMaxCharge } from "../../src/x402/max-charge.js";
-import { ANNOUNCEMENT_MAX_AGE_MS, DYNAMIC_PRICE_TOOLS, parsePriceList, Payer, usdcToMicro } from "../payments.js";
+import { ANNOUNCEMENT_MAX_AGE_MS, depositVia, DYNAMIC_PRICE_TOOLS, parsePriceList, Payer, usdcToMicro } from "../payments.js";
 import { NotDelivered, Remote } from "../remote.js";
 import { createServer } from "../server.js";
 
@@ -71,10 +71,11 @@ function companion(url: string, opts: { price?: string; session?: string; timeou
     allowedPayTo: [],
     prepaid: false,
     autoDepositMicro: 0n,
-    walletKey: () => null,
+    walletKey: async () => null,
     walletModule: "",
     listPrices: async () => parsePriceList(await remote.callTool("pricing", {})),
     enforcesMaxCharge: (maxAgeMs) => remote.enforcesMaxCharge(maxAgeMs),
+    depositCall: depositVia(remote),
     log: (m) => void logs.push(m),
   });
   const out: string[] = [];

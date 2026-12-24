@@ -301,11 +301,12 @@ const realWallet = path.join(repo, "local/dist/wallet.mjs");
 const key = "0x" + "4".repeat(64); // throwaway test key
 if (process.platform === "win32") console.log("skipped on Windows: the keychain, whose stand-in is a shell script");
 else {
-  // A `security` that answers when the person does: here, once a file exists. It gives up after 30 s.
+  // A `security` that answers when the person does: here, once a file exists (or after 30 s, so that it never outlives the test for long).
   const bin = await tmpDir();
   await writeFile(
     path.join(bin, "security"),
     `#!/bin/sh
+echo $$ > "$ASKED.pid"
 echo "$@" >> "$ASKED"
 [ -n "$DENIED" ] && { echo "SecKeychainSearchCopyNext: denied" >&2; exit 128; }
 i=0
@@ -333,6 +334,26 @@ echo ${key}
     check(signed === 1 && spent === String(PRICE), `${rail}: the cancelled one is not (${signed} sent signed, ${spent} counted)`);
     check((await readFile(asked, "utf8")) === "find-generic-password -s toolsnap-agent-wallet -a default -w\n", `${rail}: the keychain is asked once for both`);
     void given;
+  }
+  {
+    // The client gives up and leaves: the companion ends, and takes the question with it.
+    const asked = path.join(bin, "asked-left");
+    const s = await overStdio("x402", realWallet, { PATH: bin, TOOLSNAP_NO_KEYCHAIN: "0", ASKED: asked, ALLOWED: path.join(bin, "never") });
+    void s.pay(); // request 2
+    while (!existsSync(asked)) await new Promise((r) => setTimeout(r, 10));
+    const pid = Number(await readFile(`${asked}.pid`, "utf8"));
+    const alive = () => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    const before = alive();
+    s.c.notify("notifications/cancelled", { requestId: 2 });
+    const ended = await within(15_000, s.end());
+    for (let i = 0; i < 500 && alive(); i++) await new Promise((r) => setTimeout(r, 10));
+    check(before && ended?.signed === 0 && ended.spent === "0" && !alive(), `cancelled, and the client leaves: the companion ends without waiting for the person, and the keychain stops asking (${ended?.spent} counted)`);
   }
   const s = await overStdio("x402", realWallet, { PATH: bin, TOOLSNAP_NO_KEYCHAIN: "0", ASKED: path.join(bin, "asked-denied"), DENIED: "1" });
   const r = await s.pay();

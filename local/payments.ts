@@ -257,9 +257,9 @@ export class Payer {
    * holds nothing while the keychain waits for the person, who may never answer.
    */
   private async walletFor(signal?: AbortSignal): Promise<Wallet | null> {
+    if (signal?.aborted) return null;
     const opening = this.getWallet();
     if (!signal) return opening;
-    if (signal.aborted) return null;
     let cancel!: () => void;
     const cancelled = new Promise<null>((r) => (cancel = () => r(null)));
     signal.addEventListener("abort", cancel, { once: true });

@@ -72,7 +72,11 @@ export async function resolveWalletKey(env: NodeJS.ProcessEnv, home = os.homedir
   }
   if (process.platform === "darwin" && env.TOOLSNAP_NO_KEYCHAIN !== "1") {
     try {
-      const { stdout } = await run("security", ["find-generic-password", "-s", "toolsnap-agent-wallet", "-a", "default", "-w"], { encoding: "utf8" });
+      const asking = run("security", ["find-generic-password", "-s", "toolsnap-agent-wallet", "-a", "default", "-w"], { encoding: "utf8" });
+      // If the companion ends first (its client left), nobody is asked any more.
+      const stop = () => void asking.child.kill();
+      process.once("exit", stop);
+      const { stdout } = await asking.finally(() => process.off("exit", stop));
       const out = stdout.trim();
       if (out) return normalizeWalletKey(out);
     } catch {

@@ -24,6 +24,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { usdcToMicro } from "./prepaid.js";
 import { baseTransport, type BaseRpcEnv } from "./rpc.js";
+import { SANCTIONS_ORACLE, SANCTIONS_ORACLE_ABI, USDC_BLACKLIST_ABI, WALLET_REFUSED, WALLET_REFUSED_LOG } from "./screening.js";
 import { FAL_DYNAMIC_PRICERS } from "../fal/pricing.js";
 import { AI_DYNAMIC_PRICERS } from "../ai/pricing.js";
 
@@ -176,7 +177,16 @@ export interface X402PaymentPayload {
 /** Structured result from verifyPayment. */
 export interface VerifyResult {
   ok: boolean;
+  /** Why not, for the client. */
   reason?: string;
+  /** Why not, for our log, when it must say more. */
+  detail?: string;
+  /**
+   * With ok: the sanctions oracle answered, and the payer is not on it. If it is
+   * false, nobody has checked the payer, and our relayer must not collect: only
+   * CDP, which screens payers itself.
+   */
+  screened?: boolean;
   authorization?: Eip3009Authorization;
   /** The payer's signature as USDC takes it: v written as 27 or 28. */
   signature?: Hex;
@@ -668,10 +678,11 @@ export function isPaymentRequiredResult(rpc: unknown): boolean {
  *  4. Assert value >= PRICE_MICRO_USDC.
  *  5. Assert now within [validAfter, validBefore].
  *  6. Anti-replay: check nonce not already in KV.
- *  7. On-chain checks, in one batched RPC request: USDC balanceOf(from) >=
- *     value, the nonce not yet used or canceled (authorizationState), and a
- *     simulation of the exact transferWithAuthorization that would settle it.
- *     A payment signed with validAfter = now waits a few seconds first.
+ *  7. On-chain checks, in one batched RPC request: the payer on no sanctions
+ *     list (screening.ts), USDC balanceOf(from) >= value, the nonce not yet
+ *     used or canceled (authorizationState), and a simulation of the exact
+ *     transferWithAuthorization that would settle it. A payment signed with
+ *     validAfter = now waits a few seconds first.
  *
  * The simulation speaks for this moment, not for when settlement arrives:
  * confirmAuthorizationPaid still decides whether a result goes out.
@@ -850,17 +861,19 @@ export async function verifyPayment(
     };
   }
 
-  // --- 7. Balance, on-chain nonce state and simulation: one batched RPC request ---
+  // --- 7. Sanctions lists, balance, on-chain nonce state and simulation: one batched RPC request ---
   // authorizationState(from, nonce) already true means the nonce was used (or
   // canceled) by ANOTHER authorization: EIP-3009 does not bind a nonce to a
   // recipient or amount, so the payer could have spent it on a transfer to
   // itself. Such an authorization can never pay us (review of PR #181, N1).
-  // The simulation covers what USDC checks and we cannot see from here: the
-  // blacklist, a pause, and the signature of an account with code (EIP-7702),
-  // which USDC asks that code about instead of recovering the signer.
+  // The simulation covers what USDC checks and we cannot see from here: a pause
+  // and the signature of an account with code (EIP-7702), which USDC asks that
+  // code about instead of recovering the signer. That code runs only there: the
+  // payer cannot make the other reads fail.
   const waitMs = Number(settleableAt) * 1000 - Date.now();
   if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
 
+  let screened: boolean;
   try {
     const publicClient = createPublicClient({
       chain: base,
@@ -868,18 +881,15 @@ export async function verifyPayment(
       ccipRead: false, // a revert must never make this server fetch a URL
     });
 
-    const [balance, nonceUsed, simulationError] = await Promise.all([
-      publicClient.readContract({
-        address: USDC_ADDRESS,
-        abi: EIP3009_ABI,
-        functionName: "balanceOf",
-        args: [getAddress(from) as Address],
-      }),
-      publicClient.readContract({
-        address: USDC_ADDRESS,
-        abi: EIP3009_ABI,
-        functionName: "authorizationState",
-        args: [getAddress(from) as Address, nonce as Hex],
+    const account = getAddress(from);
+    const [[sanctioned, blacklisted, balance, nonceUsed], simulationError] = await Promise.all([
+      publicClient.multicall({
+        contracts: [
+          { address: SANCTIONS_ORACLE, abi: SANCTIONS_ORACLE_ABI, functionName: "isSanctioned", args: [account] },
+          { address: USDC_ADDRESS, abi: USDC_BLACKLIST_ABI, functionName: "isBlacklisted", args: [account] },
+          { address: USDC_ADDRESS, abi: EIP3009_ABI, functionName: "balanceOf", args: [account] },
+          { address: USDC_ADDRESS, abi: EIP3009_ABI, functionName: "authorizationState", args: [account, nonce as Hex] },
+        ],
       }),
       publicClient
         .simulateContract({
@@ -892,17 +902,24 @@ export async function verifyPayment(
         .then(() => null, (err: unknown) => err),
     ]);
 
-    if (nonceUsed) {
+    if (sanctioned.result || blacklisted.result) {
+      const list = sanctioned.result ? "Chainalysis oracle" : "USDC blacklist";
+      return { ok: false, reason: WALLET_REFUSED, detail: `${WALLET_REFUSED_LOG}: ${list}`, payer: from };
+    }
+    if (balance.error || nonceUsed.error) throw balance.error ?? nonceUsed.error;
+    screened = sanctioned.status === "success";
+
+    if (nonceUsed.result) {
       return {
         ok: false,
         reason: "Authorization nonce already used or canceled on-chain. Sign a new authorization (new nonce).",
       };
     }
 
-    if ((balance as bigint) < valueBigInt) {
+    if (balance.result < valueBigInt) {
       return {
         ok: false,
-        reason: `Insufficient USDC balance: have ${balance}, need ${valueBigInt}`,
+        reason: `Insufficient USDC balance: have ${balance.result}, need ${valueBigInt}`,
       };
     }
 
@@ -918,7 +935,7 @@ export async function verifyPayment(
   } catch (err) {
     return {
       ok: false,
-      reason: `On-chain payment check RPC error: ${rpcErrorText(err)}`,
+      reason: `On-chain payment check RPC error: ${rpcErrorText(err)}. Nothing ran and nothing was charged. Try again in a few minutes`,
     };
   }
 
@@ -927,6 +944,7 @@ export async function verifyPayment(
     authorization,
     signature,
     payer: from,
+    screened,
   };
 }
 
@@ -972,6 +990,10 @@ export interface SettlementFacts {
   txHash?: string | null;
   /** Another one it gave for the same payment, besides the one being looked up. It may still land. */
   alsoSent?: string | null;
+  /** The facilitator will not take this payer. */
+  walletRefused?: boolean;
+  /** What it answered, when that was no verdict. For our log, not for the client. */
+  answered?: string;
 }
 
 export class SettlementError extends Error {

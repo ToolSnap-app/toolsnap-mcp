@@ -17,6 +17,9 @@
  *  - It never moves funds itself; it only forwards the buyer's EIP-3009
  *    authorization, which can settle at most once on-chain (USDC tracks the
  *    nonce), so a fallback to the relayer can never charge twice.
+ *  - CDP turning a payment down is final, whatever its answer looks like (see
+ *    turnsDown): the relayer must not collect what CDP would not. It steps in
+ *    only when CDP did not judge the payment.
  *  - `settlement_pending` is not a failure: the identical request is resent
  *    once (CDP then checks the transaction it already broadcast) and a still
  *    pending answer is reported as submitted, never retried with new data.
@@ -33,6 +36,7 @@
  */
 
 import { NETWORK, NONCE_SPENT_REASON, USDC_ADDRESS, USDC_EIP712_NAME, USDC_EIP712_VERSION, type SettlementFacts } from "./middleware.js";
+import { CDP_REFUSED_LOG, WALLET_REFUSED, WALLET_REFUSED_LOG } from "./screening.js";
 
 export const CDP_FACILITATOR_HOST = "api.cdp.coinbase.com";
 export const CDP_FACILITATOR_BASE_PATH = "/platform/v2/x402";
@@ -223,29 +227,63 @@ function bazaarStatus(r: CdpCall): string | undefined {
   return b.rejectedReason ? `${b.status} (${b.rejectedReason})` : b.status;
 }
 
+/**
+ * CDP's codes for a payer that its sanctions and risk screening stops. Its docs
+ * list both; the error guide only explains the first (HTTP 403, not retryable).
+ * `..._to_address_kyt` is not here: that one is about our own address.
+ */
+const PAYER_RISK_CODES = ["kyt_risk_detected", "invalid_exact_evm_payload_authorization_from_address_kyt"];
+/** The fields that can carry a code. The docs do not show the body of that 403, so all are looked at. */
+const codesIn = (d: Record<string, unknown>) => [d.errorType, d.invalidReason, d.errorReason].filter((c): c is string => typeof c === "string" && /^\w+$/.test(c));
+const refusesWallet = (d: Record<string, unknown>) => codesIn(d).some((c) => PAYER_RISK_CODES.includes(c));
+
+/** CDP's complaint is about us: our key (401), or our account having no payment method once past the free tier (402). */
+const refusesUs = (status: number | null, d: Record<string, unknown>) => status === 401 || (status === 402 && d.errorType === "payment_method_required");
+
+/**
+ * Did CDP turn the payment down, even if its answer lacks the usual verdict? Any
+ * 4xx does, except those that say nothing about the payment: refusesUs, 408 and
+ * 429. A 403 for our key's permissions looks like one for the payer, and a 409
+ * may be CDP settling it already: neither goes to the relayer.
+ */
+function turnsDown(status: number | null, d: Record<string, unknown>): boolean {
+  if (refusesWallet(d)) return true;
+  return status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429 && !refusesUs(status, d);
+}
+
+/** What CDP answered instead of a verdict, for our log. No quotes: our analytics and pages blank whatever is quoted. */
+const inShort = (status: number | null, d: Record<string, unknown>) => [`HTTP ${status}`, ...codesIn(d).slice(0, 1)].join(", ");
+
+/** How CDP failed to judge a payment, for `detail` in our analytics (error-alerts.ts pages on "refuses us"). */
+const whyNoVerdict = (status: number | null, d: Record<string, unknown>) => (refusesUs(status, d) ? `refuses us: HTTP ${status}` : "unavailable");
+
 export type CdpVerifyResult =
   | { kind: "valid"; payer?: string; bazaar?: string }
-  | { kind: "invalid"; reason: string }
-  | { kind: "unavailable"; reason: string };
+  /** reason: for the client. detail: for our log. */
+  | { kind: "invalid"; reason: string; detail: string }
+  | { kind: "unavailable"; reason: string; why: string };
 
 export async function cdpVerify(env: CdpEnv, req: CdpRequest): Promise<CdpVerifyResult> {
   const r = await postCdp(env, "verify", req);
-  if (!r.ok) return { kind: "unavailable", reason: r.reason };
-  if (typeof r.data.isValid !== "boolean") {
-    // Auth errors, rate limits and outages come back without isValid.
-    return { kind: "unavailable", reason: `CDP verify HTTP ${r.status}: ${JSON.stringify(r.data).slice(0, 200)}` };
+  const d = r.ok ? r.data : {};
+  const answer = r.ok ? `CDP verify HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}` : r.reason;
+  if (refusesWallet(d)) return { kind: "invalid", reason: WALLET_REFUSED, detail: `${WALLET_REFUSED_LOG}: CDP verify` };
+  if (d.isValid === false) {
+    const reason = `CDP verify: ${[d.invalidReason, d.invalidMessage].filter(Boolean).join(": ") || "rejected by CDP facilitator"}`;
+    return { kind: "invalid", reason, detail: reason };
   }
-  if (!r.data.isValid) {
-    const reason = [r.data.invalidReason, r.data.invalidMessage].filter(Boolean).join(": ") || "rejected by CDP facilitator";
-    return { kind: "invalid", reason: `CDP verify: ${reason}` };
+  if (turnsDown(r.status, d)) {
+    console.warn(answer);
+    return { kind: "invalid", reason: `The payment processor did not accept this payment (HTTP ${r.status}). Nothing ran and nothing was charged.`, detail: `${CDP_REFUSED_LOG}: ${inShort(r.status, d)}` };
   }
-  return { kind: "valid", payer: r.data.payer as string | undefined, bazaar: bazaarStatus(r) };
+  if (!r.ok || d.isValid !== true) return { kind: "unavailable", reason: answer, why: whyNoVerdict(r.status, d) };
+  return { kind: "valid", payer: d.payer as string | undefined, bazaar: bazaarStatus(r) };
 }
 
 export type CdpSettleResult =
   | { kind: "settled"; txHash: string; pending: boolean; bazaar?: string; facts?: SettlementFacts }
   | { kind: "failed"; reason: string; facts: SettlementFacts }
-  | { kind: "unavailable"; reason: string; facts: SettlementFacts };
+  | { kind: "unavailable"; reason: string; why: string; facts: SettlementFacts };
 
 const NONCE_SPENT_CODE = /nonce_(already_)?used/;
 /**
@@ -280,13 +318,8 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
   /** That other, if it may land too. */
   let alsoSent: string | null = null;
   for (let attempt = 0; ; attempt++) {
-    // The first answer said pending: a tx is in flight, so what follows is not
-    // "unavailable" (that would trigger the relayer fallback).
-    const noVerdict = attempt === 0 ? "unavailable" : "failed";
-    if (!r.ok) {
-      return { kind: noVerdict, reason: r.reason, facts: { maybeSent: mayHaveSent(r.status), txHash: sentTx } };
-    }
-    const d = r.data;
+    const d = r.ok ? r.data : {};
+    const walletRefused = refusesWallet(d);
     if (typeof d.transaction === "string" && /^0x[0-9a-f]{64}$/i.test(d.transaction)) {
       sentTx ??= d.transaction;
       if (d.transaction !== sentTx && mayHaveSent(r.status, d.errorReason)) alsoSent = d.transaction;
@@ -302,18 +335,23 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
       const facts = alsoSent ? { maybeSent: true, alsoSent: sentTx } : undefined;
       return { kind: "settled", txHash: d.transaction, pending: true, bazaar: bazaarStatus(r), facts };
     }
+    const facts: SettlementFacts = { maybeSent: mayHaveSent(r.status, d.errorReason), txHash: sentTx, alsoSent, walletRefused };
+    // The client reads these reasons: they do not say what the screening found.
+    if (walletRefused) return { kind: "failed", reason: "CDP settle: the payment processor does not accept this wallet", facts };
     if (typeof d.success !== "boolean") {
-      return {
-        kind: noVerdict,
-        reason: `CDP settle HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}`,
-        facts: { maybeSent: mayHaveSent(r.status, d.errorReason), txHash: sentTx, alsoSent },
-      };
+      const answer = r.ok ? `CDP settle HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}` : r.reason;
+      if (r.status !== null) facts.answered = inShort(r.status, d);
+      if (turnsDown(r.status, d)) {
+        console.warn(answer);
+        return { kind: "failed", reason: `CDP settle: the payment processor did not accept this payment (HTTP ${r.status})`, facts };
+      }
+      // The first answer said pending: a tx is in flight, so this is not
+      // "unavailable" (that would trigger the relayer fallback).
+      if (attempt > 0) return { kind: "failed", reason: answer, facts };
+      return { kind: "unavailable", reason: answer, why: whyNoVerdict(r.status, d), facts };
     }
     const reason = [d.errorReason, d.errorMessage].filter(Boolean).join(": ") || "settlement failed";
-    return {
-      kind: "failed",
-      reason: `CDP settle: ${reason}`,
-      facts: { nonceSpent: NONCE_SPENT_CODE.test(String(d.errorReason)) || NONCE_SPENT_REASON.test(reason), maybeSent: mayHaveSent(r.status, d.errorReason), txHash: sentTx, alsoSent },
-    };
+    const nonceSpent = NONCE_SPENT_CODE.test(String(d.errorReason)) || NONCE_SPENT_REASON.test(reason);
+    return { kind: "failed", reason: `CDP settle: ${reason}`, facts: { ...facts, nonceSpent } };
   }
 }

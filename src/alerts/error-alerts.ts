@@ -2,6 +2,7 @@ import { sendTelegram } from "./telegram.js";
 import { page, type AgentEnv } from "./agent.js";
 import { isPagedToolError } from "./error-classification.js";
 import { PAID_TYPES_SET } from "../analytics/payment-types.js";
+import { CDP_REFUSED_LOG, WALLET_REFUSED_LOG, WALLET_UNCHECKED_LOG } from "../x402/screening.js";
 
 /**
  * Real-time Telegram alerts for failed/rejected analytics events, called from
@@ -87,6 +88,10 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
         // Normal x402 discovery handshake (agent probing without a wallet yet), not an error.
         if (paymentType === "402_rejected" && detail === "no_payment_payload") return;
 
+        // A wallet that may not pay here (src/x402/screening.ts): refused before
+        // anything ran, and there is nothing for us to do.
+        if (paymentType === "402_rejected" && detail?.startsWith(WALLET_REFUSED_LOG)) return;
+
         // Our own admin-key testing/diagnostics, not a customer-facing failure.
         if (paymentType === "tool_error" && payer === "admin") return;
 
@@ -125,7 +130,10 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
           ttlSec = HOUR_SEC;
         } else {
           // 402_rejected with a real payment-verification failure (not a bare handshake).
-          key = `alert:err:402v:${toolName}`;
+          // These two can be stopping every payment: one key per reason, for all
+          // tools, so that one client's mistake does not hide it.
+          const stopsAll = [WALLET_UNCHECKED_LOG, CDP_REFUSED_LOG].some((c) => detail?.startsWith(c));
+          key = `alert:err:402v:${stopsAll ? detail : toolName}`;
           ttlSec = HOUR_SEC;
         }
 
@@ -187,6 +195,7 @@ const NO_BALANCE_TYPES = new Set(["prepaid_insufficient", "api_key_insufficient"
 const FIRST_PAID_TTL_SEC = 7 * 24 * HOUR_SEC;
 const NO_BALANCE_ALERT_TTL_SEC = 6 * HOUR_SEC;
 const BAZAAR_REJECT_TTL_SEC = 24 * HOUR_SEC;
+const CDP_REFUSES_US_TTL_SEC = 24 * HOUR_SEC;
 
 /**
  * Fase 24.7 — positive/actionable business signals that maybeAlertError
@@ -230,6 +239,17 @@ export function maybeAlertBusinessSignal(env: AlertEnv, ctx: ExecutionContext, p
             await sendTelegram(
               env,
               [`🟠 Bazaar rechazó el listado de \`${toolName}\``, `detail: ${detail}`].join("\n")
+            );
+          }
+        }
+
+        // 🟠 CDP answers 401 (our key) or 402 (our account has no payment method):
+        // our relayer collects meanwhile, paying the gas. Once a day.
+        if (paymentType === "x402_paid" && /\bcdp \w+ refuses us\b/.test(detail ?? "")) {
+          if (await shouldAlert(env.X402_NONCES, "alert:cdprefusesus", CDP_REFUSES_US_TTL_SEC)) {
+            await sendTelegram(
+              env,
+              `🟠 CDP rechaza nuestra cuenta: ${/HTTP \d+/.exec(detail ?? "")?.[0]}. Con 401, revisar la clave de CDP; con 402, le falta un método de pago. Mientras tanto cobra nuestro relayer, y pagamos nosotros el gas.`
             );
           }
         }

@@ -48,7 +48,7 @@ import { resetRelayerBalanceThrottle } from "../src/alerts/relayer-balance.js";
 import { resetAgentState } from "../src/alerts/agent.js";
 import type { Env } from "../src/index.js";
 import { makeSqliteD1, type SqliteD1 } from "./_support/sqlite-d1.js";
-import { answerStateRead, isStateRead, uint } from "./_support/multicall.js";
+import { answerPayerRead, answerStateRead, isPayerRead, isStateRead, noLists, uint } from "./_support/multicall.js";
 
 let failures = 0;
 function assert(cond: boolean, msg: string, detail = ""): void {
@@ -122,7 +122,8 @@ const chain = {
   canceledBy: new Map<string, string>(), // payer:nonce -> tx hash that canceled it
   /** Accounts with code (EIP-7702): whether their isValidSignature accepts the payer's plain signature. */
   delegated: new Map<string, "accepts" | "rejects" | "accepts, for 5M gas">(),
-  blacklisted: new Set<string>(),
+  /** USDC's own blacklist, and Chainalysis' oracle. */
+  ...noLists(),
   /** Payers that have moved their USDC elsewhere. */
   broke: new Set<string>(),
 };
@@ -155,6 +156,7 @@ let stateBlock = { number: BLOCK + 1n, ahead: 5 };
  * or, "same block", one that is still filling the last one.
  */
 async function behindAnswer(method: string, params: any[], sameBlock = false): Promise<unknown> {
+  if (isPayerRead(method, params)) return answerPayerRead(params, chain, (data) => (data.startsWith(SEL_AUTH_STATE) ? uint(0n) : uint(10n ** 12n)));
   if (isStateRead(method, params)) {
     const block = sameBlock ? { number: BLOCK, time: secondsFromNow(5) } : { number: BLOCK - 1n, time: secondsFromNow(-20) };
     return answerStateRead(params, block, (data) => (data.startsWith(SEL_AUTH_STATE) ? uint(0n) : uint(10n ** 12n)));
@@ -296,6 +298,7 @@ async function rpcResult(method: string, params: any[]): Promise<unknown> {
   switch (method) {
     case "eth_call": {
       const data = String(params[0]?.data ?? params[0]?.input ?? "");
+      if (isPayerRead(method, params)) return answerPayerRead(params, chain, (d) => rpcResult("eth_call", [{ data: d }]));
       if (isStateRead(method, params)) return answerStateRead(params, { number: stateBlock.number, time: secondsFromNow(stateBlock.ahead) }, (d) => rpcResult("eth_call", [{ data: d }]));
       if (data.startsWith(SEL_BALANCE)) return uint(chain.broke.has("0x" + data.slice(-40).toLowerCase()) ? 0n : 10n ** 12n);
       if (data.startsWith(SEL_AUTH_STATE)) {
@@ -375,6 +378,8 @@ async function rpcResult(method: string, params: any[]): Promise<unknown> {
 // ---------------------------------------------------------------------------
 type SettleMode = "chain" | "invalid_payload" | "fail" | "fail_200" | "timed_out_after_submit" | "pending_then_nonce_used" | "pending_then_invalid_payload" | "pending_then_502" | "cdp_502_after_submit" | "pending_forever" | "two_sent" | "two_pending" | "502_in_flight" | "pending_mined" | "failed_onchain" | "502_with_hash" | "unreachable" | "unauthorized";
 let settleMode: SettleMode = "chain";
+/** What CDP answers to one of its two calls, instead of the usual. */
+let cdpReply: { op: "verify" | "settle"; status: number; body: unknown } | null = null;
 /** two_sent and two_pending: which of CDP's two transactions reverts. The other is never mined. */
 let revertedSend = 1;
 /** CDP's code for it. Its error reference says "invalid_payload" for the same. */
@@ -464,6 +469,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const answer = Array.isArray(body) ? await Promise.all(body.map(one)) : await one(body);
     return dropped ? new Response("<html>504 Gateway Timeout</html>", { status: 504 }) : json(answer);
   }
+  if (cdpReply && url === `${CDP}/${cdpReply.op}`) return json(cdpReply.body, cdpReply.status);
   if (url === `${CDP}/verify`) {
     const a = body?.paymentPayload?.payload?.authorization;
     if (spent(a.from, a.nonce)) return json({ isValid: false, invalidReason: "invalid_exact_evm_payload_authorization_nonce_used" }, 400);
@@ -621,7 +627,8 @@ function reset(mode: SettleMode = "chain") {
   relayerTx = "mine";
   relayerWei = 2n * 10n ** 15n;
   chain.delegated.clear();
-  chain.blacklisted.clear();
+  Object.assign(chain, noLists());
+  cdpReply = null;
   chain.broke.clear();
   stateBlock = { number: BLOCK + 1n, ahead: 5 };
   rpcBlocksBehindSec = 0n;
@@ -892,7 +899,10 @@ console.log("A4d. The transfer is simulated before anything runs");
 
   for (const settler of ["relayer", "cdp"] as const) {
     await refuses(settler, "account whose code rejects the signature", (a) => chain.delegated.set(a, "rejects"), /cannot be settled.*invalid signature/);
-    await refuses(settler, "blacklisted payer", (a) => chain.blacklisted.add(a), /cannot be settled.*blacklisted/);
+    await refuses(settler, "payer on the sanctions oracle", (a) => chain.sanctioned.add(a), /This wallet cannot be used to pay here\. Nothing ran and nothing was charged/);
+    await refuses(settler, "payer on USDC's blacklist", (a) => chain.blacklisted.add(a), /This wallet cannot be used to pay here\. Nothing ran and nothing was charged/);
+    // Our own address on it is no fault of the payer's.
+    await refuses(settler, "payee on USDC's blacklist", () => chain.blacklisted.add(PAY_TO.toLowerCase()), /cannot be settled.*blacklisted/);
     await refuses(settler, "account whose code takes 5M gas", (a) => chain.delegated.set(a, "accepts, for 5M gas"), /cannot be settled.*invalid signature/);
     // Not a revert: the node could not answer. Fail closed, and do not blame the payment.
     await refuses(settler, "simulation without an answer", () => { simulationRpcError = { code: -32000, message: "header not found" }; }, /RPC error: header not found/);
@@ -936,13 +946,13 @@ console.log("A4d. The transfer is simulated before anything runs");
   reset();
   const h = makeHarness();
   await queryCall(h.env, await signedPayload(QUERY_PRICE));
-  assert(rpcRequests[0]?.join() === "eth_call,eth_call,eth_call", "balance, nonce and simulation travel in one HTTP request", JSON.stringify(rpcRequests));
+  assert(rpcRequests[0]?.join() === "eth_call,eth_call", "the read of the payer and the simulation travel in one HTTP request", JSON.stringify(rpcRequests));
 
   // On Workers a request that waits on another request's fetch hangs.
   reset();
   const pair = await Promise.all([signedPayload(QUERY_PRICE), signedPayload(QUERY_PRICE)]);
   await Promise.all(pair.map((p) => queryCall(h.env, p)));
-  assert(rpcRequests.filter((m) => m.join() === "eth_call,eth_call,eth_call").length === 2, "two payments at once never share an HTTP request", JSON.stringify(rpcRequests));
+  assert(rpcRequests.filter((m) => m.join() === "eth_call,eth_call").length === 2, "two payments at once never share an HTTP request", JSON.stringify(rpcRequests));
 
   // The error a client reads carries neither the RPC URL nor the calldata.
   reset();
@@ -990,7 +1000,7 @@ for (const settler of ["cdp", "relayer"] as const) {
   // A revert is an answer: it neither goes to the spare RPC nor puts the first one last.
   reset();
   const account = privateKeyToAccount(generatePrivateKey());
-  chain.blacklisted.add(account.address.toLowerCase());
+  chain.delegated.set(account.address.toLowerCase(), "rejects");
   const refused = await imageCall(h.env, await signedPayload(IMAGE_PRICE, account));
   assert(/cannot be settled/.test(text(refused)) && rpcRequests.length === 1, `${settler}: a revert is final on the first RPC`, JSON.stringify(rpcRequests));
 
@@ -1711,6 +1721,125 @@ console.log("N4. What the settler said counts, and an RPC that is behind cannot 
   chain.txs.delete("0x" + "ee".repeat(32));
 }
 
+console.log("K. Wallets we neither charge nor serve");
+{
+  type What = "call" | "deposit";
+  type Settler = "cdp" | "relayer";
+  const LISTED = "This wallet cannot be used to pay here. Nothing ran and nothing was charged.";
+  const ACCUSES = /sanction|blacklist|chainalysis|oracle|kyt|risk/i;
+  const price = (what: What) => (what === "call" ? IMAGE_PRICE : 500_000n);
+  const rows = (h: Harness) => h.d1.sqlite.prepare("SELECT nonce FROM x402_call_nonces").all().length;
+  const events = (h: Harness, like: string) => h.d1.sqlite.prepare("SELECT tool_name AS tool, payment_type AS type, payer, detail FROM analytics_events WHERE detail LIKE ?").all(like) as { tool: string; type: string; payer: string; detail: string }[];
+  const reason = (r: Record<string, any>) => String(r.error?.message ?? r.result?.structuredContent?.error ?? text(r));
+  const PATHS: [What, Settler][] = [["deposit", "cdp"], ["call", "cdp"], ["call", "relayer"]];
+
+  for (const [what, settler] of PATHS) {
+    for (const list of ["sanctioned", "blacklisted"] as const) {
+      const label = `${what}, ${settler}, payer in "${list}"`;
+      reset();
+      const h = makeHarness({ settler });
+      const p = await signedPayload(price(what));
+      const { from } = p.payload.authorization;
+      chain[list].add(from.toLowerCase());
+      const out = await pay(what, h, p);
+      assert(reason(out.r) === LISTED && !ACCUSES.test(JSON.stringify(out.r)), `${label}: told that it cannot pay here and was not charged, and nothing about why`, JSON.stringify(out.r).slice(0, 300));
+      assert(falCalls === 0 && cdpSettleCalls === 0 && rawTxSent === 0 && out.credited === 0 && rows(h) === 0, `${label}: nothing runs, nothing is charged`);
+      const [e, ...more] = events(h, "wallet_refused%");
+      assert(e?.payer === from && e.type === "402_rejected" && !more.length && pages.length === 0, `${label}: logged with its wallet, and nobody is paged`, JSON.stringify([e, more, pages]));
+    }
+  }
+
+  // The oracle does not answer. Nothing else fails.
+  const broke = signedPayload(IMAGE_PRICE);
+  for (const oracle of ["reverts", "empty"] as const) {
+    for (const [what, settler, down] of [["deposit", "relayer", null], ["call", "relayer", null], ["call", "cdp", "verify"]] as const) {
+      const label = `oracle ${oracle}, ${what}, ${down ? "CDP down" : settler}`;
+      reset();
+      const h = makeHarness({ settler });
+      const p = await signedPayload(price(what));
+      chain.oracle = oracle;
+      if (down) cdpReply = { op: down, status: 503, body: { errorType: "service_unavailable" } };
+      const out = await pay(what, h, p);
+      assert(out.r.result?.isError === true && /[Nn]othing was charged.*Retry in a few minutes/.test(text(out.r)) && !ACCUSES.test(JSON.stringify(out.r)), `${label}: told to retry later, not charged`, JSON.stringify(out.r).slice(0, 300));
+      assert(falCalls === 0 && cdpSettleCalls === 0 && rawTxSent === 0 && out.credited === 0 && rows(h) === 0, `${label}: nothing runs, nothing is charged, and the authorization is not taken`);
+      await pay(what, h);
+      assert(pages.length === 1 && /wallet_unchecked/.test(pages[0]), `${label}: we are paged, once for two refusals`, JSON.stringify(pages));
+      chain.oracle = "answers";
+      const again = await pay(what, h, p);
+      assert(what === "call" ? hasImage(again.r) : again.credited === 500_000, `${label}: the same authorization pays once it answers`, text(again.r).slice(0, 200));
+    }
+
+    reset();
+    chain.oracle = oracle;
+    let out = await pay("call", makeHarness());
+    assert(hasImage(out.r) && meta(out.r)?.success === true && rawTxSent === 0 && !pages.some((t) => /wallet_/.test(t)), `oracle ${oracle}, CDP takes the payer: paid and delivered`, text(out.r).slice(0, 200));
+
+    // One client's mistake a moment before does not hide it.
+    reset();
+    const h = makeHarness({ settler: "relayer" });
+    chain.broke.add((await broke).payload.authorization.from.toLowerCase());
+    await pay("call", h, await broke);
+    chain.oracle = oracle;
+    await pay("call", h);
+    assert(pages.length === 2 && /Insufficient USDC balance/.test(pages[0]) && /wallet_unchecked/.test(pages[1]), `oracle ${oracle}, after a payer without USDC: both are paged`, JSON.stringify(pages));
+
+    // CDP took the payer, the tool ran, and then CDP is not there to collect.
+    reset("unreachable");
+    chain.oracle = oracle;
+    out = await pay("call", makeHarness());
+    assert(rawTxSent === 0 && inDoubt("call", out) && !ACCUSES.test(text(out.r)), `oracle ${oracle}, CDP goes silent when settling: our relayer does not collect, the result is withheld`, `sent ${rawTxSent}; ${text(out.r).slice(0, 300)}`);
+    reset("unauthorized");
+    chain.oracle = oracle;
+    out = await pay("call", makeHarness());
+    assert(rawTxSent === 0 && !hasImage(out.r) && /You were not charged/.test(text(out.r)) && !/401|unauthorized/.test(JSON.stringify(out.r)) && unresolvedPages().length === 0, `oracle ${oracle}, CDP answers 401 when settling: the same, and not charged`, `sent ${rawTxSent}; ${text(out.r).slice(0, 300)}`);
+    assert(pages.length === 1 && /settle_failed/.test(pages[0]) && /HTTP 401/.test(pages[0]), `oracle ${oracle}, CDP answers 401 when settling: the page says so`, JSON.stringify(pages));
+  }
+
+  // No RPC at all: the payer is not checked either.
+  for (const [what, settler] of PATHS) {
+    reset();
+    rpcDown = true;
+    const { r } = await pay(what, makeHarness({ settler }));
+    assert(/RPC error.*nothing was charged\. Try again in a few minutes/.test(reason(r)) && falCalls === 0 && rawTxSent === 0 && cdpSettleCalls === 0, `${what}, ${settler}, no RPC: refused, not charged, try again later`, reason(r));
+  }
+
+  // A payment that CDP does not understand does not hide that our key lost its permissions.
+  {
+    reset();
+    const h = makeHarness();
+    for (const [status, errorType] of [[400, "invalid_request"], [403, "forbidden"], [403, "forbidden"]] as const) {
+      cdpReply = { op: "verify", status, body: { errorType } };
+      await pay("call", h);
+    }
+    assert(pages.length === 2 && /HTTP 400, invalid_request/.test(pages[0]) && /HTTP 403, forbidden/.test(pages[1]), "two reasons for CDP to say no, three calls: one page each", JSON.stringify(pages));
+  }
+
+  // Who gets paged for what CDP answers.
+  const KYT = { errorType: "kyt_risk_detected", errorMessage: "risk" };
+  for (const [op, status, body, page, label] of [
+    ["verify", 403, KYT, null, "CDP will not take the payer"],
+    // The tool has run by then, at our expense.
+    ["settle", 403, KYT, /settle_failed.*does not accept this wallet/s, "CDP will not take the payer"],
+    ["settle", 403, { success: false, errorReason: "kyt_risk_detected", errorMessage: "risk", transaction: "" }, /settle_failed.*does not accept this wallet/s, "CDP will not take the payer"],
+    ["verify", 403, { errorType: "forbidden" }, /402_rejected.*HTTP 403, forbidden/s, "403 that does not say who it is about"],
+    ["settle", 403, { errorType: "forbidden" }, /settle_failed.*HTTP 403, forbidden/s, "403 that does not say who it is about"],
+    ["verify", 401, { errorType: "unauthorized" }, /CDP rechaza nuestra cuenta: HTTP 401/, "our key"],
+    ["settle", 401, { errorType: "unauthorized" }, /CDP rechaza nuestra cuenta: HTTP 401/, "our key"],
+    ["settle", 402, { errorType: "payment_method_required" }, /CDP rechaza nuestra cuenta: HTTP 402/, "our account"],
+    ["verify", 503, { errorType: "service_unavailable" }, null, "CDP is down"],
+  ] as const) {
+    reset();
+    const h = makeHarness();
+    cdpReply = { op, status, body };
+    const paid = [await pay("call", h), await pay("call", h)];
+    const seen = pages.filter((t) => !/primera llamada pagada/.test(t));
+    assert(page ? seen.length === 1 && page.test(seen[0]) : seen.length === 0, `CDP ${op} ${status} (${label}): ${page ? "one page for two calls" : "nobody is paged"}`, JSON.stringify(seen));
+    const refused = status === 403;
+    assert(paid.every(({ r }) => hasImage(r) === !refused) && rawTxSent === (refused ? 0 : 2), `CDP ${op} ${status} (${label}): ${refused ? "refused, and our relayer does not collect" : "our relayer collects"}`, `sent ${rawTxSent}; ${text(paid[0].r).slice(0, 200)}`);
+    if (refused) assert(falCalls === (op === "verify" ? 0 : 2) && paid.every(({ r }) => /not charged|nothing was charged/.test(JSON.stringify(r)) && !ACCUSES.test(JSON.stringify(r)) && !/forbidden/.test(JSON.stringify(r))), `CDP ${op} ${status} (${label}): the payer reads that it was not charged, and not what CDP said`, JSON.stringify(paid[0].r).slice(0, 400));
+  }
+}
+
 console.log("N5. The HTTP door says how the payment ended");
 {
   const door = async (h: Harness, args: Record<string, unknown> = QUERY_ARGS) => {
@@ -1740,6 +1869,15 @@ console.log("N5. The HTTP door says how the payment ended");
   reset("fail");
   d = await door(makeHarness());
   assert(d.status === 402 && !d.challenge && d.payment?.success === false && /insufficient_funds/.test(d.payment.errorReason) && d.payment.transaction === "" && /You were not charged/.test(d.error), "not paid: 402 and the reason", JSON.stringify(d));
+  // A wallet we do not serve, and one that nobody could check.
+  reset();
+  cdpReply = { op: "settle", status: 403, body: { errorType: "kyt_risk_detected" } };
+  d = await door(makeHarness());
+  assert(d.status === 402 && !d.challenge && d.payment?.success === false && d.payment.transaction === "" && /This wallet cannot be used to pay here.*You were not charged/.test(d.error) && !/kyt|risk/i.test(JSON.stringify(d)), "CDP will not take the wallet: 402, not charged, and nothing about why", JSON.stringify(d));
+  reset();
+  chain.oracle = "reverts";
+  d = await door(makeHarness({ settler: "relayer" }));
+  assert(d.status === 422 && d.payment === null && !d.challenge && /nothing was charged.*Retry in a few minutes/.test(d.error), "nobody could check the wallet: try later, not charged", JSON.stringify(d));
   // The tool failed: nothing was settled, so there is no payment to report.
   reset();
   d = await door(makeHarness(), { ...QUERY_ARGS, url: BAD_DATA_URL });
@@ -1967,7 +2105,7 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
   // breaks the Markdown of the page.
   const FOUR = { ...IMAGE_ARGS, num_images: 4 };
   const FOUR_PRICE = getToolPrice("image_generate", {}, FOUR).payPerCallMicro;
-  await presign(FOUR_PRICE, 92);
+  await presign(FOUR_PRICE, 93);
   await presign(QUERY_PRICE, 55);
   await presign(500_000n, 1);
   const images = (env: Env) => call(env, "image_generate", FOUR, signedPayloadSync(FOUR_PRICE), false, "session-1", "my_agent/1.0");
@@ -2014,6 +2152,11 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
     h = makeHarness({ spareRpc: true });
     await measure(`4 images: CDP down -> relayer, RPC lagging, first RPC limited ${when}`, () => images(h.env));
   }
+  // CDP answers 401, which adds a page of its own to a paid call.
+  reset("unauthorized");
+  h = makeHarness({ spareRpc: true });
+  onFal = () => { rpcLimited = true; onFal = null; };
+  await measure("4 images: CDP settle 401 -> relayer, first RPC limited after verification (paid, paged)", () => images(h.env));
   // RPCs that fail with a code we do not list.
   for (const failing of [1, 2]) {
     reset("unreachable");

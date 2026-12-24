@@ -13,6 +13,7 @@
  * Run with:  npx tsx test/x402-roundtrip.ts
  */
 
+import { answerPayerRead, isPayerRead, noLists } from "./_support/multicall.js";
 import {
   privateKeyToAccount,
   generatePrivateKey,
@@ -91,11 +92,14 @@ const usedOnChain = new Set<string>();
 function mockFetchWithBalance(balanceHex: string): void {
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse((init?.body as string) ?? "{}");
-    // verifyPayment batches balanceOf (0x70a08231), authorizationState
-    // (0xe94a0102, nonce in the second word) and the simulated transfer
-    // (0xe3ee160e) into one JSON-RPC request.
-    const answer = (m: { id: number; method: string; params?: Array<{ data?: string }> }) => {
+    // verifyPayment batches the read of the payer, a multicall with balanceOf
+    // (0x70a08231) and authorizationState (0xe94a0102, nonce in the second
+    // word), and the simulated transfer (0xe3ee160e) into one JSON-RPC request.
+    const answer = async (m: { id: number; method: string; params?: Array<{ to?: string; data?: string }> }): Promise<{ jsonrpc: string; id: number; result?: string; error?: unknown } | null> => {
       const data = m.params?.[0]?.data ?? "";
+      if (isPayerRead(m.method, m.params)) {
+        return { jsonrpc: "2.0", id: m.id, result: await answerPayerRead(m.params!, noLists(), async (d) => (await answer({ id: 0, method: "eth_call", params: [{ data: d }] }))!.result) };
+      }
       if (m.method === "eth_call" && data.startsWith("0x70a08231")) {
         return { jsonrpc: "2.0", id: m.id, result: "0x" + balanceHex.padStart(66, "0x" + "0".repeat(64)).slice(-64) };
       }
@@ -118,7 +122,7 @@ function mockFetchWithBalance(balanceHex: string): void {
       }
       return null;
     };
-    const replies = Array.isArray(body) ? body.map(answer) : [answer(body)];
+    const replies = await Promise.all((Array.isArray(body) ? body : [body]).map(answer));
     if (replies.every((r) => r !== null)) {
       return new Response(JSON.stringify(Array.isArray(body) ? replies : replies[0]), { headers: { "Content-Type": "application/json" } });
     }

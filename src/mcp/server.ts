@@ -49,6 +49,7 @@ import { VIDEO_PAYMENT_CONTEXT_KEY, type VideoPaymentContext } from "../tools/vi
 import { alertNonceNotRecorded, alertPaymentUnresolved } from "../x402/nonce-alert.js";
 import { reserveCallNonce, releaseCallNonce, resolveCallNonce, recordAcceptedTx, IN_FLIGHT_WINDOW_SEC } from "../x402/call-nonce.js";
 import { confirmAuthorizationPaid } from "../x402/onchain.js";
+import { WALLET_UNCHECKED_LOG } from "../x402/screening.js";
 import { maybeCheckRelayerBalance } from "../alerts/relayer-balance.js";
 import type { SettlementFacts, SettlementResult } from "../x402/middleware.js";
 import { INVALID_MAX_CHARGE_DETAIL, MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY, readMaxCharge } from "../x402/max-charge.js";
@@ -242,8 +243,34 @@ async function handleAccountDeposit(
 
   // Verify with the deposit minimum (>= $0.50), not the per-call price.
   const v = await verifyPayment(payload, config, env, minMicro);
+  // Our relayer collects every deposit, so nobody else screens the payer.
+  if (v.detail || (v.ok && !v.screened)) {
+    writeEvent(env, {
+      toolName: "account_deposit",
+      paymentType: "402_rejected",
+      payer: v.payer ?? "anon",
+      revenueUsdc: 0,
+      latencyMs: 0,
+      detail: v.detail ?? WALLET_UNCHECKED_LOG,
+      client: clientUA,
+      internal: isInternal,
+      clientName,
+      clientVersion,
+    }, ctx);
+  }
   if (!v.ok) {
     return buildDepositRequiredResponse(id, env, v.reason);
+  }
+  if (!v.screened) {
+    return successResponse(id, {
+      content: [
+        {
+          type: "text",
+          text: "Deposit could not be processed right now (a check we make on every paying wallet did not answer). Nothing was charged and your authorization was not used. Retry in a few minutes.",
+        },
+      ],
+      isError: true,
+    });
   }
 
   // Reserve the authorization BEFORE settling (PR #181 finding 2): three
@@ -591,18 +618,20 @@ type PerCallSettlement = SettlementResult & { pending: boolean; detail: string; 
  * CdpRequest was prepared (cdpEnabled + CDP verify passed), else through our
  * relayer. If CDP is unreachable at settle time the relayer takes over; that
  * cannot charge twice, because the EIP-3009 authorization settles at most once
- * on-chain whoever submits it. Throws a SettlementError on a terminal failure;
- * the caller then asks the chain, with what the settlers knew, whether the
- * authorization was used anyway (a settler's failure does not prove nothing was
- * submitted). Writes the nonce to KV like
- * the relayer path does, best-effort (`nonceRecorded`): the money has already
- * moved.
+ * on-chain whoever submits it. It does so only if we checked the payer
+ * ourselves (`screened`), and never after CDP turned the payment down.
+ * Throws a SettlementError on a terminal failure; the caller then asks the
+ * chain, with what the settlers knew, whether the authorization was used anyway
+ * (a settler's failure does not prove nothing was submitted). Writes the nonce
+ * to KV like the relayer path does, best-effort (`nonceRecorded`): the money has
+ * already moved.
  */
 async function settleX402(
   env: Env,
   cdpRequest: CdpRequest | null,
   authorization: Eip3009Authorization,
-  signature: string
+  signature: string,
+  screened: boolean
 ): Promise<PerCallSettlement> {
   if (cdpRequest) {
     const s = await cdpSettle(env, cdpRequest);
@@ -612,11 +641,15 @@ async function settleX402(
       return { txHash: s.txHash, nonceRecorded, pending: s.pending, detail, facts: s.facts };
     }
     if (s.kind === "failed") throw new SettlementError(s.reason, s.facts);
+    if (!screened) {
+      console.warn(`CDP settle unavailable, and nobody checked the wallet: ${s.reason}`);
+      throw new SettlementError("CDP did not settle it, and we could not check the wallet to settle it ourselves", s.facts);
+    }
     console.warn(`CDP settle unavailable, settling via relayer: ${s.reason}`);
     try {
       const r = await settlePayment(authorization, signature, env);
       // CDP may have sent it too, or still be at it: ours can lose to it.
-      return { ...r, pending: false, detail: "settler=relayer (cdp settle unavailable)", facts: { ...s.facts, alsoSent: s.facts.txHash } };
+      return { ...r, pending: false, detail: `settler=relayer (cdp settle ${s.why})`, facts: { ...s.facts, alsoSent: s.facts.txHash } };
     } catch (err) {
       throw new SettlementError(rpcErrorText(err), { ...s.facts, ...settlementFacts(err) });
     }
@@ -1490,10 +1523,10 @@ export async function dispatch(
           log({
             toolName,
             paymentType: "402_rejected",
-            payer: anonPayer,
+            payer: verifyResult.payer ?? anonPayer,
             revenueUsdc: 0,
             latencyMs: Date.now() - t0,
-            detail: verifyResult.reason,
+            detail: verifyResult.detail ?? verifyResult.reason,
             client: clientUA,
             internal: isInternal,
           });
@@ -1509,7 +1542,7 @@ export async function dispatch(
         // CDP keys are set — see src/x402/cdp.ts). Runs BEFORE the tool so a
         // payment CDP won't settle (OFAC/KYT screening, a mismatch) never gets
         // a free result. If CDP can't be reached, this call settles through
-        // the relayer instead: the local verification above already passed.
+        // the relayer instead, if the verification above could check the wallet.
         let cdpRequest: CdpRequest | null = null;
         let settleDetail = "settler=relayer";
         if (cdpEnabled(env)) {
@@ -1538,7 +1571,7 @@ export async function dispatch(
               payer: verifyResult.payer!,
               revenueUsdc: 0,
               latencyMs: Date.now() - t0,
-              detail: cdpCheck.reason,
+              detail: cdpCheck.detail,
               client: clientUA,
               internal: isInternal,
             });
@@ -1552,12 +1585,36 @@ export async function dispatch(
           if (cdpCheck.kind === "unavailable") {
             console.warn(`CDP verify unavailable, settling via relayer: ${cdpCheck.reason}`);
             cdpRequest = null;
-            settleDetail = "settler=relayer (cdp verify unavailable)";
+            settleDetail = `settler=relayer (cdp verify ${cdpCheck.why})`;
           }
         }
 
         const payer = verifyResult.payer!;
         const nonce = verifyResult.authorization!.nonce;
+
+        // Our relayer would collect, and nobody has checked the wallet: refused
+        // before the tool runs and before the nonce is taken.
+        if (!cdpRequest && !verifyResult.screened) {
+          log({
+            toolName,
+            paymentType: "402_rejected",
+            payer,
+            revenueUsdc: 0,
+            latencyMs: Date.now() - t0,
+            detail: WALLET_UNCHECKED_LOG,
+            client: clientUA,
+            internal: isInternal,
+          });
+          return successResponse(id, {
+            content: [
+              {
+                type: "text",
+                text: "Payment could not be processed right now (a check we make on every paying wallet did not answer). The tool did not run and nothing was charged; your authorization was not used. Retry in a few minutes.",
+              },
+            ],
+            isError: true,
+          });
+        }
         const ownCost = hasOwnCost(toolName);
 
         // Step 2c: reserve the authorization BEFORE running anything (security
@@ -1756,7 +1813,7 @@ export async function dispatch(
           let settleErr: string | null = null;
           let facts: SettlementFacts = {};
           try {
-            const s = await settleX402(env, cdpRequest, auth, verifyResult.signature!);
+            const s = await settleX402(env, cdpRequest, auth, verifyResult.signature!, verifyResult.screened === true);
             settlement = s;
             facts = s.facts ?? {};
             // A16 — the relayer paid the gas (CDP off or unavailable): check its floor.
@@ -1858,13 +1915,14 @@ export async function dispatch(
           }
 
           if (paidTx === null) {
+            const walletRefused = facts.walletRefused === true && !maybePaid;
             log({
               toolName,
               paymentType: "settle_failed",
               payer,
               revenueUsdc: 0,
               latencyMs: Date.now() - t0,
-              detail: `${unpaidReason} (result withheld)`,
+              detail: `${unpaidReason}${facts.answered ? ` (CDP answered ${facts.answered})` : ""} (result withheld)`,
               client: clientUA,
               internal: isInternal,
             });
@@ -1874,6 +1932,8 @@ export async function dispatch(
                   type: "text",
                   text: maybePaid
                     ? `Your payment could not be confirmed on-chain, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. It may still go through. Before paying again, check whether the transfer reached us; keep this ${lookAt ? "tx hash" : "authorization nonce"} (${lookAt ?? auth.nonce}). Detail: ${unpaidReason}`
+                    : walletRefused
+                    ? "This wallet cannot be used to pay here, so the result of this call is withheld. You were not charged."
                     : `Payment did not go through, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. You were not charged. Sign a new payment authorization (new nonce) and retry. Detail: ${unpaidReason}`,
                 },
               ],

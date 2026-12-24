@@ -144,7 +144,7 @@ function wordsOf(json: string): TessWord[] {
   const out: TessWord[] = [];
   const blocks = (JSON.parse(json) as { blocks?: unknown[] }).blocks ?? [];
   for (const b of blocks as { paragraphs?: { lines?: { words?: TessWord[] }[] }[] }[])
-    for (const p of b.paragraphs ?? []) for (const l of p.lines ?? []) for (const w of l.words ?? []) out.push(w);
+    for (const p of b.paragraphs ?? []) for (const l of p.lines ?? []) for (const w of l.words ?? []) if (w.text.trim()) out.push(w);
   return out;
 }
 
@@ -167,7 +167,44 @@ interface Reading {
   confidence: number;
 }
 
-/** One Tesseract pass on an image: automatic layout, then (with retry) one block if that found next to nothing. */
+/** A page with fewer characters than this is read in the other layouts too: one block, and text scattered over the page. */
+const SPARSE_CHARS = 200;
+const SPARSE_MODES = ["6", "11"];
+/** Words above this confidence count for a reading, words below it count against it. */
+const GOOD_WORD_CONFIDENCE = 60;
+/** A letter or digit on its own counts for a reading from this confidence on: grain reads as loose letters too, but few of them this clear. */
+const CLEAR_CHAR_CONFIDENCE = 80;
+/** This many clear loose characters, and at least half of the reading, are a grid of figures and not grain. */
+const GRID_CHARS = 6;
+
+const lettersOf = (text: string): number => text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+
+/**
+ * How good a reading of a page is: what it reads well minus what it reads
+ * badly, by letters. The longest text is not the best one: on scanned title
+ * pages the longer reading was often the noisier, without the title.
+ * Exported for tests.
+ */
+export function readingScore(words: Pick<TessWord, "text" | "confidence">[]): number {
+  return words.reduce((sum, w) => {
+    const letters = lettersOf(w.text);
+    const points = letters * (w.confidence - GOOD_WORD_CONFIDENCE);
+    return sum + (letters > 1 || w.confidence >= CLEAR_CHAR_CONFIDENCE ? points : Math.min(0, points));
+  }, 0);
+}
+
+/**
+ * False when a reading holds no word at all, only loose letters, punctuation
+ * and guesses: grain, a smudge or a shadow. A grid of single figures read
+ * clearly (marks, a sudoku) does count. Exported for tests.
+ */
+export function hasWords(words: Pick<TessWord, "text" | "confidence">[]): boolean {
+  const clear = words.filter((w) => w.confidence >= CLEAR_CHAR_CONFIDENCE && lettersOf(w.text) === 1).length;
+  if (clear >= GRID_CHARS && clear * 2 >= words.length) return true;
+  return words.some((w) => w.confidence >= MIN_PAGE_CONFIDENCE && /[\p{L}\p{N}]{2}/u.test(w.text));
+}
+
+/** One Tesseract pass on an image: automatic layout, then (with retry) the other layouts if that found little text. */
 function readImage(tess: Tess, image: Gray, n: number, retry = true): Reading {
   const { api, mod } = tess;
   mod.FS.writeFile("/input", toPgm(image));
@@ -176,18 +213,19 @@ function readImage(tess: Tess, image: Gray, n: number, retry = true): Reading {
     api.Recognize(null);
     let text = api.GetUTF8Text();
     let words = wordsOf(api.GetJSONText());
-    if (retry && text.trim().length < 200) {
-      api.SetVariable("tessedit_pageseg_mode", "6");
-      api.Recognize(null);
-      const t2 = api.GetUTF8Text();
-      if (t2.trim().length > text.trim().length) {
-        text = t2;
-        words = wordsOf(api.GetJSONText());
+    if (retry && text.trim().length < SPARSE_CHARS) {
+      for (const mode of SPARSE_MODES) {
+        api.SetVariable("tessedit_pageseg_mode", mode);
+        api.Recognize(null);
+        const other = wordsOf(api.GetJSONText());
+        if (readingScore(other) > readingScore(words)) {
+          text = api.GetUTF8Text();
+          words = other;
+        }
       }
       api.SetVariable("tessedit_pageseg_mode", "3");
     }
     api.Clear();
-    words = words.filter((w) => w.text.trim());
     const confidence = words.length ? Math.round(words.reduce((s, w) => s + w.confidence, 0) / words.length) : 0;
     return { text, words, confidence };
   } finally {
@@ -311,8 +349,9 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
   const { text, words, confidence } = best;
   const extra = { ...(existingChars ? { existingChars } : {}), ...(textCoverage !== undefined ? { textCoverage } : {}) };
   // Next to no ink and not one word in it: specks or a smudge on a blank page.
-  if (print < FAINT_INK && !words.some((w) => /[\p{L}\p{N}]{2}/u.test(w.text))) return blank();
-  if (!words.length || confidence < MIN_PAGE_CONFIDENCE) {
+  const read = hasWords(words);
+  if (print < FAINT_INK && !read) return blank();
+  if (!read || confidence < MIN_PAGE_CONFIDENCE) {
     // The page's own text is still there: say so rather than call the page illegible.
     if (existingChars >= HAS_TEXT_CHARS) return { page: n, status: "has_text", ...extra, confidence, skew, text: "", seconds: secs() };
     return { page: n, status: "illegible", confidence, skew, text: "", seconds: secs() };

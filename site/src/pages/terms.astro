@@ -2,7 +2,7 @@
 import DocsLayout from '../layouts/DocsLayout.astro';
 import ai from '../data/ai.json';
 // The AI document tools add Anthropic (and TypeSafe with the Jev judge) as processors only while they are on.
-const updated = ai.enabled ? '2026-12-20' : '2026-07-14';
+const updated = ai.enabled ? '2026-12-24' : '2026-07-14';
 ---
 
 <DocsLayout
@@ -28,9 +28,12 @@ const updated = ai.enabled ? '2026-12-20' : '2026-07-14';
     <h2>Availability &amp; warranty disclaimer</h2>
     <p>The service is provided "as is" and "as available," without warranty of any kind, express or implied. We do not guarantee uptime or a specific service level for the free tier. To the maximum extent permitted by law, our total liability for any claim arising from your use of the service is limited to the amount you paid us in the 12 months preceding the claim.</p>
     <h2>Third-party processors</h2>
-    <p>We rely on the following processors to operate the service: Cloudflare (compute, storage, and edge network), Polar (Merchant of Record for card payments). Tools that call an external provider on your behalf, and only when you call them, additionally use: fal.ai (remove_background), DataForSEO (keyword_research), and ScreenshotOne or Microlink (screenshot_url){ai.enabled ? `, and Anthropic (Claude Haiku: doc_find, doc_ask, doc_extract)${ai.typesafe ? ' and TypeSafe (Jev: doc_find, doc_ask)' : ''}` : ''}.</p>
+    <p>We rely on the following processors to operate the service: Cloudflare (compute, storage, and edge network), Polar (Merchant of Record for card payments). Tools that call an external provider on your behalf, and only when you call them, additionally use: fal.ai (remove_background), DataForSEO (keyword_research), and ScreenshotOne or Microlink (screenshot_url){ai.enabled ? (ai.typesafe ? ', and TypeSafe (Jev: doc_find, doc_ask) and Anthropic (Claude Haiku: doc_ask, doc_extract)' : ', and Anthropic (Claude Haiku: doc_find, doc_ask, doc_extract)') : ''}.</p>
     <h2>Acceptable use</h2>
     <p>Automated abuse, resale without agreement, or circumventing rate limits may result in account suspension.</p>
+    {ai.enabled && (
+      <p>The AI document tools (doc_find, doc_ask, doc_extract) send document content to the AI providers named above. Use them only with content you have the right to process and share with those providers, never with unlawful content, and do not send health or other special-category personal data, government ID numbers, payment card data or children's personal data unless the law allows you to.</p>
+    )}
     <h2>Governing law</h2>
     <p>These terms are governed by the laws of the State of New Mexico, USA, without regard to conflict-of-law principles.</p>
     <h2>Changes</h2>

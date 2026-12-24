@@ -1769,7 +1769,7 @@ export async function dispatch(
           }
           /** The transaction to look at, if we or CDP sent one. */
           const sentTx = settlement?.txHash ?? facts.txHash ?? null;
-          /** The one CDP gave, if we sent ours after it. */
+          /** The one CDP gave, if we sent ours after it. Not looked up: only for the page. */
           const cdpTx = facts.txHash && facts.txHash !== sentTx ? facts.txHash : null;
 
           let paidTx: string | null = null;
@@ -1813,7 +1813,7 @@ export async function dispatch(
                 // not mined, perhaps one we were not told about, or the chain
                 // could not be read. Withheld, and a human looks it up.
                 maybePaid = true;
-                if (check.status === "unresolved" && check.txRuledOut) lookAt = cdpTx;
+                if (check.status === "unresolved" && check.txRuledOut) lookAt = null;
                 alertPaymentUnresolved(env, ctx, {
                   kind: "pay_per_call",
                   tool: toolName,

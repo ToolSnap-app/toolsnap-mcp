@@ -133,6 +133,22 @@ async function run(): Promise<void> {
     assert(`payment unresolved (${delivered ? "delivered" : "withheld"}, ${reason.split(":").at(-1)?.trim()}): names the tool, sent once`, sent.length === 1 && sent[0].includes("image_generate"), `sent ${sent.length} times: ${sent[0]?.split("\n")[0]}`);
   }
 
+  // 7. A long reason is cut, but never through a hash.
+  const [first, second, third] = ["1a", "2b", "3c"].map((b) => `0x${b.repeat(32)}`);
+  for (const [reason, whole] of [
+    [`unresolved: CDP gave ${first}; ${"x".repeat(150)} nonce spent by ${second}, transaction not visible yet`, [first, second]],
+    [`unresolved: CDP gave ${first}; ${"x".repeat(240)} nonce spent by ${third}, transaction not visible yet`, [first]],
+  ] as const) {
+    resetPaymentAlertThrottle();
+    sent.length = 0;
+    const { ctx, pending } = makeCtx();
+    alertPaymentUnresolved(env, ctx, { ...info, kind: "pay_per_call", tool: "image_generate", amountMicro: "20000", reason }, T0);
+    await Promise.all(pending);
+    const line = sent[0]?.split("\n").find((l) => l.startsWith("motivo:")) ?? "";
+    const hashes: string[] = line.match(/0x[0-9a-f]*/g) ?? [];
+    assert(`reason of ${reason.length} characters: ${whole.length} hash(es), none cut`, hashes.join() === whole.join() && line.length < 420, line);
+  }
+
   globalThis.fetch = realFetch;
   console.log(`\n  ${passed} passed, ${failed} failed\n`);
   if (failed > 0) process.exit(1);

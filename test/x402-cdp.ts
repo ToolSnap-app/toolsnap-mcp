@@ -318,6 +318,10 @@ console.log("What a failed settlement says about the transfer");
     [400, no("invalid_exact_evm_payload"), false, false, null],
     [400, no("invalid_exact_evm_token_version_mismatch"), false, false, null],
     [400, no("invalid_exact_evm_eip3009_not_supported"), false, false, null],
+    [400, no("invalid_exact_evm_network_mismatch"), false, false, null],
+    [400, no("invalid_exact_evm_recipient_mismatch"), false, false, null],
+    [400, no("invalid_exact_evm_token_name_mismatch"), false, false, null],
+    [400, no("invalid_exact_evm_transfer_event_mismatch"), true, false, null], // x402's own facilitator, of a mined one
     [400, no("invalid_exact_evm_failed_to_check_nonce"), true, false, null],
     [400, no("invalid_exact_evm_failed_to_execute_transfer"), true, false, null],
     [400, no("settle_exact_failed_onchain_unconfirmed"), true, false, null], // not in the list as such
@@ -352,13 +356,18 @@ console.log("What a failed settlement says about the transfer");
 }
 
 {
-  // The one that was pending can still land, whatever became of the second.
-  reset();
+  // The one that was pending can still land if the second did not go through.
   const OTHER = "0x" + "0d".repeat(32);
   const said = (errorReason: string, transaction: string) => ({ status: 400, body: { success: false, errorReason, transaction, network: "eip155:8453" } });
-  settleReplies = [said("settlement_pending", TX), said("settle_exact_failed_onchain", OTHER)];
-  const r = await cdpSettle(makeEnv() as never, {} as never);
-  assert(r.kind === "failed" && r.facts.txHash === TX, "pending, then another transaction failed: the pending one is the one to look at", JSON.stringify(r));
+  for (const [reason, look, label] of [
+    ["settle_exact_failed_onchain", TX, "failed: the pending one is the one to look at"],
+    ["settle_exact_node_failure", OTHER, "in doubt: that one is"],
+  ] as const) {
+    reset();
+    settleReplies = [said("settlement_pending", TX), said(reason, OTHER)];
+    const r = await cdpSettle(makeEnv() as never, {} as never);
+    assert(r.kind === "failed" && r.facts.txHash === look, `pending, then another transaction ${label}`, JSON.stringify(r));
+  }
 }
 
 console.log("CDP gives the transaction of another payment");

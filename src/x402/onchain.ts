@@ -66,7 +66,7 @@ import {
   type Hex,
 } from "viem";
 import { base } from "viem/chains";
-import { USDC_ADDRESS, type SettlementFacts } from "./middleware.js";
+import { USDC_ADDRESS, withoutUrls, type SettlementFacts } from "./middleware.js";
 import { baseTransport, type BaseRpcEnv } from "./rpc.js";
 
 const USDC_STATE_ABI = parseAbi([
@@ -262,6 +262,7 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
           const outdated = block < newest;
           if (!outdated) newest = block;
           const refused = outdated ? null : balance < want.value ? "the payer's USDC balance does not cover it" : time >= want.validBefore ? "it has expired" : null;
+          if (outdated && last.status === "unpaid") continue; // nor does it undo what a later one showed
           if (req.txHash && !notOurs && revertedIn === null) last = { status: "pending", reason: `transaction ${req.txHash} not mined yet` };
           else if (!lateEnough) last = { status: "unresolved", reason: `${unused} as of block ${block}, too early to tell` };
           else if (!req.maybeSent && !notOurs) return { status: "unpaid", reason: unused };
@@ -314,7 +315,8 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
       if ((await getReceipt(usedBy))?.status === "success") return { status: "paid", txHash: usedBy };
       last = { status: "unresolved", reason: `nonce spent by ${usedBy}, receipt not visible yet` };
     } catch (err) {
-      last = { status: "unresolved", reason: `chain read failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}` };
+      if (last.status === "unpaid" && !spent) continue; // no news is not a reason to doubt it
+      last = { status: "unresolved", reason: `chain read failed: ${withoutUrls(err instanceof Error ? err.message.split("\n")[0] : String(err))}` };
     }
   }
   return last.status === "unresolved" ? { ...last, txRuledOut: revertedIn !== null || notOurs } : last;

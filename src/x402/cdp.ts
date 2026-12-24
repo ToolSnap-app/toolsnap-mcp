@@ -260,7 +260,7 @@ const RULED_OUT_CODE = new RegExp(
   "^(insufficient_funds|amount_too_low|self_send_not_allowed|kyt_risk_detected|request_blocked_by_location" +
     "|preflight_validation_failed|unsupported_payload_type|settle_exact_failed_onchain" +
     "|invalid_(amount|scheme|network|x402_version|payment_requirements|bazaar_extension)" +
-    "|invalid_exact_evm_(payload\\w*|signature\\w*|\\w+_mismatch|insufficient_(balance|funds)|transaction_simulation_failed" +
+    "|invalid_exact_evm_(payload\\w*|signature\\w*|(network|recipient|token_name|token_version)_mismatch|insufficient_(balance|funds)|transaction_simulation_failed" +
     "|scheme|unsupported_scheme|authorization_value|required_amount|missing_eip712_domain|eip3009_not_supported|failed_to_parse_signature))$"
 );
 
@@ -275,7 +275,10 @@ function mayHaveSent(status: number | null, errorReason?: unknown): boolean {
 
 export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettleResult> {
   let r = await postCdp(env, "settle", req);
-  /** The first transaction CDP gave: the answer after a "pending" may leave it out, or be about another. */
+  /**
+   * The transaction CDP gave that can still pay: the answer after a "pending"
+   * may leave it out, or be about another that did not go through.
+   */
   let sentTx: string | null = null;
   for (let attempt = 0; ; attempt++) {
     // The first answer said pending: a tx is in flight, so what follows is not
@@ -285,7 +288,7 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
       return { kind: noVerdict, reason: r.reason, facts: { maybeSent: mayHaveSent(r.status), txHash: sentTx } };
     }
     const d = r.data;
-    if (typeof d.transaction === "string" && /^0x[0-9a-f]{64}$/i.test(d.transaction)) sentTx ??= d.transaction;
+    if (typeof d.transaction === "string" && /^0x[0-9a-f]{64}$/i.test(d.transaction) && (sentTx === null || mayHaveSent(r.status, d.errorReason))) sentTx = d.transaction;
     if (d.success === true && typeof d.transaction === "string" && d.transaction) {
       return { kind: "settled", txHash: d.transaction, pending: false, bazaar: bazaarStatus(r) };
     }

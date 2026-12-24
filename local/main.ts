@@ -170,7 +170,7 @@ async function main(): Promise<void> {
       enforcesMaxCharge: (maxAgeMs) => r.enforcesMaxCharge(maxAgeMs),
       log: warn,
     });
-    payer.depositCall = (payment) => r.callTool("account_deposit", {}, { "x402/payment": payment });
+    payer.depositCall = (payment, signal) => r.callTool("account_deposit", {}, { "x402/payment": payment }, undefined, signal);
     if (!key && !walletEnabled && process.env.TOOLSNAP_WALLET_KEY) warn("the wallet is off: it only pays the default ToolSnap server, and TOOLSNAP_REMOTE points elsewhere");
     warn(`online: ${new URL(checked.url).origin}${key ? `, API key from ${key.source}` : ", no API key (free tools only, unless a wallet pays)"}`);
   }

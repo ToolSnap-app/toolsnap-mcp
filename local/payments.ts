@@ -17,10 +17,14 @@
 //   600 s); the server only chooses the amount, within the caps. It is off
 //   when TOOLSNAP_REMOTE is not the default server. Its code (and viem) is
 //   imported only when a signature is actually needed.
+// - A call that the client cancels is looked at again after every wait: right
+//   before each signature here, and right before each request in remote.ts.
+//   Until something is signed or sent it counts nothing. What was signed stays
+//   counted, and a request already sent is never cut: it may be charged anyway.
 
 import { pathToFileURL } from "node:url";
 import { MAX_CHARGE_META_KEY } from "../src/x402/max-charge.js";
-import { NotDelivered, type RpcResponse } from "./remote.js";
+import { Cancelled, NotDelivered, type RpcResponse } from "./remote.js";
 import type { Wallet } from "./wallet.js";
 import { PAY_MAX_VALID_SECONDS, rejectAccept, type AcceptLike } from "./x402-fixed.js";
 
@@ -174,8 +178,8 @@ export class Payer {
 
   constructor(private cfg: PaymentConfig) {}
 
-  /** Set by the server: a raw account_deposit call. */
-  depositCall: (payment: unknown) => Promise<RpcResponse | null> = async () => null;
+  /** Set by the server: a raw account_deposit call, not sent once `signal` is aborted. */
+  depositCall: (payment: unknown, signal?: AbortSignal) => Promise<RpcResponse | null> = async () => null;
 
   /** Null when a charge of `price` fits both caps; otherwise the reason, with how to raise the cap. */
   private overCap(price: bigint, tool: string, why: "known" | "unknown" | "dynamic" = "known"): string | null {
@@ -241,8 +245,9 @@ export class Payer {
   /**
    * Run one tools/call within the caps, paying if the server asks and a
    * wallet may. `tool` is what the payment is bound to (the inner tool for use_tool).
+   * `signal` is the client's cancellation; `send` looks at it too, before each request.
    */
-  async call(send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, tool: string): Promise<RpcResponse> {
+  async call(send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, tool: string, signal?: AbortSignal): Promise<RpcResponse> {
     const balanceMode = this.cfg.apiKey || (this.cfg.prepaid && this.cfg.walletEnabled);
     // A tool priced by its arguments, paid from a balance: the call carries
     // the per-call limit as its maximum (signed in a prepaid authorization,
@@ -273,6 +278,8 @@ export class Payer {
           );
         }
       }
+      // Cancelled while the prices were read: nothing is reserved, and the wallet is not opened.
+      if (signal?.aborted) throw new Cancelled();
       if (toReserve > 0n) {
         const why = this.overCap(toReserve, tool, dynamic ? "dynamic" : known ? "known" : "unknown");
         if (why) {
@@ -292,6 +299,10 @@ export class Payer {
     if (max !== null) meta = { [MAX_CHARGE_META_KEY]: max.toString() };
     else if (this.cfg.prepaid && reserved > 0n) {
       const w = await this.getWallet();
+      if (signal?.aborted) {
+        this.spentMicro -= reserved;
+        throw new Cancelled();
+      }
       if (w) meta = { "x402/prepaid-spend": await w.signSpend(tool, reserved) };
     }
     const c: Sent = { tool, reserved, known, dynamic, max, deposit: 0n };
@@ -300,10 +311,11 @@ export class Payer {
     // Asked to pay: nothing was charged on the balance.
     this.spentMicro -= reserved;
     if (this.cfg.apiKey) return resp; // insufficient balance: shown as is, never paid by a wallet
+    if (signal?.aborted) return resp; // cancelled while it was asked: neither paid nor deposited for
     const accept = pr.accepts?.[0];
     if (!accept) return resp;
     const isDeposit = String(pr.resource?.url ?? "").includes("account_deposit");
-    if (isDeposit) return this.deposit(resp, accept, send, c);
+    if (isDeposit) return this.deposit(resp, accept, send, c, signal);
 
     if (!this.cfg.walletEnabled) return resp;
     const bad = rejectAccept(accept, this.cfg.allowedPayTo);
@@ -315,9 +327,9 @@ export class Payer {
     // Reserved before any await: a signed authorization can be settled.
     this.spentMicro += amount;
     const w = await this.getWallet();
-    if (!w) {
+    if (!w || signal?.aborted) {
       this.spentMicro -= amount;
-      return resp; // no wallet: the server's notice, untouched
+      return resp; // no wallet, or cancelled while it opened: the server's notice, untouched
     }
     const payment = await w.signPayment({ amount, payTo, validSeconds: Number(accept.maxTimeoutSeconds ?? 300) || PAY_MAX_VALID_SECONDS });
     this.cfg.log(`paying ${microToUsdc(amount)} USDC for ${tool} (session total ${microToUsdc(this.spentMicro)})`);
@@ -338,7 +350,8 @@ export class Payer {
     } catch (err) {
       if (reserved === 0n) throw err;
       if (err instanceof NotDelivered) {
-        this.spentMicro -= held;
+        // Cancelled once its authorization was signed: what is signed stays counted.
+        if (!(err instanceof Cancelled && meta?.["x402/prepaid-spend"])) this.spentMicro -= held;
         throw err;
       }
       // Timeout, cut connection, unreadable answer: the server may have run
@@ -404,7 +417,7 @@ export class Payer {
    * in what it costs above it: together they never count less than what left
    * the wallet, nor less than what the calls cost.
    */
-  private async deposit(resp: RpcResponse, accept: AcceptLike, send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, call: Sent): Promise<RpcResponse> {
+  private async deposit(resp: RpcResponse, accept: AcceptLike, send: (meta?: Record<string, unknown>) => Promise<RpcResponse>, call: Sent, signal?: AbortSignal): Promise<RpcResponse> {
     if (!this.cfg.prepaid || this.cfg.autoDepositMicro === 0n || !this.cfg.walletEnabled) return resp;
     const amount = this.cfg.autoDepositMicro; // set by the person, never by the server
     if (this.autoDeposit === "under way") return note(resp, `Not deposited again: an automatic deposit of ${microToUsdc(amount)} USDC is under way. Call it again in a moment.`);
@@ -436,20 +449,26 @@ export class Payer {
     let payment: unknown;
     try {
       w = await this.getWallet();
-      if (w) payment = await w.signPayment({ amount, payTo: accept.payTo as string, validSeconds: PAY_MAX_VALID_SECONDS });
+      if (w && !signal?.aborted) payment = await w.signPayment({ amount, payTo: accept.payTo as string, validSeconds: PAY_MAX_VALID_SECONDS });
     } finally {
       if (!payment) {
-        // No wallet, or it failed: nothing was signed.
+        // No wallet, it failed, or the call was cancelled: nothing was signed.
         this.autoDeposit = "none";
         this.spentMicro -= amount + extra;
       }
     }
-    if (!w) return resp;
+    if (!w || !payment) return resp;
+    if (signal?.aborted) {
+      // Signed and never sent: it stays counted like all that is signed, but nobody can credit it, so the next call may deposit.
+      this.autoDeposit = "none";
+      this.spentMicro -= extra;
+      return resp;
+    }
     this.cfg.log(`prepaid balance empty: depositing ${microToUsdc(amount)} USDC (non-refundable)`);
     let dep: RpcResponse | null = null;
     let failure = "";
     try {
-      dep = await this.depositCall(payment);
+      dep = await this.depositCall(payment, signal);
     } catch (err) {
       failure = err instanceof Error ? err.message : String(err);
     }
@@ -468,6 +487,11 @@ export class Payer {
     if (only) return dep;
     // Whatever becomes of the call, its answer says that this money left the wallet.
     const made = `An automatic deposit of ${microToUsdc(amount)} USDC (non-refundable) was made for this call, to the balance of ${w.address}.`;
+    if (signal?.aborted) {
+      // Cancelled while the deposit was made: the deposit stands, and the call is not signed again.
+      this.spentMicro -= extra;
+      return note(resp, made);
+    }
     try {
       // Signed for what the call reserved, as the first time: never for more.
       const { resp: again, asked } = await this.run(send, { "x402/prepaid-spend": await w.signSpend(c.tool, c.reserved) }, c);

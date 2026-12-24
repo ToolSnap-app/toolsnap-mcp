@@ -267,12 +267,12 @@ export function createServer(opts: ServerOptions) {
     let sends = 0;
     const onSent = () => void sends++;
     const send = (meta?: Record<string, unknown>) =>
-      d.viaUseTool ? remote.callTool("use_tool", { name: d.tool, args }, meta, onSent) : remote.callTool(d.tool, args, meta, onSent);
+      d.viaUseTool ? remote.callTool("use_tool", { name: d.tool, args }, meta, onSent, signal) : remote.callTool(d.tool, args, meta, onSent, signal);
     const line = () => (sent && sends > 0 ? sentLine(sent, sends) : null);
     const withLine = (t: string) => (line() ? `${t}\n${line()}` : t);
     let resp: RpcResponse;
     try {
-      resp = opts.payer ? await opts.payer.call(send, d.tool) : await send();
+      resp = opts.payer ? await opts.payer.call(send, d.tool, signal) : await send();
     } catch (err) {
       return ok(text(withLine(err instanceof Error ? err.message : String(err)), true));
     }
@@ -375,7 +375,8 @@ export function createServer(opts: ServerOptions) {
       if (method === "notifications/initialized" && wantRoots) requestRoots();
       if (method === "notifications/roots/list_changed" && wantRoots) requestRoots();
       // A call waiting its turn is dropped, pdf_ocr is stopped, and a remote call not sent yet is not sent. One
-      // already sent runs to its end (it may have been charged); in every case the client gets no answer.
+      // already sent runs to its end (it may have been charged), but it is not paid if the server asks for it
+      // now; in every case the client gets no answer.
       if (method === "notifications/cancelled") calls.get(params.requestId)?.abort.abort();
       return;
     }

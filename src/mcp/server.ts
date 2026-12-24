@@ -616,7 +616,7 @@ async function settleX402(
     try {
       const r = await settlePayment(authorization, signature, env);
       // CDP may have sent it too, or still be at it: ours can lose to it.
-      return { ...r, pending: false, detail: "settler=relayer (cdp settle unavailable)", facts: s.facts };
+      return { ...r, pending: false, detail: "settler=relayer (cdp settle unavailable)", facts: { ...s.facts, alsoSent: s.facts.txHash } };
     } catch (err) {
       throw new SettlementError(rpcErrorText(err), { ...s.facts, ...settlementFacts(err) });
     }
@@ -1770,7 +1770,7 @@ export async function dispatch(
           /** The transaction to look at, if we or CDP sent one. */
           const sentTx = settlement?.txHash ?? facts.txHash ?? null;
           /** Another that CDP gave, before ours or besides that one. Not looked up: only for the page. */
-          const cdpTx = facts.alsoSent ?? (facts.txHash !== sentTx ? facts.txHash : null);
+          const cdpGave = facts.alsoSent ? `CDP gave ${facts.alsoSent}; ` : "";
 
           let paidTx: string | null = null;
           let pending = false;
@@ -1803,7 +1803,7 @@ export async function dispatch(
                 amountMicro: auth.value,
                 nonce: auth.nonce,
                 txHash: settlement.txHash,
-                reason: `pending: ${check.reason}`,
+                reason: `pending: ${cdpGave}${check.reason}`,
                 delivered: true,
               });
             } else {
@@ -1821,7 +1821,7 @@ export async function dispatch(
                   amountMicro: auth.value,
                   nonce: auth.nonce,
                   txHash: sentTx,
-                  reason: `${check.status}: ${cdpTx ? `CDP gave ${cdpTx}; ` : ""}${unpaidReason}`,
+                  reason: `${check.status}: ${cdpGave}${unpaidReason}`,
                 });
               }
             }

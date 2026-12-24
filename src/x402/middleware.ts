@@ -970,7 +970,7 @@ export interface SettlementFacts {
   maybeSent?: boolean;
   /** A transaction the facilitator says it sent. */
   txHash?: string | null;
-  /** Another one it gave for the same payment. Both may still land. */
+  /** Another one it gave for the same payment, besides the one being looked up. It may still land. */
   alsoSent?: string | null;
 }
 

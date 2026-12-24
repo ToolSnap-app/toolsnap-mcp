@@ -368,6 +368,12 @@ console.log("What a failed settlement says about the transfer");
     const r = await cdpSettle(makeEnv() as never, {} as never);
     assert(r.kind === "failed" && r.facts.txHash === TX && r.facts.alsoSent === alsoSent, `pending, then another transaction ${label}`, JSON.stringify(r));
   }
+  {
+    reset();
+    settleReplies = [said("settlement_pending", TX), { status: 502, body: { errorReason: "settle_exact_node_failure", transaction: OTHER } }];
+    const r = await cdpSettle(makeEnv() as never, {} as never);
+    assert(r.kind === "failed" && r.facts.txHash === TX && r.facts.alsoSent === OTHER, "pending, then a 502 without a verdict and with another transaction: both count", JSON.stringify(r));
+  }
   for (const second of [TX, OTHER]) {
     reset();
     settleReplies = [said("settlement_pending", TX), said("settlement_pending", second)];

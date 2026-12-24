@@ -3,7 +3,7 @@
   "name": "app.toolsnap/toolsnap-mcp",
   "title": "ToolSnap MCP",
   "description": "Deterministic microtools for AI agents. 50 tools, 36 free. Local files: npx -y toolsnap",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "websiteUrl": "https://mcp.toolsnap.app",
   "repository": {
     "url": "https://github.com/ToolSnap-app/toolsnap-mcp",
@@ -20,7 +20,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "toolsnap",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "transport": {
         "type": "stdio"
       },

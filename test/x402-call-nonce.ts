@@ -48,6 +48,7 @@ import { resetRelayerBalanceThrottle } from "../src/alerts/relayer-balance.js";
 import { resetAgentState } from "../src/alerts/agent.js";
 import type { Env } from "../src/index.js";
 import { makeSqliteD1, type SqliteD1 } from "./_support/sqlite-d1.js";
+import { answerStateRead, isStateRead, uint } from "./_support/multicall.js";
 
 let failures = 0;
 function assert(cond: boolean, msg: string, detail = ""): void {
@@ -122,6 +123,8 @@ const chain = {
   /** Accounts with code (EIP-7702): whether their isValidSignature accepts the payer's plain signature. */
   delegated: new Map<string, "accepts" | "rejects" | "accepts, for 5M gas">(),
   blacklisted: new Set<string>(),
+  /** Payers that have moved their USDC elsewhere. */
+  broke: new Set<string>(),
 };
 /** Base mines every 2 s: the timestamp of the latest block. */
 const blockTime = () => BigInt(Math.floor(Date.now() / 2000) * 2);
@@ -142,8 +145,25 @@ let rpcDown = false;
 /** RPC_URL (not the spares) answers 429, asking to wait 4 s. */
 let rpcLimited = false;
 let limitedAnswers = 0;
-/** Per RPC (0 = RPC_URL, then the spares): "drop" does the work and answers 504; an error is the answer; undefined = normal. */
-let rpcFault: ((rpc: number, method: string) => "drop" | "none" | "unused" | { code: number; message: string } | undefined) | null = null;
+/** Per RPC (0 = RPC_URL, then the spares): "drop" does the work and answers 504; "behind" answers without the last block; an error is the answer; undefined = normal. */
+let rpcFault: ((rpc: number, method: string, params: any[]) => "drop" | "behind" | "loses" | "same block" | { code: number; message: string } | undefined) | null = null;
+const secondsFromNow = (s: number) => BigInt(Math.floor(Date.now() / 1000) + s);
+/** The block that answers a state read: well after the settlement, unless a test says otherwise (tests do not wait). */
+let stateBlock = { number: BLOCK + 1n, ahead: 5 };
+/**
+ * What a node that has not seen the last block says about what happened in it;
+ * or, "same block", one that is still filling the last one.
+ */
+async function behindAnswer(method: string, params: any[], sameBlock = false): Promise<unknown> {
+  if (isStateRead(method, params)) {
+    const block = sameBlock ? { number: BLOCK, time: secondsFromNow(5) } : { number: BLOCK - 1n, time: secondsFromNow(-20) };
+    return answerStateRead(params, block, (data) => (data.startsWith(SEL_AUTH_STATE) ? uint(0n) : uint(10n ** 12n)));
+  }
+  if (method === "eth_getTransactionByHash" || method === "eth_getTransactionReceipt") return null;
+  if (method === "eth_getLogs") return [];
+  if (method === "eth_estimateGas") return "0x186a0";
+  return method === "eth_call" && String(params[0]?.data).startsWith(SEL_AUTH_STATE) ? uint(0n) : undefined;
+}
 /** Called when the relayer starts preparing its transaction (before broadcasting). */
 let onRelayerPrepare: (() => void) | null = null;
 /** Called when fal.ai or DATA_URL is hit (the tool is running, settlement not started). */
@@ -182,7 +202,8 @@ async function twaRevert(input: Hex, time: bigint, gas = 30_000_000n): Promise<s
     message: { from, to, value, validAfter, validBefore, nonce },
     signature: `${r}${s.slice(2)}${v.toString(16)}` as Hex,
   });
-  return signer === from ? null : "FiatTokenV2: invalid signature";
+  if (signer !== from) return "FiatTokenV2: invalid signature";
+  return chain.broke.has(from.toLowerCase()) ? "ERC20: transfer amount exceeds balance" : null;
 }
 /** The calldata of a facilitator that forwards the signature as it came. */
 function rawInput(a: Auth, sig: string): Hex | null {
@@ -275,7 +296,8 @@ async function rpcResult(method: string, params: any[]): Promise<unknown> {
   switch (method) {
     case "eth_call": {
       const data = String(params[0]?.data ?? params[0]?.input ?? "");
-      if (data.startsWith(SEL_BALANCE)) return "0x" + (10n ** 12n).toString(16).padStart(64, "0");
+      if (isStateRead(method, params)) return answerStateRead(params, { number: stateBlock.number, time: secondsFromNow(stateBlock.ahead) }, (d) => rpcResult("eth_call", [{ data: d }]));
+      if (data.startsWith(SEL_BALANCE)) return uint(chain.broke.has("0x" + data.slice(-40).toLowerCase()) ? 0n : 10n ** 12n);
       if (data.startsWith(SEL_AUTH_STATE)) {
         const [from, nonce] = decodeAbiParameters([{ type: "address" }, { type: "bytes32" }], ("0x" + data.slice(10)) as Hex);
         return "0x" + (spent(from, nonce) ? "1" : "0").padStart(64, "0");
@@ -314,7 +336,10 @@ async function rpcResult(method: string, params: any[]): Promise<unknown> {
       const { args } = decodeFunctionData({ abi: TWA_ABI, data: parseTransaction(raw).data! });
       const a: Auth = { from: args[0], to: args[1], value: args[2], validAfter: args[3], validBefore: args[4], nonce: args[5] };
       if (relayerTx === "mine") mineTwa(hash, a);
-      else if (relayerTx === "revert") chain.txs.set(hash, { to: USDC_ADDRESS, input: twaInput(a), status: "0x0", logs: [] });
+      else if (relayerTx === "revert") { // the payer moves its USDC just before
+        chain.broke.add(a.from.toLowerCase());
+        chain.txs.set(hash, { to: USDC_ADDRESS, input: twaInput(a), status: "0x0", logs: [] });
+      }
       return hash;
     }
     case "eth_getTransactionByHash": {
@@ -348,8 +373,10 @@ async function rpcResult(method: string, params: any[]): Promise<unknown> {
 // ---------------------------------------------------------------------------
 // Network mock
 // ---------------------------------------------------------------------------
-type SettleMode = "chain" | "fail" | "pending_then_nonce_used" | "cdp_502_after_submit" | "pending_forever" | "unreachable";
+type SettleMode = "chain" | "invalid_payload" | "fail" | "fail_200" | "timed_out_after_submit" | "pending_then_nonce_used" | "pending_then_invalid_payload" | "pending_then_502" | "cdp_502_after_submit" | "pending_forever" | "pending_mined" | "failed_onchain" | "502_with_hash" | "unreachable" | "unauthorized";
 let settleMode: SettleMode = "chain";
+/** CDP's code for it. Its error reference says "invalid_payload" for the same. */
+const NONCE_USED = "invalid_exact_evm_nonce_already_used";
 let dataFetches = 0;
 let falCalls = 0;
 let cdpSettleCalls = 0;
@@ -410,14 +437,18 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const rpc = [RPC_URL, ...SPARE_RPC_URLS].indexOf(url.replace(/#.*/, ""));
     let dropped = false;
     const one = async (m: { id: number; method: string; params: any[] }) => {
-      const fault = rpcFault?.(rpc, m.method);
-      if (fault === "unused") return { jsonrpc: "2.0", id: m.id, result: "0x" + "0".repeat(64) }; // authorizationState, from a node behind
-      if (fault === "none") return { jsonrpc: "2.0", id: m.id, result: null };
+      const fault = rpcFault?.(rpc, m.method, m.params ?? []);
+      const old = fault === "behind" || fault === "same block" ? await behindAnswer(m.method, m.params ?? [], fault === "same block") : undefined;
+      if (old !== undefined) return { jsonrpc: "2.0", id: m.id, result: old };
       if (typeof fault === "object") {
         await sleep(3); // two RPCs never fail in the same millisecond, which would tie their turn
         return { jsonrpc: "2.0", id: m.id, error: fault };
       }
       if (fault === "drop") dropped = true;
+      if (fault === "loses") {
+        await rpcResult(m.method, m.params ?? []);
+        return { jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Internal error" } };
+      }
       try {
         return { jsonrpc: "2.0", id: m.id, result: await rpcResult(m.method, m.params ?? []) };
       } catch (e) {
@@ -442,28 +473,49 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     await sleep(5);
     const cdpTx = txHashOf(`cdp:${a.nonce}:${cdpSettleCalls}`);
     if (settleMode === "unreachable") throw new TypeError("fetch failed");
+    if (settleMode === "unauthorized") return json({ errorType: "unauthorized", errorMessage: "bad jwt" }, 401);
     const input = rawInput(auth, body.paymentPayload.payload.signature);
     const bad = input ? await twaRevert(input, blockTime()) : "FiatTokenV2: invalid signature";
     // A nonce already spent keeps the answers of each settle mode below.
     const alreadySpent = spent(a.from, a.nonce);
     if (bad && !alreadySpent) return json({ success: false, errorReason: "invalid_exact_evm_transaction_failed", errorMessage: bad, transaction: "", network: "eip155:8453" }, 400);
-    if (settleMode === "fail") return json({ success: false, errorReason: "insufficient_funds", transaction: "", network: "eip155:8453" }, 400);
-    if (settleMode === "pending_then_nonce_used") {
+    if (settleMode === "fail" || settleMode === "fail_200") return json({ success: false, errorReason: "insufficient_funds", transaction: "", network: "eip155:8453" }, settleMode === "fail" ? 400 : 200);
+    if (settleMode === "timed_out_after_submit") {
+      mineTwa(cdpTx, auth, CDP_SUFFIX);
+      return json({ success: false, errorReason: "settle_exact_evm_transaction_confirmation_timed_out", transaction: "", network: "eip155:8453" }, 400);
+    }
+    if (settleMode.startsWith("pending_then_")) {
       if (!spent(a.from, a.nonce) && mineTwa(cdpTx, auth, CDP_SUFFIX)) {
         return json({ success: false, errorReason: "settlement_pending", transaction: cdpTx, network: "eip155:8453" }, 500);
       }
-      return json({ success: false, errorReason: "invalid_exact_evm_payload_authorization_nonce_used", transaction: "", network: "eip155:8453" }, 400);
+      if (settleMode === "pending_then_502") return new Response("<html>502 Bad Gateway</html>", { status: 502 });
+      // What CDP's error reference says a reused nonce gets.
+      if (settleMode === "pending_then_invalid_payload") return json({ success: false, errorReason: "invalid_payload", transaction: "", network: "eip155:8453" }, 400);
+      return json({ success: false, errorReason: NONCE_USED, transaction: "", network: "eip155:8453" }, 400);
     }
     if (settleMode === "pending_forever") {
       // Submitted, never mined within our polling: no receipt, state unused.
       return json({ success: false, errorReason: "settlement_pending", transaction: "0x" + "ee".repeat(32), network: "eip155:8453" }, 500);
+    }
+    if (settleMode === "pending_mined") {
+      if (!alreadySpent) mineTwa(cdpTx, auth, CDP_SUFFIX);
+      return json({ success: false, errorReason: "settlement_pending", transaction: chain.spentBy.get(key(a.from, a.nonce)), network: "eip155:8453" }, 500);
+    }
+    if (settleMode === "failed_onchain") { // the payer moves its USDC just before
+      chain.broke.add(a.from.toLowerCase());
+      chain.txs.set(cdpTx, { to: USDC_ADDRESS, input: twaInput(auth, CDP_SUFFIX), status: "0x0", logs: [] });
+      return json({ success: false, errorReason: "settle_exact_failed_onchain", transaction: cdpTx, network: "eip155:8453" }, 400);
+    }
+    if (settleMode === "502_with_hash") { // no "success" in it: no verdict, so ours is sent too
+      mineTwa(cdpTx, auth, CDP_SUFFIX);
+      return json({ errorReason: "settle_exact_node_failure", transaction: cdpTx }, 502);
     }
     if (settleMode === "cdp_502_after_submit") {
       mineTwa(cdpTx, auth, CDP_SUFFIX);
       return new Response("<html>502 Bad Gateway</html>", { status: 502 });
     }
     if (!mineTwa(cdpTx, auth, CDP_SUFFIX)) {
-      return json({ success: false, errorReason: "invalid_exact_evm_payload_authorization_nonce_used", transaction: "", network: "eip155:8453" }, 400);
+      return json({ success: false, errorReason: settleMode === "invalid_payload" ? settleMode : NONCE_USED, transaction: "", network: "eip155:8453" }, 400);
     }
     cdpSettleOk++;
     return json({ success: true, transaction: cdpTx, network: "eip155:8453" });
@@ -560,6 +612,8 @@ function reset(mode: SettleMode = "chain") {
   relayerWei = 2n * 10n ** 15n;
   chain.delegated.clear();
   chain.blacklisted.clear();
+  chain.broke.clear();
+  stateBlock = { number: BLOCK + 1n, ahead: 5 };
   rpcBlocksBehindSec = 0n;
   simulationRpcError = null;
   rpcRequests.length = 0;
@@ -979,11 +1033,29 @@ console.log("R2. A broadcast is judged once");
       if (!sent) return undefined;
       if (rpc === 0) return "drop";
       if (m === "eth_sendRawTransaction") return { code: -32005, message: "rate limit exceeded" };
-      return m === "eth_call" ? "unused" : "none";
+      return "behind";
     };
     r = what === "call" ? await imageCall(h.env, await signedPayload(IMAGE_PRICE)) : await deposit();
     await flushBackground();
     assert(r.result?.isError === true && rawTxSent > 0 && unresolvedPages().length === 1 && !/not charged/.test(text(r)) && /0x[0-9a-f]{64}/.test(text(r)), `${what}: nobody confirms the broadcast: paged with its hash, never "not charged"`, text(r).slice(0, 250));
+  }
+
+  // The RPC takes it and says "internal error"; the others know nothing better,
+  // and everyone is behind for the reads, or not.
+  for (const what of ["call", "deposit"] as const) {
+    for (const behind of [true, false]) {
+      reset();
+      rpcFault = (rpc, m) => {
+        if (m === "eth_sendRawTransaction") return rpc === 0 ? "loses" : { code: -32005, message: "rate limit exceeded" };
+        return behind && rawTxSent > 0 ? "behind" : undefined;
+      };
+      const p = await signedPayload(what === "call" ? IMAGE_PRICE : 500_000n);
+      r = what === "call" ? await imageCall(h.env, p) : await call(h.env, "account_deposit", {}, p);
+      await flushBackground();
+      const tx = chain.spentBy.get(key(p.payload.authorization.from, p.payload.authorization.nonce))!;
+      if (behind) assert(r.result?.isError === true && rawTxSent === 1 && unresolvedPages().length === 1 && !/not charged/.test(text(r)) && text(r).includes(tx), `${what}: broadcast taken but answered "internal error", RPCs behind: paged with its hash, never "not charged"`, text(r).slice(0, 250));
+      else assert(r.result && !r.result.isError && JSON.stringify(r).includes(tx) && unresolvedPages().length === 0, `${what}: broadcast taken but answered "internal error": found on-chain and paid`, text(r).slice(0, 250));
+    }
   }
 
   // Without a lost answer, "nonce too low" is a plain rejection (a rate limit is an answer).
@@ -993,8 +1065,12 @@ console.log("R2. A broadcast is judged once");
   await flushBackground();
   assert(!hasImage(r) && /not charged/.test(text(r)) && unresolvedPages().length === 0, "nonce too low with no lost answer: withheld, not charged, nobody paged", text(r).slice(0, 200));
 
-  // Not judged: rate-limited, whatever the wording, or the method is missing.
-  for (const e of [{ code: -32005, message: "x" }, { code: -32603, message: "Rate limit exceeded" }, { code: -32601, message: "method not found" }]) {
+  // Not judged: rate-limited, whatever the wording, the method is missing, or
+  // the RPC itself failed.
+  for (const e of [
+    { code: -32005, message: "x" }, { code: -32603, message: "Rate limit exceeded" }, { code: -32601, message: "method not found" },
+    { code: -32603, message: "Internal error" }, { code: 19, message: "Temporary internal error. Please retry" }, { code: -32000, message: "failed to forward tx to sequencer, please try again. Error message: 'context deadline exceeded'" },
+  ]) {
     reset();
     rpcFault = (rpc, m) => (rpc === 0 && m === "eth_sendRawTransaction" ? e : undefined);
     r = await imageCall(h.env, await signedPayload(IMAGE_PRICE));
@@ -1026,12 +1102,20 @@ console.log("R2. A broadcast is judged once");
   assert(order[0] === 1, "all of them failing: oldest failure first", `asked ${order}`);
 
   // Our transaction reverted; the last attempts ask an RPC without its receipt.
-  reset();
-  relayerTx = "revert";
-  let receipts = 0;
-  rpcFault = (_rpc, m) => (m === "eth_getTransactionReceipt" && ++receipts > 1 ? "none" : undefined);
-  r = await imageCall(h.env, await signedPayload(IMAGE_PRICE));
-  assert(receipts > 1 && !hasImage(r) && /You were not charged/.test(text(r)), "a reverted payment stays reverted when a later RPC has not seen it", text(r).slice(0, 150));
+  // The first answer about the nonce comes from a block too old to count.
+  for (const early of ["behind", "same block"] as const) {
+    reset();
+    relayerTx = "revert";
+    let receipts = 0;
+    let reads = 0;
+    rpcFault = (_rpc, m, params) => {
+      if (m === "eth_getTransactionReceipt") return ++receipts > 1 ? "behind" : undefined;
+      return isStateRead(m, params) && ++reads === 1 ? early : undefined;
+    };
+    r = await imageCall(h.env, await signedPayload(IMAGE_PRICE));
+    await flushBackground();
+    assert(reads === 2 && !hasImage(r) && /You were not charged/.test(text(r)) && unresolvedPages().length === 0, `a reverted payment stays reverted when a later RPC has not seen it (first read: ${early})`, `${reads} reads; ${text(r).slice(0, 150)}`);
+  }
 }
 
 console.log("A5. Five different authorizations from one wallet in parallel");
@@ -1292,26 +1376,26 @@ console.log("N2. Honest deposit, our tx mined, RPC lagging on receipts and logs"
   assert(!hasData(r) && meta(r)?.result_withheld === true && unresolvedPages().length === 1, "pay-per-call with a lagging RPC: withheld and paged (never delivered unpaid)");
 }
 
+const pay = async (what: "call" | "deposit", h: Harness, p?: Record<string, any>) => {
+  p ??= await signedPayload(what === "call" ? IMAGE_PRICE : 500_000n);
+  const r = what === "call" ? await imageCall(h.env, p) : await call(h.env, "account_deposit", {}, p);
+  await flushBackground();
+  const row = h.d1.sqlite.prepare("SELECT balance_micro AS b FROM balances WHERE address = ?").get(p.payload.authorization.from.toLowerCase()) as { b: number } | undefined;
+  return { r, credited: row?.b ?? 0, tx: chain.spentBy.get(key(p.payload.authorization.from, p.payload.authorization.nonce)) };
+};
+const inDoubt = (what: "call" | "deposit", { r, credited }: Awaited<ReturnType<typeof pay>>) =>
+  r.result?.isError === true && credited === 0 && !/not charged/.test(text(r)) && unresolvedPages().length === 1 &&
+  (what === "call" ? meta(r)?.result_withheld === true && /may still go through/.test(text(r)) : meta(r)?.errorReason === "deposit_unconfirmed");
+const harness = (what: "call" | "deposit") => makeHarness({ spareRpc: true, settler: what === "call" ? "cdp" : "relayer" });
+
 console.log("N3. The RPCs disagree: the nonce already shows as spent, our transaction not yet (or the reverse)");
 {
-  const pay = async (what: "call" | "deposit", h: Harness, p?: Record<string, any>) => {
-    p ??= await signedPayload(what === "call" ? IMAGE_PRICE : 500_000n);
-    const r = what === "call" ? await imageCall(h.env, p) : await call(h.env, "account_deposit", {}, p);
-    await flushBackground();
-    const row = h.d1.sqlite.prepare("SELECT balance_micro AS b FROM balances WHERE address = ?").get(p.payload.authorization.from.toLowerCase()) as { b: number } | undefined;
-    return { r, credited: row?.b ?? 0, tx: chain.spentBy.get(key(p.payload.authorization.from, p.payload.authorization.nonce)) };
-  };
-  const inDoubt = (what: "call" | "deposit", { r, credited }: Awaited<ReturnType<typeof pay>>) =>
-    r.result?.isError === true && credited === 0 && !/not charged/.test(text(r)) && unresolvedPages().length === 1 &&
-    (what === "call" ? meta(r)?.result_withheld === true && /may still go through/.test(text(r)) : meta(r)?.errorReason === "deposit_unconfirmed");
-  const harness = (what: "call" | "deposit") => makeHarness({ spareRpc: true, settler: what === "call" ? "cdp" : "relayer" });
-
   // Our relayer's transaction, not seen by the first read of it, or by any.
   for (const what of ["call", "deposit"] as const) {
     for (const unseen of [1, Infinity]) {
       reset("unreachable");
       let reads = 0;
-      rpcFault = (_rpc, m) => (m === "eth_getTransactionByHash" && ++reads <= unseen ? "none" : undefined);
+      rpcFault = (_rpc, m) => (m === "eth_getTransactionByHash" && ++reads <= unseen ? "behind" : undefined);
       const out = await pay(what, harness(what));
       if (unseen === 1) {
         assert(reads === 2 && meta(out.r)?.success === true && meta(out.r)?.transaction === out.tx && (what === "call" ? hasImage(out.r) : out.credited === 500_000), `${what}: our tx seen at the second attempt: paid, ${what === "call" ? "delivered" : "credited"}`, text(out.r).slice(0, 250));
@@ -1331,7 +1415,7 @@ console.log("N3. The RPCs disagree: the nonce already shows as spent, our transa
     const a = authOf(p);
     onFal = () => { mineTwa(CDP_PENDING, ours ? a : { ...a, to: a.from, value: 1n }); onFal = null; };
     let reads = 0;
-    rpcFault = (_rpc, m) => (m === "eth_getTransactionByHash" && ++reads <= unseen ? "none" : undefined);
+    rpcFault = (_rpc, m) => (m === "eth_getTransactionByHash" && ++reads <= unseen ? "behind" : undefined);
     const { r } = await pay("call", harness("call"), p);
     const label = `CDP's hash, ${unseen ? "unseen at first" : "seen at once"}, ${ours ? "our payment" : "another transfer"}`;
     if (ours) assert(hasImage(r) && meta(r)?.transaction === CDP_PENDING && !meta(r)?.pending, `${label}: paid and delivered`, text(r).slice(0, 250));
@@ -1349,11 +1433,240 @@ console.log("N3. The RPCs disagree: the nonce already shows as spent, our transa
     let behind = false;
     rpcFault = (_rpc, m) => {
       behind ||= m === "eth_getLogs";
-      return behind && m === "eth_call" ? "unused" : undefined;
+      return behind && m === "eth_call" ? "behind" : undefined;
     };
     const out = await pay(what, harness(what), p);
     assert(rawTxSent === 0 && !!out.tx && inDoubt(what, out), `${what}: a nonce seen as spent stays spent: in doubt and paged, never "not charged"`, `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
   }
+}
+
+console.log("N4. What the settler said counts, and an RPC that is behind cannot turn it into \"not charged\"");
+{
+  const IMAGE = "call", DEPOSIT = "deposit";
+  type What = typeof IMAGE | typeof DEPOSIT;
+  const price = (what: What) => (what === IMAGE ? IMAGE_PRICE : 500_000n);
+  const notCharged = (what: What, { r, credited }: Awaited<ReturnType<typeof pay>>) =>
+    r.result?.isError === true && credited === 0 && unresolvedPages().length === 0 && /not charged/.test(text(r)) && (what === IMAGE ? meta(r)?.result_withheld === true : meta(r)?.errorReason === "deposit_not_paid");
+  /** Someone other than our relayer sends the same authorization, just before it does. */
+  const sentByOther = (p: Record<string, any>) => { onRelayerPrepare = () => { mineTwa(txHashOf(`other:${p.payload.authorization.nonce}`), authOf(p)); onRelayerPrepare = null; }; };
+  // Case 1. The settler says the nonce is spent, and no RPC shows it.
+  for (const [mode, what, label] of [
+    ["cdp_502_after_submit", IMAGE, "CDP 502 after sending, USDC tells the relayer that the nonce is used"],
+    ["chain", DEPOSIT, "someone else sent the deposit's transfer, USDC tells the relayer so"],
+    ["pending_then_nonce_used", IMAGE, "CDP pending, then nonce_used"],
+    ["pending_then_invalid_payload", IMAGE, "CDP pending, then invalid_payload"],
+    ["pending_then_502", IMAGE, "CDP pending, then 502"],
+    ["chain", IMAGE, "someone else sent it, CDP says nonce_already_used"],
+    ["invalid_payload", IMAGE, "someone else sent it, CDP says invalid_payload"],
+    ["timed_out_after_submit", IMAGE, "CDP sent it and its confirmation timed out"],
+  ] as const) {
+    reset(mode);
+    const p = await signedPayload(price(what));
+    if (what === DEPOSIT) sentByOther(p);
+    if (label.startsWith("someone") && what === IMAGE) onFal = () => { mineTwa(txHashOf(`other:${p.payload.authorization.nonce}`), authOf(p)); onFal = null; };
+    rpcFault = (_rpc, m) => ((what === IMAGE ? cdpSettleCalls > 0 : onRelayerPrepare === null) && m !== "eth_estimateGas" ? "behind" : undefined);
+    const out = await pay(what, harness(what), p);
+    assert(rawTxSent === 0 && !!out.tx && inDoubt(what, out), `${label}: in doubt and paged, never "not charged"`, `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+    if (mode.startsWith("pending_then")) assert(text(out.r).includes(out.tx!) && meta(out.r)?.transaction === out.tx && unresolvedPages()[0]?.includes(out.tx!), `${label}: the client and the page get the hash CDP gave`, JSON.stringify(meta(out.r)));
+  }
+  // The settler's word is not proof: with the chain readable, the chain decides.
+  for (const [who, spend, label] of [
+    [IMAGE, "transfer", "our payment"], [DEPOSIT, "transfer", "our payment"],
+    [IMAGE, "self", "a transfer to itself"], [DEPOSIT, "self", "a transfer to itself"],
+    [IMAGE, "cancel", "a cancellation"], [DEPOSIT, "cancel", "a cancellation"],
+  ] as const) {
+    reset("unreachable");
+    const p = await signedPayload(price(who));
+    const { from, nonce } = p.payload.authorization;
+    if (spend === "transfer") sentByOther(p);
+    else onRelayerPrepare = () => { (spend === "self" ? selfTransfer : cancelAuth)(from, nonce); onRelayerPrepare = null; };
+    let state = 0;
+    // Only the state of the nonce comes from a node that is behind.
+    let told = false;
+    rpcFault = (_rpc, m, params) => { told ||= m === "eth_estimateGas"; return told && isStateRead(m, params) ? (state++, "behind") : undefined; };
+    const out = await pay(who, harness(who), p);
+    const name = `${who}, the relayer is told the nonce is used, by ${label}`;
+    if (spend === "transfer") assert(meta(out.r)?.success === true && meta(out.r)?.transaction === out.tx && (who === IMAGE ? hasImage(out.r) : out.credited === 500_000) && unresolvedPages().length === 0, `${name}: paid, with that transaction`, text(out.r).slice(0, 250));
+    else assert(notCharged(who, out), `${name}: not charged, nobody paged`, `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+    assert(state === 0, `${name}: and the state of the nonce is not asked again`, `${state} reads`);
+  }
+
+  // Case 2. Ours reverted because the other one had collected, and the nodes that
+  // let it through say that the nonce is not used.
+  for (const what of [IMAGE, DEPOSIT] as const) {
+    for (const oneCatchesUp of [false, true]) {
+      reset(what === IMAGE ? "cdp_502_after_submit" : "chain");
+      const p = await signedPayload(price(what));
+      if (what === DEPOSIT) sentByOther(p);
+      const asked: number[] = [];
+      rpcFault = (rpc, m, params) => {
+        if (m === "eth_estimateGas") return "behind";
+        if (!isStateRead(m, params)) return undefined;
+        asked.push(rpc);
+        return oneCatchesUp && rpc === 2 ? undefined : asked.length === 1 ? "same block" : "behind";
+      };
+      const out = await pay(what, harness(what), p);
+      const label = `${what}: ours reverts because another transaction had paid`;
+      assert(rawTxSent === 1 && !!out.tx && asked.join() === "0,1,2", `${label} (sent once, and each attempt asks another RPC)`, `sent ${rawTxSent}, asked ${asked}`);
+      if (oneCatchesUp) assert(meta(out.r)?.success === true && meta(out.r)?.transaction === out.tx && (what === IMAGE ? hasImage(out.r) : out.credited === 500_000) && unresolvedPages().length === 0, `${label}, one RPC has seen it: paid, with that transaction`, text(out.r).slice(0, 250));
+      else {
+        assert(inDoubt(what, out), `${label}, no RPC has seen it: in doubt and paged, never "not charged"`, `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+        const reverted = [...chain.txs].find(([, t]) => t.status === "0x0" && t.input.includes(p.payload.authorization.nonce.slice(2)))![0];
+        assert(meta(out.r)?.transaction === "" && meta(out.r)?.errorReason === (what === IMAGE ? "settlement_unconfirmed" : "deposit_unconfirmed") && text(out.r).includes(`authorization nonce (${p.payload.authorization.nonce})`) && unresolvedPages()[0].includes(reverted), `${label}: the client gets the nonce to look for, not the hash that reverted; the page, that hash`, JSON.stringify(meta(out.r)));
+      }
+    }
+  }
+  // Ours never lands because CDP's took the nonce, and no RPC has CDP's yet.
+  {
+    reset("cdp_502_after_submit");
+    relayerTx = "stuck";
+    rpcFault = (_rpc, m) => (m === "eth_estimateGas" || m === "eth_getTransactionByHash" ? "behind" : undefined);
+    const out = await pay(IMAGE, harness(IMAGE));
+    assert(rawTxSent === 1 && out.tx && inDoubt(IMAGE, out) && meta(out.r)?.transaction === "" && meta(out.r)?.errorReason === "settlement_unconfirmed", "CDP's spent the nonce and ours cannot land: in doubt, and the client is not given ours", JSON.stringify(meta(out.r)));
+  }
+  // The same, but CDP did give its hash: that is the one to look at.
+  {
+    reset("502_with_hash");
+    relayerTx = "stuck";
+    rpcFault = (_rpc, m) => (m === "eth_estimateGas" || m === "eth_getTransactionByHash" ? "behind" : undefined);
+    const out = await pay(IMAGE, harness(IMAGE));
+    assert(rawTxSent === 1 && inDoubt(IMAGE, out) && meta(out.r)?.errorReason === "settlement_pending" && meta(out.r)?.transaction === out.tx && unresolvedPages()[0].includes(`CDP gave ${out.tx}`), "CDP failed with its hash and ours cannot land: the client and the page get CDP's", JSON.stringify(meta(out.r)));
+  }
+  // Only the first RPC is behind, for everything: the others are asked too.
+  for (const [mode, what, end, label] of [
+    ["pending_mined", IMAGE, "paid", "CDP pending twice and mined"],
+    ["timed_out_after_submit", IMAGE, "paid", "CDP collected and answered 4xx"],
+    ["failed_onchain", IMAGE, "not charged", "CDP reverted because the payer had moved its USDC"],
+    ["unreachable", IMAGE, "paid", "ours paid"],
+    ["chain", DEPOSIT, "paid", "ours paid"],
+  ] as const) {
+    reset(mode);
+    rpcFault = (rpc, m) => (rpc === 0 && cdpSettleCalls + rawTxSent > 0 && m !== "eth_estimateGas" ? "behind" : undefined);
+    const out = await pay(what, harness(what));
+    const paid = meta(out.r)?.success === true && !meta(out.r)?.pending && meta(out.r)?.transaction === out.tx && (what === IMAGE ? hasImage(out.r) : out.credited === 500_000) && unresolvedPages().length === 0;
+    assert(end === "paid" ? paid : notCharged(what, out), `${what}: ${label}, only the first RPC behind: ${end}, nobody paged`, `${unresolvedPages().length} pages; ${JSON.stringify(meta(out.r))}`);
+  }
+  // An ordinary revert (the payer moved its USDC) is not in doubt, CDP down or
+  // not, and even if the first RPC asked is behind.
+  for (const settler of ["cdp", "relayer"] as const) {
+    for (const late of [0, 1]) {
+      reset("unreachable");
+      relayerTx = "revert";
+      let asked = 0;
+      rpcFault = (_rpc, m, params) => (isStateRead(m, params) && ++asked <= late ? "behind" : undefined);
+      const out = await pay(IMAGE, makeHarness({ spareRpc: true, settler }));
+      // With CDP down it looks to the end: CDP may still get it through.
+      assert(rawTxSent === 1 && asked === (settler === "cdp" ? 3 : late + 1) && notCharged(IMAGE, out), `ordinary revert, ${settler === "cdp" ? "CDP down" : "relayer"}, first RPC ${late ? "behind" : "up to date"}: not charged, nobody paged`, `${asked} reads, ${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+    }
+  }
+  // CDP did not answer but was still at it: ours reverts for lack of balance,
+  // the payer tops up, and CDP's goes through while we look.
+  for (const [lands, label] of [[1, "at the first read"], [2, "at the second"], [3, "at the last"], [Infinity, "after the last"]] as const) {
+    reset("unreachable");
+    relayerTx = "revert";
+    const p = await signedPayload(IMAGE_PRICE);
+    let reads = 0;
+    rpcFault = (_rpc, m, params) => {
+      if (isStateRead(m, params) && ++reads >= Math.min(lands, 3)) {
+        chain.broke.clear();
+        if (reads === lands) mineTwa(txHashOf(`late:${p.payload.authorization.nonce}`), authOf(p), CDP_SUFFIX);
+      }
+      return undefined;
+    };
+    const out = await pay(IMAGE, harness(IMAGE), p);
+    if (lands === Infinity) assert(inDoubt(IMAGE, out), "ours reverted, the payer can pay again and CDP never answered: in doubt and paged", `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+    else assert(hasImage(out.r) && meta(out.r)?.transaction === out.tx && unresolvedPages().length === 0, `CDP's transfer lands ${label}, after ours reverted: paid, with that transaction`, text(out.r).slice(0, 250));
+  }
+
+  // The same top-up, then an RPC that is behind, from before it. Its block is
+  // after the revert, but older than the one that showed the balance.
+  {
+    reset("unreachable");
+    relayerTx = "revert";
+    const p = await signedPayload(IMAGE_PRICE);
+    let reads = 0;
+    rpcFault = (_rpc, m, params) => {
+      if (!isStateRead(m, params)) return undefined;
+      if (++reads === 2) { chain.broke.clear(); stateBlock.number += 10n; }
+      if (reads === 3) { chain.broke.add(p.payload.authorization.from.toLowerCase()); stateBlock.number -= 5n; }
+      return undefined;
+    };
+    const out = await pay(IMAGE, harness(IMAGE), p);
+    assert(reads === 3 && inDoubt(IMAGE, out), "the last read is older than one that showed the balance back: in doubt and paged", `${reads} reads, ${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+  }
+
+  // CDP did not settle and the relayer could not send. In doubt if CDP may have
+  // sent it, unless USDC would refuse it now; and whenever every RPC answers
+  // from a block before that.
+  const NO_GAS = { code: -32000, message: "insufficient funds for gas * price + value: have 0 want 1" };
+  const NO_USDC = { code: 3, message: "execution reverted: ERC20: transfer amount exceeds balance" };
+  const AT_ONCE = 0, WITHIN_MARGIN = 1, LATE = 5, EXPIRED = 1_000;
+  for (const [mode, refusal, rpcs, doubt, label] of [
+    ["cdp_502_after_submit", NO_GAS, "behind", true, "CDP 502 after sending, relayer out of gas, RPCs behind"],
+    ["cdp_502_after_submit", NO_USDC, "behind", true, "CDP 502 after sending, an RPC from before the payer's top-up says it has no balance"],
+    ["unreachable", NO_GAS, LATE, true, "CDP unreachable, relayer out of gas"],
+    ["unreachable", NO_GAS, EXPIRED, false, "CDP unreachable, relayer out of gas, authorization expired since"],
+    ["unreachable", null, LATE, false, "CDP unreachable, the payer has moved its USDC"],
+    ["unauthorized", NO_GAS, LATE, false, "CDP refuses the request (401), relayer out of gas"],
+    ["unauthorized", NO_GAS, AT_ONCE, true, "the same, seen only at a block that may be from before"],
+    ["unauthorized", NO_GAS, WITHIN_MARGIN, true, "the same, at a block a second ahead of our clock"],
+    ["unauthorized", NO_GAS, "behind", true, "the same, RPCs behind"],
+    ["fail", null, LATE, false, "CDP says insufficient_funds"],
+    ["fail_200", null, LATE, false, "CDP says insufficient_funds with HTTP 200"],
+    ["fail", null, "behind", true, "CDP says insufficient_funds, RPCs behind"],
+  ] as const) {
+    reset(mode);
+    const p = await signedPayload(IMAGE_PRICE);
+    if (refusal === null && mode === "unreachable") onFal = () => { chain.broke.add(p.payload.authorization.from.toLowerCase()); onFal = null; };
+    if (typeof rpcs === "number") stateBlock.ahead = rpcs;
+    rpcFault = (_rpc, m, params) => (m === "eth_estimateGas" ? refusal ?? undefined : rpcs === "behind" && (isStateRead(m, params) || (cdpSettleCalls > 0 && m === "eth_getLogs")) ? "behind" : undefined);
+    const out = await pay(IMAGE, harness(IMAGE), p);
+    assert(rawTxSent === 0 && (doubt ? inDoubt : notCharged)(IMAGE, out), `${label}: ${doubt ? "in doubt and paged" : "not charged, nobody paged"}`, `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+  }
+  // CDP says "pending" and gives the hash of another transaction: not
+  // delivered as pending, and not "not charged" either.
+  reset("pending_forever");
+  const other = await signedPayload(IMAGE_PRICE);
+  mineTwa("0x" + "ee".repeat(32), authOf(other));
+  const out = await pay(IMAGE, harness(IMAGE));
+  assert(!hasImage(out.r) && inDoubt(IMAGE, out), "CDP pending with the hash of another payment: withheld, in doubt and paged", `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+  assert(meta(out.r)?.transaction === "" && meta(out.r)?.errorReason === "settlement_unconfirmed" && !text(out.r).includes("ee".repeat(32)), "and the client is not sent to look at someone else's transaction", JSON.stringify(meta(out.r)));
+  chain.txs.delete("0x" + "ee".repeat(32));
+}
+
+console.log("N5. The HTTP door says how the payment ended");
+{
+  const door = async (h: Harness, args: Record<string, unknown> = QUERY_ARGS) => {
+    const res = await handleX402HttpTool(
+      new Request(`https://mcp.toolsnap.app/x402/tools/${TOOL}`, { method: "POST", headers: { "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(await signedPayload(QUERY_PRICE))).toString("base64"), "content-type": "application/json" }, body: JSON.stringify(args) }),
+      h.env,
+      ctx
+    );
+    await flushBackground();
+    const header = res.headers.get("PAYMENT-RESPONSE");
+    return { status: res.status, challenge: res.headers.has("PAYMENT-REQUIRED"), payment: header ? JSON.parse(Buffer.from(header, "base64").toString()) : null, error: String(((await res.json()) as { error?: string }).error) };
+  };
+
+  // In doubt, with a transaction: the spec's non-terminal answer, with its hash,
+  // and no new challenge (paying it could be paying twice).
+  reset();
+  relayerTx = "stuck";
+  let d = await door(makeHarness({ settler: "relayer" }));
+  assert(d.status === 402 && !d.challenge && d.payment?.success === false && d.payment.errorReason === "settlement_pending" && /^0x[0-9a-f]{64}$/.test(d.payment.transaction) && d.payment.network === "eip155:8453", "in doubt, transaction sent: 402, settlement_pending and its hash, no new challenge", JSON.stringify(d));
+  assert(d.error.includes(d.payment?.transaction) && /Before paying again/.test(d.error), "and the body says what to check before paying again", d.error);
+  // In doubt with no hash: not settlement_pending, which must carry one.
+  reset("unreachable");
+  onFal = () => { rpcDown = true; onFal = null; };
+  d = await door(makeHarness());
+  assert(d.status === 402 && !d.challenge && d.payment?.success === false && d.payment.errorReason === "settlement_unconfirmed" && d.payment.transaction === "" && /Before paying again/.test(d.error), "in doubt, no hash: 402 and settlement_unconfirmed", JSON.stringify(d));
+  // Not paid: 402 too, with the reason.
+  reset("fail");
+  d = await door(makeHarness());
+  assert(d.status === 402 && !d.challenge && d.payment?.success === false && /insufficient_funds/.test(d.payment.errorReason) && d.payment.transaction === "" && /You were not charged/.test(d.error), "not paid: 402 and the reason", JSON.stringify(d));
+  // The tool failed: nothing was settled, so there is no payment to report.
+  reset();
+  d = await door(makeHarness(), { ...QUERY_ARGS, url: BAD_DATA_URL });
+  assert(d.status === 422 && d.payment === null && !d.challenge && cdpSettleCalls === 0, "the tool fails: 422, nothing settled, no PAYMENT-RESPONSE", JSON.stringify(d));
 }
 
 console.log("H2. Every deposit with a transaction sent and no credit pages someone");
@@ -1577,7 +1890,7 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
   // breaks the Markdown of the page.
   const FOUR = { ...IMAGE_ARGS, num_images: 4 };
   const FOUR_PRICE = getToolPrice("image_generate", {}, FOUR).payPerCallMicro;
-  await presign(FOUR_PRICE, 65);
+  await presign(FOUR_PRICE, 92);
   await presign(QUERY_PRICE, 55);
   await presign(500_000n, 1);
   const images = (env: Env) => call(env, "image_generate", FOUR, signedPayloadSync(FOUR_PRICE), false, "session-1", "my_agent/1.0");
@@ -1680,9 +1993,42 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
   // The logs say our transaction spent the nonce, and no RPC shows it.
   await presign(FOUR_PRICE, 1);
   reset("unreachable");
-  rpcFault = (rpc, m) => (m !== "eth_getTransactionByHash" ? undefined : rpc === 0 ? { code: -32602, message: "Archive requests require a personal token" } : "none");
+  rpcFault = (rpc, m) => (m !== "eth_getTransactionByHash" ? undefined : rpc === 0 ? { code: -32602, message: "Archive requests require a personal token" } : "behind");
   h = makeHarness({ spareRpc: true });
   await measure("4 images: CDP down -> relayer, tx in the logs but never seen", () => images(h.env));
+  // Ours reverts and every RPC answers from before that, with the two limits of
+  // above starting at any moment.
+  for (const limits of [false, true]) {
+    let most = { n: 0, at: "" };
+    let wrong = "";
+    for (const [first, second] of limits ? STARTS.flatMap((k) => [[k, k], [k, k + 2]]) : [[Infinity, Infinity]]) {
+      resetRelayerBalanceThrottle();
+      resetAgentState();
+      reset("unreachable");
+      relayerTx = "revert";
+      h = makeHarness({ spareRpc: true });
+      Object.assign(h.env, { RELAYER_ADDRESS: "0x" + "9".repeat(40), ALERT_AGENT_FIRE_URL: AGENT_URL, ALERT_AGENT_FIRE_TOKEN: "test" });
+      relayerWei = 10n ** 15n;
+      let before = Infinity;
+      onFal = () => { before = rpcRequests.length; onFal = null; };
+      rpcFault = (rpc, m, params) => {
+        const asked = rpcRequests.length - before;
+        if ((rpc === 0 && asked >= first) || (rpc === 1 && asked >= second)) return LIMIT;
+        return isStateRead(m, params) ? "behind" : undefined;
+      };
+      const n = await count(() => images(h.env));
+      if (n > most.n) most = { n, at: `${first} and ${second}` };
+      if (rawTxSent !== 1 || pages.length !== 3 || unresolvedPages().length !== 1) wrong += ` ${first}/${second}: sent ${rawTxSent}, pages ${pages.length};`;
+    }
+    const label = `4 images: CDP down -> relayer, reverted, RPCs behind${limits ? `, limits starting at RPC requests ${most.at}` : ""}`;
+    worst.push([label, most.n]);
+    assert(!wrong, `${label}: sent once and the three pages go out`, wrong);
+  }
+  // CDP pending, then no answer, and its transaction is never seen.
+  reset("pending_then_502");
+  rpcLag = 1_000;
+  h = makeHarness({ spareRpc: true });
+  await measure("4 images: CDP pending and then 502, RPC lagging", () => images(h.env));
   reset("unreachable");
   h = makeHarness({ spareRpc: true });
   onFal = () => { rpcDown = true; onFal = null; };
@@ -1697,6 +2043,8 @@ console.log("S. Subrequests per invocation, worst cases, production polling (4 a
   rpcDown = false;
   for (const [label, n] of worst) console.log(`       ${String(n).padStart(2)}  ${label}`);
   // Trying the 225 pairs of moments up to 15 gives the same 45 (2026-12-24).
+  // One sequence measured apart gives 47: only dRPC left, it takes the broadcast
+  // but answers with an error, and CDP's transfer had already spent the nonce.
   // RPCs that fail on and off can still go over 50: the transaction is sent by
   // then, what may be lost are the pages.
   const max = Math.max(...worst.map(([, n]) => n));

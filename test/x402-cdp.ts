@@ -12,11 +12,12 @@ import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { getAddress, parseTransaction, type Address, type Hex } from "viem";
 import { dispatch } from "../src/mcp/server.js";
 import { handleX402HttpTool } from "../src/x402/http-door.js";
-import { buildCdpRequest, cdpJwt, cdpEnabled } from "../src/x402/cdp.js";
+import { buildCdpRequest, cdpJwt, cdpEnabled, cdpSettle } from "../src/x402/cdp.js";
 import { getToolPrice, USDC_ADDRESS, USDC_EIP712_NAME, USDC_EIP712_VERSION } from "../src/x402/middleware.js";
 import type { Env } from "../src/index.js";
 import { makeSqliteD1 } from "./_support/sqlite-d1.js";
 import { setChainPollDelaysForTest } from "../src/x402/onchain.js";
+import { answerStateRead, isStateRead } from "./_support/multicall.js";
 
 // Settlement outcomes are now confirmed on-chain; poll without real waits.
 setChainPollDelaysForTest([0, 0]);
@@ -58,6 +59,8 @@ const RELAYER_TX = "0x" + "cd".repeat(32);
 let relayerInput = "0x";
 
 function rpcResult(method: string, params?: any[]): unknown {
+  // The block that answers is well after the settlement.
+  if (isStateRead(method, params)) return answerStateRead(params!, { number: 2n, time: BigInt(Math.floor(Date.now() / 1000) + 5) }, (data) => rpcResult("eth_call", [{ data }]));
   switch (method) {
     case "eth_call": // simulated transfer: accepted; authorizationState: never used; balanceOf: 1,000,000 USDC
       if (params?.[0]?.data?.startsWith("0xe3ee160e")) return "0x";
@@ -90,8 +93,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   calls.push({ url, body, headers: req.headers });
 
   if (url.replace(/#.*/, "") === RPC_URL) {
-    const one = (m: { id: number; method: string; params?: any[] }) => ({ jsonrpc: "2.0", id: m.id, result: rpcResult(m.method, m.params) });
-    return new Response(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)), { headers: { "content-type": "application/json" } });
+    const one = async (m: { id: number; method: string; params?: any[] }) => ({ jsonrpc: "2.0", id: m.id, result: await rpcResult(m.method, m.params) });
+    return new Response(JSON.stringify(Array.isArray(body) ? await Promise.all(body.map(one)) : await one(body)), { headers: { "content-type": "application/json" } });
   }
   if (url === `${CDP}/verify` || url === `${CDP}/settle`) {
     const queue = url.endsWith("/verify") ? verifyReplies : settleReplies;
@@ -298,6 +301,79 @@ console.log("settlement_pending");
   r = await paidCall(makeEnv(), await signedPayload());
   meta = r.result?._meta?.["x402/payment-response"];
   assert(meta?.success === false && rawTxSent === 0, "pending then unreachable -> settle_failed, no relayer (a tx is in flight)");
+}
+
+console.log("What a failed settlement says about the transfer");
+{
+  const env = makeEnv();
+  const no = (errorReason?: string, transaction = "") => ({ success: false, errorReason, transaction, network: "eip155:8453" });
+  const NODE = "settle_exact_node_failure";
+  for (const [status, body, maybeSent, nonceSpent, txHash] of [
+    [400, no("insufficient_funds"), false, false, null],
+    [200, no("insufficient_funds"), false, false, null],
+    [500, no("insufficient_funds"), false, false, null],
+    [200, no("invalid_exact_evm_payload_signature"), false, false, null],
+    [500, no("settle_exact_failed_onchain"), false, false, null],
+    [403, no("kyt_risk_detected"), false, false, null],
+    [400, no("invalid_exact_evm_payload"), false, false, null],
+    [400, no("invalid_exact_evm_token_version_mismatch"), false, false, null],
+    [400, no("invalid_exact_evm_eip3009_not_supported"), false, false, null],
+    [400, no("invalid_exact_evm_failed_to_check_nonce"), true, false, null],
+    [400, no("invalid_exact_evm_failed_to_execute_transfer"), true, false, null],
+    [400, no("settle_exact_failed_onchain_unconfirmed"), true, false, null], // not in the list as such
+    [400, no("invalid_exact_evm_verification_failed"), true, false, null],
+    [400, no("invalid_payload"), true, false, null],
+    [500, no("unknown_error"), true, false, null],
+    [400, no("a_code_of_next_year"), true, false, null],
+    [200, no(), true, false, null],
+    [400, no(), false, false, null],
+    [408, {}, true, undefined, null],
+    [409, {}, true, undefined, null],
+    [500, { errorReason: NODE, transaction: TX }, true, undefined, TX],
+    [400, { errorReason: NODE, transaction: TX }, true, undefined, TX],
+    [400, no(NODE), true, false, null],
+    [400, no("invalid_exact_evm_failed_to_get_receipt"), true, false, null],
+    [400, no("settle_exact_evm_transaction_confirmation_timed_out"), true, false, null],
+    [400, no("settlement_pending"), true, false, null], // it must carry a hash, and does not
+    [400, no("invalid_exact_evm_nonce_already_used"), true, true, null], // by whoever: the chain tells
+    [400, no("invalid_exact_evm_payload_authorization_nonce_used"), false, true, null],
+    [400, no("settle_exact_failed_onchain", TX), false, false, TX],
+    [401, { errorType: "unauthorized" }, false, undefined, null],
+    [429, { errorType: "rate_limit_exceeded" }, false, undefined, null],
+    [502, "<html>", true, undefined, null],
+    [200, {}, true, undefined, null],
+  ] as const) {
+    reset();
+    settleReplies = [{ status, body }];
+    const r = await cdpSettle(env as never, {} as never);
+    const facts = r.kind === "settled" ? null : r.facts;
+    assert(facts?.maybeSent === maybeSent && facts.nonceSpent === nonceSpent && facts.txHash === txHash, `HTTP ${status} ${JSON.stringify(body).slice(0, 90)}: ${maybeSent ? "may have sent it" : "did not send it"}${nonceSpent ? ", nonce spent" : ""}${txHash ? ", with its hash" : ""} ${facts?.maybeSent === maybeSent ? "" : JSON.stringify(r)}`);
+  }
+}
+
+{
+  // The one that was pending can still land, whatever became of the second.
+  reset();
+  const OTHER = "0x" + "0d".repeat(32);
+  const said = (errorReason: string, transaction: string) => ({ status: 400, body: { success: false, errorReason, transaction, network: "eip155:8453" } });
+  settleReplies = [said("settlement_pending", TX), said("settle_exact_failed_onchain", OTHER)];
+  const r = await cdpSettle(makeEnv() as never, {} as never);
+  assert(r.kind === "failed" && r.facts.txHash === TX, "pending, then another transaction failed: the pending one is the one to look at", JSON.stringify(r));
+}
+
+console.log("CDP gives the transaction of another payment");
+{
+  reset();
+  const env = makeEnv();
+  const settled = { status: 200, body: { success: true, transaction: TX, network: "eip155:8453" } };
+  verifyReplies = [VALID, VALID];
+  settleReplies = [settled, settled];
+  await paidCall(env, await signedPayload());
+  const r = await paidCall(env, await signedPayload());
+  const meta = r.result?._meta?.["x402/payment-response"];
+  const said = String(r.result?.content?.[0]?.text);
+  assert(r.result?.isError && meta?.result_withheld === true && !/"a"/.test(said), "result withheld: one transaction does not pay twice", said.slice(0, 200));
+  assert(!/not charged/.test(said) && /Before paying again/.test(said) && meta?.errorReason === "settlement_unconfirmed" && meta.transaction === "", "but CDP did say it was paid: in doubt, not \"not charged\", and not with someone else's hash", JSON.stringify(meta));
 }
 
 console.log("CDP verify rejects");

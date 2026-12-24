@@ -357,7 +357,8 @@ export function buildOpenApi(env: Env): Record<string, unknown> {
           },
           "400": { description: "Body is not a JSON object." },
           "402": {
-            description: "Payment required: x402 v2 PaymentRequired in the PAYMENT-REQUIRED header and the body.",
+            description:
+              "Payment required: x402 v2 PaymentRequired in the PAYMENT-REQUIRED header and the body. Or, with a PAYMENT-RESPONSE header instead, the payment could not be confirmed and the result is withheld: errorReason settlement_pending or settlement_unconfirmed means that it may still go through, so check it before paying again.",
             content: { "application/json": { schema: { type: "object" } } },
           },
           "422": { description: "The arguments could not be priced or the tool failed; nothing was charged." },

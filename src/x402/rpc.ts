@@ -11,7 +11,8 @@
  *
  * A broadcast is different: once an RPC has judged our transaction, asking
  * another could get a rejected one accepted and never mined. Only an RPC that
- * did not judge it (no answer, rate limit) passes it on, always the same
+ * did not judge it (no answer, rate limit, or an error of its own: it may have
+ * passed it on to the sequencer before failing) passes it on, always the same
  * signed bytes; and "already known" means it is out there, so it is a success. So
  * may "nonce too low" after an RPC that did not answer, or no answer from any:
  * the hash is returned too. If it never shows up on-chain, the callers
@@ -52,6 +53,9 @@ const OPTIONAL_METHODS = new Set(["eth_fillTransaction", "eth_maxPriorityFeePerG
 const KEEPS_PLACE_CODES = new Set([-32602, 35]);
 const ALREADY_KNOWN = /\balready known\b|\bknown transaction\b|already imported|already in (the )?mempool/i;
 const NONCE_TOO_LOW = /nonce too low/i;
+/** The RPC failed, whatever it did with the transaction: "internal error" (19 is dRPC's), or no answer from the sequencer. */
+const INTERNAL_ERROR_CODES = new Set([-32603, 19]);
+const SEQUENCER_SILENT = /timed? ?out|deadline exceeded|connection re(set|fused)|\bEOF\b/i;
 /** URL -> until when it goes last. Per isolate, best effort. */
 const coolingUntil = new Map<string, number>();
 
@@ -80,7 +84,8 @@ function batchedHttp(url: string, config: HttpTransportConfig): Transport {
   }) as Transport;
 }
 
-export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCount?: number } = {}): Transport {
+/** `first`: which RPC to start with, counting from BASE_RPC_URL and around, for a second opinion. */
+export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCount?: number; first?: number } = {}): Transport {
   // A batch must stay within its request: a Worker request cannot wait on
   // another request's fetch, it would hang. viem shared batches across the whole
   // isolate, keyed by URL, until 2.58 made them per http(). The fragment (never
@@ -91,7 +96,9 @@ export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCou
   if (!spare.length) return rpcHttp(env.BASE_RPC_URL + own, { retryCount: opts.retryCount });
 
   return ((args) => {
-    const rpcs = [env.BASE_RPC_URL, ...spare].map((url) => ({
+    const urls = [env.BASE_RPC_URL, ...spare];
+    const first = (opts.first ?? 0) % urls.length;
+    const rpcs = [...urls.slice(first), ...urls.slice(0, first)].map((url) => ({
       url,
       transport: rpcHttp(url + own, { retryCount: 0, timeout: TIMEOUT_MS })({ ...args, retryCount: 0 }),
     }));
@@ -109,7 +116,8 @@ export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCou
           const said = details || message;
           const noSuchMethod = NO_SUCH_METHOD_CODES.has(code as number);
           const limited = LIMITED_CODES.has(code as number) || LIMITED_TEXT.test(said);
-          const judged = typeof code === "number" && !noSuchMethod && !limited;
+          const itsOwnFault = method === BROADCAST && (INTERNAL_ERROR_CODES.has(code as number) || SEQUENCER_SILENT.test(said));
+          const judged = typeof code === "number" && !noSuchMethod && !limited && !itsOwnFault;
           // Answers, not failures: another RPC must not be asked.
           if (method === BROADCAST && judged) {
             if (ALREADY_KNOWN.test(said) || (unanswered && NONCE_TOO_LOW.test(said))) return keccak256(rpcParams![0] as Hex);
@@ -118,7 +126,7 @@ export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCou
           if (judged && ExecutionRevertedError.nodeMessage.test(message)) throw err;
           if (noSuchMethod && OPTIONAL_METHODS.has(method)) throw err;
 
-          unanswered ||= typeof code !== "number" && !limited;
+          unanswered ||= !judged && !limited && !noSuchMethod;
           if (!noSuchMethod && !KEEPS_PLACE_CODES.has(code as number)) coolingUntil.set(rpc.url, Date.now() + COOLDOWN_MS);
           failure = err;
         }

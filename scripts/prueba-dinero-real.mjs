@@ -23,7 +23,9 @@
  * llavero): este guion no la busca, no la lee y no la imprime.
  *
  * Tras un depósito busca el pago en Base por su cuenta: si el servidor no lo
- * confirma, el compañero no enseña ni la transacción ni el nonce.
+ * confirma, el compañero no enseña ni la transacción ni el nonce. Si el servidor
+ * dice que lo ha rechazado antes de cobrar, solo se da por bueno cuando Base y
+ * el saldo lo confirman, y no deja repetir hasta que caduca lo firmado.
  *
  * Para otra versión del compañero: cambia PAQUETE, y la versión de CONSULTA con
  * su SHASUM (`npm view toolsnap@X.Y.Z dist.shasum`). Cada prueba se niega a
@@ -87,6 +89,7 @@ const PRUEBA = llamada
     };
 
 const usdc = (micro) => `${(Number(micro) / 1e6).toFixed(6).replace(".", ",")} USDC`;
+const hora = (f) => new Date(f).toLocaleTimeString("es-ES");
 const igual = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 /** Un hash tiene 64 cifras hexadecimales; una firma o los datos de una transacción, más: no se imprimen. */
 const limpio = (s) => String(s).replace(/(0x)?[0-9a-fA-F]{65,}/g, "[recortado]");
@@ -239,9 +242,10 @@ async function main() {
   if (rara) throw new Parar(`No conozco la opción ${rara}. No se ha pagado nada.`);
   if (llamada && otro) throw new Parar("--llamada y --otro-deposito son pruebas distintas: elige una. No se ha pagado nada.");
   if (!/^0x[0-9a-fA-F]{40}$/.test(cartera)) throw new Parar("Falta la dirección pública de la cartera (0x y 40 cifras). Nunca la clave.");
-  if (!ensayo && existsSync(REGISTRO) && JSON.parse(readFileSync(REGISTRO, "utf8"))[INTENTADO]) {
-    throw new Parar(`Esta prueba ya firmó un pago. No pago dos veces. El resultado está en ${REGISTRO}`);
-  }
+  const previo = !ensayo && existsSync(REGISTRO) ? JSON.parse(readFileSync(REGISTRO, "utf8")) : {};
+  if (previo[INTENTADO]) throw new Parar(`Esta prueba ya firmó un pago. No pago dos veces. El resultado está en ${REGISTRO}`);
+  if (Date.now() < Date.parse(previo.no_antes)) throw new Parar(`Lo que se firmó en el intento anterior vale hasta las ${hora(previo.no_antes)}. Vuelve a lanzarlo después. Ahora no se ha pagado nada.`);
+  if (previo.no_antes) registro.intento_anterior = { fecha: previo.fecha, parada: previo.parada, ...previo.deposito };
 
   di("\n1. Antes de pagar (solo lectura)");
   const aviso = await post(MCP, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: PRUEBA.tool, arguments: PRUEBA.args } });
@@ -309,6 +313,9 @@ async function main() {
       throw new Parar("Fin del ensayo: el servidor pide el depósito y no se ha firmado nada.");
     }
     const abonado = !dep.fallo && dep.pago?.success === true;
+    // El servidor lo ha rechazado antes de cobrar. Solo habla de este intento: abajo se contrasta con Base y con el saldo.
+    const sinCobrar = dep.fallo && !dep.caido && dep.texto.includes("Nothing ran and nothing was charged on this attempt.");
+    const caduca = pedido + segundos * 1000 + CADUCA_MIN * 60_000;
     di(`     ${abonado ? `transacción: ${dep.pago.transaction}` : dep.texto}`);
     di(`     ha tardado ${segundos.toFixed(1).replace(".", ",")} s en contestar`);
     if (abonado) {
@@ -323,18 +330,29 @@ async function main() {
     registro.guardar = s ? [`transacción ${s.transaccion}`, `nonce ${s.nonce}`] : [...new Set(`${dep.pago?.transaction} ${dep.texto}`.match(/0x[0-9a-fA-F]{64}\b/g) ?? [])].map((x) => `${x} (lo ha dado el servidor)`);
     if (s) {
       di(`     transacción: ${s.transaccion}\n     nonce: ${s.nonce}`);
-      comprueba(s.confirmada, `confirmada en el bloque ${s.bloque}, a las ${new Date(s.hora).toLocaleTimeString("es-ES")} (recibo leído en ${s.leido_en})`);
+      comprueba(s.confirmada, `confirmada en el bloque ${s.bloque}, a las ${hora(s.hora)} (recibo leído en ${s.leido_en})`);
       comprueba(igual(s.enviada_por, RELAYER), `la ha enviado ${s.enviada_por}, ${igual(s.enviada_por, RELAYER) ? "" : "que no es "}nuestro relayer`);
       comprueba(salidas.length === 1 && s.importe === String(DEPOSITO) && igual(s.hacia, VAULT), `${salidas.length === 1 ? "una sola salida" : `${salidas.length} salidas`} de la cartera: ${usdc(s.importe)} hacia ${s.hacia}, ${igual(s.hacia, VAULT) ? "" : "que no es "}el vault`);
       if (abonado) comprueba(igual(s.transaccion, dep.pago.transaction), "es la transacción que ha dado el servidor");
+    } else if (sinCobrar && salidas) {
+      comprueba(true, `no ha salido nada de la cartera en 30 s (leído en ${nodo})`);
     } else {
       comprueba(false, salidas ? `en 30 s no se ve ninguna salida de la cartera (leído en ${nodo})` : "no he podido leer los movimientos de la cartera");
-      if (!abonado) di(`     Lo firmado vale ${CADUCA_MIN} minutos: hasta las ${new Date(pedido + CADUCA_MIN * 60_000).toLocaleTimeString("es-ES")} todavía podría salir.`);
+      if (!abonado) di(`     Lo firmado vale ${CADUCA_MIN} minutos: hasta las ${hora(caduca)} todavía podría salir.`);
     }
 
     di("\n6. account_balance");
     const tras = await saldo();
     registro.deposito.saldo_despues = tras === null ? null : String(tras);
+    if (sinCobrar && salidas?.length === 0 && tras === antes && comprueba((await saldoEnBase()) === enBase, `la cartera sigue con ${usdc(enBase)} y el saldo en ToolSnap, en ${usdc(tras)}`)) {
+      if (!/(Retry|Try again) in a few minutes\. Nothing ran/.test(dep.texto)) {
+        registro.no_pagado = true;
+        throw new Parar(`No se ha pagado nada: el servidor ha rechazado el pago antes de cobrar.\nNo lo repitas y avisa a la sesión de Claude. El resultado queda en\n${REGISTRO}`);
+      }
+      registro[INTENTADO] = false;
+      registro.no_antes = new Date(caduca).toISOString();
+      throw new Parar(`No se ha pagado nada: al servidor le ha fallado algo pasajero antes de cobrar.\nPuedes volver a lanzar el mismo comando a partir de las ${hora(caduca)}, cuando ya no valga lo que se ha firmado.`);
+    }
     comprueba(tras === antes + DEPOSITO, `saldo en ToolSnap: ${tras === null ? "no lo ha dado" : usdc(tras)} (tiene que ser ${usdc(antes + DEPOSITO)})`);
     if (!abonado) throw new Parar(s && tras === antes + DEPOSITO ? "El servidor no ha llegado a confirmarlo, pero el depósito está cobrado y abonado." : "El servidor no ha confirmado el depósito.");
     if (otro) {
@@ -420,7 +438,7 @@ main()
   .catch((e) => {
     registro.parada = limpio(e.message);
     di(`\n${e instanceof Parar ? "" : "Error: "}${e.message}`);
-    if (registro[INTENTADO]) queHacer();
+    if (registro[INTENTADO] && !registro.no_pagado) queHacer();
     else if (!(e instanceof Parar)) di("No se ha pagado nada.");
     return ensayo && e.message.startsWith("Fin del ensayo") && registro.comprobaciones.every((k) => k.bien) ? 0 : 1;
   })

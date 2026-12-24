@@ -59,35 +59,73 @@ function checked(value: string, source: string, warn: (msg: string) => void): Ap
 // Wallet key (same sources as scripts/pay-proxy.mjs). Plain file and env
 // reads: no crypto here. macOS may ask the person before it gives the keychain
 // entry, for as long as they take, so that read never stops this process.
+//
+// The first source that holds something decides. If that is not a key, or its
+// file cannot be read, it says so and stops: the next source may be another
+// wallet, which nobody chose.
 // ---------------------------------------------------------------------------
 
-export async function resolveWalletKey(env: NodeJS.ProcessEnv, home = os.homedir()): Promise<string | null> {
+/** An entry that needs nobody's permission is given in far less than this. */
+const KEYCHAIN_AFTER_LEFT_MS = 1000;
+
+/**
+ * `left` is aborted when the client closes its input. If the keychain is being
+ * asked at that moment and does not answer at once, it is waiting for a person:
+ * the question is withdrawn and this rejects. One that comes later is asked as
+ * always: with `printf ... | toolsnap` the input is over before the payment, and
+ * whoever wrote it is still there.
+ */
+export async function resolveWalletKey(env: NodeJS.ProcessEnv, left?: AbortSignal, home = os.homedir()): Promise<string | null> {
   const fromEnv = env.TOOLSNAP_WALLET_KEY?.trim();
-  if (fromEnv) return normalizeWalletKey(fromEnv);
+  if (fromEnv) return normalizeWalletKey(fromEnv, "TOOLSNAP_WALLET_KEY");
+  const file = path.join(home, ".toolsnap", "wallet.key");
+  let fromFile = "";
   try {
-    const fromFile = readFileSync(path.join(home, ".toolsnap", "wallet.key"), "utf8").trim();
-    if (fromFile) return normalizeWalletKey(fromFile);
-  } catch {
+    fromFile = readFileSync(file, "utf8").trim();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw new Error(`The wallet key in ${file} cannot be read (${code}); no wallet is used.`);
     /* not there: try the keychain */
   }
+  if (fromFile) return normalizeWalletKey(fromFile, file);
   if (process.platform === "darwin" && env.TOOLSNAP_NO_KEYCHAIN !== "1") {
-    try {
-      const asking = run("security", ["find-generic-password", "-s", "toolsnap-agent-wallet", "-a", "default", "-w"], { encoding: "utf8" });
-      // If the companion ends first (its client left), nobody is asked any more.
-      const stop = () => void asking.child.kill();
-      process.once("exit", stop);
-      const { stdout } = await asking.finally(() => process.off("exit", stop));
-      const out = stdout.trim();
-      if (out) return normalizeWalletKey(out);
-    } catch {
-      /* not in the keychain */
-    }
+    const fromKeychain = await askKeychain(left);
+    if (fromKeychain) return normalizeWalletKey(fromKeychain, "the macOS keychain (toolsnap-agent-wallet)");
   }
   return null;
 }
 
-function normalizeWalletKey(k: string): string {
+/** The keychain entry, or "" if there is none or the person says no. */
+async function askKeychain(left?: AbortSignal): Promise<string> {
+  const asking = run("security", ["find-generic-password", "-s", "toolsnap-agent-wallet", "-a", "default", "-w"], { encoding: "utf8" });
+  let withdrawn = false;
+  // If the companion exits first (a signal that kills it runs none of this), nobody is asked any more.
+  const stop = () => void asking.child.kill();
+  let timer: NodeJS.Timeout | undefined;
+  const onLeft = () => {
+    timer = setTimeout(() => {
+      withdrawn = true;
+      stop();
+    }, KEYCHAIN_AFTER_LEFT_MS);
+  };
+  process.once("exit", stop);
+  left?.addEventListener("abort", onLeft, { once: true });
+  let out = "";
+  try {
+    out = (await asking).stdout.trim();
+  } catch {
+    /* not in the keychain */
+  } finally {
+    process.off("exit", stop);
+    left?.removeEventListener("abort", onLeft);
+    clearTimeout(timer);
+  }
+  if (withdrawn) throw new Error("The client left while the keychain was asking for the wallet key: it is not asked any more, and nothing is paid.");
+  return out;
+}
+
+function normalizeWalletKey(k: string, source: string): string {
   const clean = k.startsWith("0x") ? k : `0x${k}`;
-  if (!/^0x[0-9a-fA-F]{64}$/.test(clean)) throw new Error("The wallet key is not a 32-byte 0x hex string.");
+  if (!/^0x[0-9a-fA-F]{64}$/.test(clean)) throw new Error(`The wallet key in ${source} is not a 32-byte 0x hex string; no wallet is used.`);
   return clean;
 }

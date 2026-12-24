@@ -205,6 +205,8 @@ export function createServer(opts: ServerOptions) {
 
   /** Calls still without an answer, so that notifications/cancelled can reach them. */
   const calls = new Map<unknown, { abort: AbortController; at: number }>();
+  /** The same, whatever their ids: a client may repeat one. */
+  const unanswered = new Set<AbortController>();
 
   async function callLocal(name: string, args: Record<string, unknown>, signal?: AbortSignal, receivedAt?: number): Promise<unknown> {
     const tool = byName.get(name);
@@ -462,8 +464,15 @@ export function createServer(opts: ServerOptions) {
         return queue;
       }
       const call = msg.method === "tools/call" && msg.id !== undefined ? { abort: new AbortController(), at: performance.now() } : null;
-      if (call) calls.set(msg.id, call);
-      const answered = () => void (call && calls.get(msg.id) === call && calls.delete(msg.id));
+      if (call) {
+        calls.set(msg.id, call);
+        unanswered.add(call.abort);
+      }
+      const answered = () => {
+        if (!call) return;
+        unanswered.delete(call.abort);
+        if (calls.get(msg.id) === call) calls.delete(msg.id);
+      };
       if (isLocalCall(msg)) {
         queue = exclusive(() => handle(msg)).catch(logErr).finally(answered);
         return queue;
@@ -474,7 +483,17 @@ export function createServer(opts: ServerOptions) {
       inflight.add(p);
       return p;
     },
-    idle: async () => {
+    /** Nobody reads the answers any more: as if the client had cancelled every call. */
+    cancelAll(): void {
+      for (const abort of unanswered) abort.abort();
+    },
+    /**
+     * The client closed its input: settles when every call has ended. They run
+     * to their end (`printf ... | toolsnap` depends on it), except those that
+     * wait for a person to give the wallet's key (Payer.inputClosed).
+     */
+    end: async () => {
+      opts.payer?.inputClosed();
       while (inflight.size) await Promise.all([...inflight]);
       await queue;
       await lock;

@@ -164,7 +164,7 @@ async function main(): Promise<void> {
       allowedPayTo,
       prepaid: process.env.TOOLSNAP_PREPAID === "1",
       autoDepositMicro,
-      walletKey: () => resolveWalletKey(process.env),
+      walletKey: (left) => resolveWalletKey(process.env, left),
       walletModule: path.join(path.dirname(fileURLToPath(import.meta.url)), "wallet.mjs"),
       listPrices: async () => parsePriceList(await r.callTool("pricing", {})),
       enforcesMaxCharge: (maxAgeMs) => r.enforcesMaxCharge(maxAgeMs),
@@ -180,8 +180,29 @@ async function main(): Promise<void> {
 
   const server = createServer({ send: (l) => process.stdout.write(l + "\n"), roots: args.roots, outDir: args.outDir, allowHidden: args.allowHidden, offline: args.offline, remote, payer });
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  rl.on("line", (line) => void server.receive(line));
-  rl.on("close", () => void server.idle().then(() => process.exit(0)));
+  // An answer that cannot be written: the client is gone. The calls not sent yet are cancelled, so nothing more is
+  // paid, what is under way runs to its end, and the companion ends.
+  let lost = false;
+  const lose = (err: Error) => {
+    if (lost) return;
+    lost = true;
+    warn(`an answer could not be written (${err.message}): the calls not sent yet are cancelled`);
+    server.cancelAll();
+    rl.close();
+  };
+  process.stdout.on("error", lose);
+  process.stderr.on("error", () => {}); // a log that nobody reads stops nothing
+  rl.on("line", (line) => {
+    if (!lost) void server.receive(line);
+  });
+  rl.on("close", async () => {
+    await server.end();
+    // Not before the last answer is out: a long one, which may have been paid, does not fit in a pipe at once.
+    process.stdout.write("", (err) => {
+      if (err) lose(err);
+      process.exit(lost ? 1 : 0);
+    });
+  });
 }
 
 // The same file is the entry of pdf_ocr's worker thread (ocr/worker.ts): there, no server.

@@ -71,6 +71,9 @@ const env = {
   X402_PAY_TO_ADDRESS: process.env.X402_PAY_TO_ADDRESS ?? MOCK_ADDRESS,
   RELAYER_PRIVATE_KEY: process.env.RELAYER_PRIVATE_KEY ?? MOCK_KEY,
   R2_PUBLIC_URL: "http://localhost",
+  // Same as production, so inspectors see and count the AI tools too. Without
+  // funds they answer with the payment notice before any provider is called.
+  AI_TOOLS_ENABLED: process.env.AI_TOOLS_ENABLED ?? "true",
   X402_NONCES: new MemoryKV(),
   PREPAID_DB: emptyDb,
   // One local client, so the per-IP free-fetch limit never needs to bite.

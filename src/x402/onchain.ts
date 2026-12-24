@@ -187,12 +187,15 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
     args: { authorizer: from, nonce },
   }) as Hex[];
   const canceledSig = (encodeEventTopics({ abi: [AUTHORIZATION_CANCELED_EVENT], eventName: "AuthorizationCanceled" }) as Hex[])[0];
-  const client = createPublicClient({ chain: base, transport: baseTransport(env, { retryCount: 0 }) });
+  // Every read of an attempt starts with the RPC of its turn, so that one that is
+  // behind does not hide in all of them what another already shows.
+  const clientFor = (turn: number) => createPublicClient({ chain: base, transport: baseTransport(env, { retryCount: 0, first: turn }) });
+  let client = clientFor(0);
   // The settler has just answered: what it did is in the blocks up to here.
   const askedAt = BigInt(Math.floor(Date.now() / 1000));
-  /** The nonce, the payer's balance and the block they were read at, starting with the RPC of that turn. */
-  const readState = (turn: number) =>
-    createPublicClient({ chain: base, transport: baseTransport(env, { retryCount: 0, first: turn }) }).multicall({
+  /** The nonce, the payer's balance and the block they were read at. */
+  const readState = () =>
+    client.multicall({
       allowFailure: false,
       contracts: [
         { address: USDC_ADDRESS, abi: USDC_STATE_ABI, functionName: "authorizationState", args: [from, nonce] },
@@ -229,10 +232,12 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
   // Same for the nonce: once spent it stays spent, so it is not asked again. An
   // RPC that is behind would say "not used", and that reads as "not charged".
   let spent = req.nonceSpent === true;
+  let newest = 0n; // the highest block the state was read at
   let latest: bigint | null = null;
   let last: PaidCheck = { status: "unresolved", reason: "not checked" };
   for (const [turn, delay] of pollDelaysMs.entries()) {
     await sleep(delay);
+    client = clientFor(turn);
     try {
       // 1. The transaction we know of, if any.
       const tx = req.txHash ? await getTx(req.txHash) : null;
@@ -246,14 +251,17 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
 
       // 2. Is the nonce spent at all?
       if (!spent) {
-        const [used, balance, block, time] = await readState(turn);
+        const [used, balance, block, time] = await readState();
         spent = used;
         if (!used) {
           const unused = `${revertedIn === null ? "" : `transaction ${req.txHash} reverted, `}authorization not used on-chain`;
           // If ours reverted, whatever beat it is in the same block or before.
           // Not that same block: an RPC may serve it while it is being filled.
           const lateEnough = revertedIn === null ? time > askedAt + BLOCK_CLOCK_MARGIN_S : block > revertedIn;
-          const refused = balance < want.value ? "the payer's USDC balance does not cover it" : time >= want.validBefore ? "it has expired" : null;
+          // An older block than one already read says nothing new.
+          const outdated = block < newest;
+          if (!outdated) newest = block;
+          const refused = outdated ? null : balance < want.value ? "the payer's USDC balance does not cover it" : time >= want.validBefore ? "it has expired" : null;
           if (req.txHash && !notOurs && revertedIn === null) last = { status: "pending", reason: `transaction ${req.txHash} not mined yet` };
           else if (!lateEnough) last = { status: "unresolved", reason: `${unused} as of block ${block}, too early to tell` };
           else if (!req.maybeSent && !notOurs) return { status: "unpaid", reason: unused };

@@ -250,17 +250,18 @@ export type CdpSettleResult =
 const NONCE_SPENT_CODE = /nonce_(already_)?used/;
 /**
  * The reasons in CDP's OpenAPI (x402SettleErrorReason, read 2026-12-24) that
- * rule the transfer out for `exact` on EVM: turned down before sending, or sent
- * and reverted. The rest do not, by name (settle_exact_node_failure), because
- * its error reference says the payment may have landed
- * (invalid_exact_evm_verification_failed) or because they are catch-alls
- * (invalid_payload, unknown_error).
+ * rule the transfer out for `exact` on EVM: turned down for what it says, or
+ * sent and reverted. Not the rest: CDP could not read the chain or get an answer
+ * (settle_exact_node_failure, invalid_exact_evm_failed_to_check_nonce), its error
+ * reference says that the payment may have landed
+ * (invalid_exact_evm_verification_failed), or it is a catch-all (invalid_payload).
  */
 const RULED_OUT_CODE = new RegExp(
   "^(insufficient_funds|amount_too_low|self_send_not_allowed|kyt_risk_detected|request_blocked_by_location" +
     "|preflight_validation_failed|unsupported_payload_type|settle_exact_failed_onchain" +
     "|invalid_(amount|scheme|network|x402_version|payment_requirements|bazaar_extension)" +
-    "|invalid_exact_evm_(payload_\\w+|signature\\w*|insufficient_(balance|funds)|transaction_simulation_failed))$"
+    "|invalid_exact_evm_(payload\\w*|signature\\w*|\\w+_mismatch|insufficient_(balance|funds)|transaction_simulation_failed" +
+    "|scheme|unsupported_scheme|authorization_value|required_amount|missing_eip712_domain|eip3009_not_supported|failed_to_parse_signature))$"
 );
 
 /**
@@ -274,7 +275,7 @@ function mayHaveSent(status: number | null, errorReason?: unknown): boolean {
 
 export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettleResult> {
   let r = await postCdp(env, "settle", req);
-  /** The last transaction CDP gave: the answer after a "pending" may not repeat it. */
+  /** The first transaction CDP gave: the answer after a "pending" may leave it out, or be about another. */
   let sentTx: string | null = null;
   for (let attempt = 0; ; attempt++) {
     // The first answer said pending: a tx is in flight, so what follows is not
@@ -284,7 +285,7 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
       return { kind: noVerdict, reason: r.reason, facts: { maybeSent: mayHaveSent(r.status), txHash: sentTx } };
     }
     const d = r.data;
-    if (typeof d.transaction === "string" && /^0x[0-9a-f]{64}$/i.test(d.transaction)) sentTx = d.transaction;
+    if (typeof d.transaction === "string" && /^0x[0-9a-f]{64}$/i.test(d.transaction)) sentTx ??= d.transaction;
     if (d.success === true && typeof d.transaction === "string" && d.transaction) {
       return { kind: "settled", txHash: d.transaction, pending: false, bazaar: bazaarStatus(r) };
     }

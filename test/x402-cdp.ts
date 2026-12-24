@@ -314,6 +314,13 @@ console.log("What a failed settlement says about the transfer");
     [500, no("insufficient_funds"), false, false, null],
     [200, no("invalid_exact_evm_payload_signature"), false, false, null],
     [500, no("settle_exact_failed_onchain"), false, false, null],
+    [403, no("kyt_risk_detected"), false, false, null],
+    [400, no("invalid_exact_evm_payload"), false, false, null],
+    [400, no("invalid_exact_evm_token_version_mismatch"), false, false, null],
+    [400, no("invalid_exact_evm_eip3009_not_supported"), false, false, null],
+    [400, no("invalid_exact_evm_failed_to_check_nonce"), true, false, null],
+    [400, no("invalid_exact_evm_failed_to_execute_transfer"), true, false, null],
+    [400, no("settle_exact_failed_onchain_unconfirmed"), true, false, null], // not in the list as such
     [400, no("invalid_exact_evm_verification_failed"), true, false, null],
     [400, no("invalid_payload"), true, false, null],
     [500, no("unknown_error"), true, false, null],
@@ -342,6 +349,16 @@ console.log("What a failed settlement says about the transfer");
     const facts = r.kind === "settled" ? null : r.facts;
     assert(facts?.maybeSent === maybeSent && facts.nonceSpent === nonceSpent && facts.txHash === txHash, `HTTP ${status} ${JSON.stringify(body).slice(0, 90)}: ${maybeSent ? "may have sent it" : "did not send it"}${nonceSpent ? ", nonce spent" : ""}${txHash ? ", with its hash" : ""} ${facts?.maybeSent === maybeSent ? "" : JSON.stringify(r)}`);
   }
+}
+
+{
+  // The one that was pending can still land, whatever became of the second.
+  reset();
+  const OTHER = "0x" + "0d".repeat(32);
+  const said = (errorReason: string, transaction: string) => ({ status: 400, body: { success: false, errorReason, transaction, network: "eip155:8453" } });
+  settleReplies = [said("settlement_pending", TX), said("settle_exact_failed_onchain", OTHER)];
+  const r = await cdpSettle(makeEnv() as never, {} as never);
+  assert(r.kind === "failed" && r.facts.txHash === TX, "pending, then another transaction failed: the pending one is the one to look at", JSON.stringify(r));
 }
 
 console.log("CDP gives the transaction of another payment");

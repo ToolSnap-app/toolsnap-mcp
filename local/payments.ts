@@ -22,9 +22,10 @@
 //   Until something is signed or sent it counts nothing. What was signed stays
 //   counted, and a request already sent is never cut: it may be charged anyway.
 
+import { setImmediate as loopTurn } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { MAX_CHARGE_META_KEY } from "../src/x402/max-charge.js";
-import { Cancelled, NotDelivered, type RpcResponse } from "./remote.js";
+import { Cancelled, NotDelivered, type Remote, type RpcResponse } from "./remote.js";
 import type { Wallet } from "./wallet.js";
 import { PAY_MAX_VALID_SECONDS, rejectAccept, type AcceptLike } from "./x402-fixed.js";
 
@@ -162,6 +163,10 @@ const counts = (c: Sent, micro: bigint) => (micro > c.deposit ? micro - c.deposi
 
 const refusal = (text: string): RpcResponse => ({ result: { content: [{ type: "text", text }], isError: true } });
 
+/** A raw account_deposit call: not sent once `signal` is aborted; `onSent` runs when it leaves this machine. */
+type DepositCall = (payment: unknown, signal?: AbortSignal, onSent?: () => void) => Promise<RpcResponse | null>;
+export const depositVia = (remote: Remote): DepositCall => (payment, signal, onSent) => remote.callTool("account_deposit", {}, { "x402/payment": payment }, onSent, signal);
+
 export class Payer {
   private wallet: Promise<Wallet | null> | null = null;
   private prices: Promise<PriceList | null> | null = null;
@@ -178,8 +183,8 @@ export class Payer {
 
   constructor(private cfg: PaymentConfig) {}
 
-  /** Set by the server: a raw account_deposit call, not sent once `signal` is aborted. */
-  depositCall: (payment: unknown, signal?: AbortSignal) => Promise<RpcResponse | null> = async () => null;
+  /** Set by whoever creates the payer: depositVia its server. */
+  depositCall: DepositCall = async () => null;
 
   /** Null when a charge of `price` fits both caps; otherwise the reason, with how to raise the cap. */
   private overCap(price: bigint, tool: string, why: "known" | "unknown" | "dynamic" = "known"): string | null {
@@ -236,7 +241,13 @@ export class Payer {
         }
         if (!key) return null;
         const mod = (await import(pathToFileURL(this.cfg.walletModule).href)) as typeof import("./wallet.js");
-        return mod.createWallet(key);
+        const wallet = await mod.createWallet(key);
+        // Reading the key (the keychain may stop to ask the person) and loading the module block this process.
+        // What the client sent meanwhile, a cancellation say, waits unread: it is read here, before anything is
+        // signed. One turn of the event loop may already be past its input, so there are two.
+        await loopTurn();
+        await loopTurn();
+        return wallet;
       })();
     }
     return this.wallet;
@@ -458,18 +469,20 @@ export class Payer {
       }
     }
     if (!w || !payment) return resp;
-    if (signal?.aborted) {
-      // Signed and never sent: it stays counted like all that is signed, but nobody can credit it, so the next call may deposit.
-      this.autoDeposit = "none";
-      this.spentMicro -= extra;
-      return resp;
-    }
     this.cfg.log(`prepaid balance empty: depositing ${microToUsdc(amount)} USDC (non-refundable)`);
     let dep: RpcResponse | null = null;
     let failure = "";
+    let left = false;
     try {
-      dep = await this.depositCall(payment, signal);
+      dep = await this.depositCall(payment, signal, () => void (left = true));
     } catch (err) {
+      if (err instanceof Cancelled && !left) {
+        // Signed and never sent: it stays counted like all that is signed, but nobody can credit it, so the next call may deposit.
+        this.autoDeposit = "none";
+        this.spentMicro -= extra;
+        this.cfg.log("the call was cancelled: the deposit was not sent");
+        return resp;
+      }
       failure = err instanceof Error ? err.message : String(err);
     }
     if (!dep || dep.error || dep.result?.isError) {

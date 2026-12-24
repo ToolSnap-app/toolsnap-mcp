@@ -41,7 +41,7 @@ export class NotDelivered extends Error {}
 /** The client cancelled the call before it was sent, or before it was sent again to a server that had lost the session. */
 export class Cancelled extends NotDelivered {
   constructor() {
-    super("The call was cancelled before it was sent.");
+    super("The call was cancelled.");
   }
 }
 
@@ -241,7 +241,9 @@ export class Remote {
    * call sent that was cancelled meanwhile.
    */
   private async openFor(params: unknown, signal?: AbortSignal): Promise<void> {
-    await this.handshake();
+    await this.handshake().catch((err) => {
+      throw signal?.aborted ? new Cancelled() : err;
+    });
     if (signal?.aborted) throw new Cancelled();
     const meta = (params as { _meta?: Record<string, unknown> } | undefined)?._meta;
     if (meta && MAX_CHARGE_META_KEY in meta && !this.maxCharge) {

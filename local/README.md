@@ -144,10 +144,12 @@ Limits, with the API key and with the wallet alike:
   the server then turns it down. So does an automatic deposit; of the call it
   was made for, only what it costs above the deposit counts on top.
 - If the client cancels a call (`notifications/cancelled`, which clients also
-  send when they give up on one), the companion signs and sends nothing more
-  for it, and what was not signed or sent yet counts nothing. What was already
-  signed stays counted, and a call already sent runs to its end: the server
-  may charge it, although the client no longer gets its answer.
+  send when they give up on one), the companion signs nothing more for it, and
+  does not send it, or send it again. If nothing was signed or sent for it, it
+  counts nothing. What was already signed stays counted, except a prepaid
+  authorization that the server answered without charging it. A call already
+  sent runs to its end: the server may charge it, although the client no
+  longer gets its answer.
 - With an API key, each call also carries the most the server may charge for
   it (`_meta["toolsnap/max-charge"]`): exactly what the call reserved, so 0
   for a tool the list does not price. The server refuses a call that costs

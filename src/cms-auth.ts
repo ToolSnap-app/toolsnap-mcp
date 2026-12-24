@@ -33,24 +33,31 @@ const STATE_COOKIE = "cms_oauth_state";
 const STATE_TTL_SECONDS = 600;
 
 /**
- * The exact popup↔tab handshake Decap CMS 3.x expects (contract captured
- * byte-for-byte from the old worker, which Decap demonstrably understood):
- * the popup announces "authorizing:github" to its opener, waits for the CMS
- * tab to answer, and only then posts the final result to the answerer's
- * origin.
+ * The popup↔tab handshake Decap CMS 3.x expects: the popup announces
+ * "authorizing:github" to its opener, waits for the CMS tab to answer, and
+ * only then posts the final result. The CMS lives on this same origin, so both
+ * messages are addressed to it by name, and only an answer from the tab that
+ * opened the popup, on that origin, counts.
  */
-function handshakePage(result: "success" | "error", payload: Record<string, string>, humanText: string): string {
+function handshakePage(
+  origin: string,
+  result: "success" | "error",
+  payload: Record<string, string>,
+  humanText: string
+): string {
   const message = `authorization:github:${result}:${JSON.stringify(payload)}`;
   return `<!doctype html>
 <html><body>
 <script>
 (function() {
+  var cms = ${JSON.stringify(origin)};
   function receiveMessage(e) {
+    if (e.origin !== cms || e.source !== window.opener) return;
     window.removeEventListener("message", receiveMessage, false);
-    window.opener.postMessage(${JSON.stringify(message)}, e.origin);
+    window.opener.postMessage(${JSON.stringify(message)}, cms);
   }
   window.addEventListener("message", receiveMessage, false);
-  window.opener.postMessage("authorizing:github", "*");
+  window.opener.postMessage("authorizing:github", cms);
 })();
 </script>
 ${humanText}
@@ -64,9 +71,9 @@ function htmlResponse(body: string, extraHeaders: Record<string, string> = {}): 
   });
 }
 
-function errorPage(message: string, extraHeaders: Record<string, string> = {}): Response {
+function errorPage(origin: string, message: string, extraHeaders: Record<string, string> = {}): Response {
   return htmlResponse(
-    handshakePage("error", { message }, `Authorization failed: ${message}`),
+    handshakePage(origin, "error", { message }, `Authorization failed: ${message}`),
     extraHeaders
   );
 }
@@ -113,19 +120,19 @@ export function handleCmsAuthStart(request: Request, env: CmsAuthEnv): Response 
 /** GET /admin/callback — validate state, swap the code for a token, hand it to the CMS tab. */
 export async function handleCmsAuthCallback(request: Request, env: CmsAuthEnv): Promise<Response> {
   const clear = { "Set-Cookie": CLEAR_STATE_COOKIE };
+  const url = new URL(request.url);
 
   if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
-    return errorPage("CMS OAuth is not configured on the server.", clear);
+    return errorPage(url.origin, "CMS OAuth is not configured on the server.", clear);
   }
 
-  const url = new URL(request.url);
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
   const expectedState = readCookie(request, STATE_COOKIE);
 
-  if (!code) return errorPage("Missing code from GitHub.", clear);
+  if (!code) return errorPage(url.origin, "Missing code from GitHub.", clear);
   if (!state || !expectedState || state !== expectedState) {
-    return errorPage("Invalid OAuth state.", clear);
+    return errorPage(url.origin, "Invalid OAuth state.", clear);
   }
 
   let tokenData: { access_token?: string; error_description?: string; error?: string };
@@ -142,17 +149,19 @@ export async function handleCmsAuthCallback(request: Request, env: CmsAuthEnv): 
     tokenData = await tokenResponse.json();
   } catch (err) {
     return errorPage(
+      url.origin,
       `Token exchange failed: ${err instanceof Error ? err.message : String(err)}`,
       clear
     );
   }
 
   if (!tokenData.access_token) {
-    return errorPage(tokenData.error_description ?? tokenData.error ?? "GitHub returned no token.", clear);
+    return errorPage(url.origin, tokenData.error_description ?? tokenData.error ?? "GitHub returned no token.", clear);
   }
 
   return htmlResponse(
     handshakePage(
+      url.origin,
       "success",
       { token: tokenData.access_token, provider: "github" },
       "Authorized. Finishing sign-in…"

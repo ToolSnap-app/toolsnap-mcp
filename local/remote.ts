@@ -38,6 +38,13 @@ class SessionLost extends Error {}
  */
 export class NotDelivered extends Error {}
 
+/** The client cancelled the call before it was sent, or before it was sent again to a server that had lost the session. */
+export class Cancelled extends NotDelivered {
+  constructor() {
+    super("The call was cancelled.");
+  }
+}
+
 /** Failures of fetch from before a connection exists, so before any byte of the body is sent. */
 const NO_CONNECTION = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
 function neverConnected(err: unknown): boolean {
@@ -189,16 +196,19 @@ export class Remote {
     return parsed;
   }
 
-  /** One request in the session. If the server forgot the session, it is opened again once and the request repeated. */
-  async request(method: string, params?: unknown, timeoutMs?: number, onSent?: () => void): Promise<RpcResponse> {
-    await this.openFor(params);
+  /**
+   * One request in the session. If the server forgot the session, it is opened again once and the request repeated.
+   * `signal` is looked at right before each of the two is sent, never after: a request on its way is not cut.
+   */
+  async request(method: string, params?: unknown, timeoutMs?: number, onSent?: () => void, signal?: AbortSignal): Promise<RpcResponse> {
+    await this.openFor(params, signal);
     try {
       return await this.raw(method, params, timeoutMs, onSent);
     } catch (err) {
       if (!(err instanceof SessionLost)) throw err;
       this.sessionId = null;
       this.init = null;
-      await this.openFor(params);
+      await this.openFor(params, signal);
       try {
         return await this.raw(method, params, timeoutMs, onSent);
       } catch (again) {
@@ -227,10 +237,14 @@ export class Remote {
    * Opens the session for a request. Between the moment a call was given its
    * maximum and now, the session may have been opened again (by this call or
    * by another at the same time) with another version of the server: a call
-   * that carries a maximum is not sent to one that would ignore it.
+   * that carries a maximum is not sent to one that would ignore it. Nor is a
+   * call sent that was cancelled meanwhile.
    */
-  private async openFor(params: unknown): Promise<void> {
-    await this.handshake();
+  private async openFor(params: unknown, signal?: AbortSignal): Promise<void> {
+    await this.handshake().catch((err) => {
+      throw signal?.aborted ? new Cancelled() : err;
+    });
+    if (signal?.aborted) throw new Cancelled();
     const meta = (params as { _meta?: Record<string, unknown> } | undefined)?._meta;
     if (meta && MAX_CHARGE_META_KEY in meta && !this.maxCharge) {
       throw new NotDelivered("ToolSnap's server changed during this call and no longer says that it enforces a maximum charge. The call was not run; try it again.");
@@ -307,9 +321,9 @@ export class Remote {
     return this.toolsCache;
   }
 
-  /** `onSent` runs each time the call's body is handed to fetch (retries included). */
-  callTool(name: string, args: Record<string, unknown>, meta?: Record<string, unknown>, onSent?: () => void): Promise<RpcResponse> {
-    return this.request("tools/call", { name, arguments: args, ...(meta ? { _meta: meta } : {}) }, undefined, onSent);
+  /** `onSent` runs each time the call's body is handed to fetch (retries included). Once `signal` is aborted, it is not handed again. */
+  callTool(name: string, args: Record<string, unknown>, meta?: Record<string, unknown>, onSent?: () => void, signal?: AbortSignal): Promise<RpcResponse> {
+    return this.request("tools/call", { name, arguments: args, ...(meta ? { _meta: meta } : {}) }, undefined, onSent, signal);
   }
 }
 

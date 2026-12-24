@@ -1,0 +1,498 @@
+// notifications/cancelled while a paid call is under way (finding R4 of the
+// review of PR #191): until something is signed or sent, a cancelled call
+// signs nothing, sends nothing and leaves the limits as they were. What was
+// signed stays counted, and a call already sent with its payment runs to its
+// end. No network and no money: a fake server, and a fake wallet or a
+// throwaway key. Each wait is a gate that the test opens, so nothing depends
+// on timing, except in [9], where the moments are random on purpose.
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { check, done, here, initialized, onlineEnv, startClient, tmpDir } from "./_support.js";
+import { ACCEPT, basics, rpcResult, startFake, TEST_PAY_TO, type FakeAnswer } from "./_remote.js";
+import { MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY } from "../../src/x402/max-charge.js";
+import { depositVia, microToUsdc, Payer, usdcToMicro, type PriceList } from "../payments.js";
+import { Remote } from "../remote.js";
+import { createServer } from "../server.js";
+
+// A gate nobody reaches would hang the test: it fails instead.
+setTimeout(() => (console.error("FAIL: stuck at a gate"), process.exit(1)), 60_000).unref();
+const dir = await tmpDir();
+const PRICE = 10_000n; // paid_tool, ACCEPT.amount
+const DEPOSIT = 500_000n;
+
+/** A point where the companion waits: the test sees it arrive, and lets it go on. */
+function gate() {
+  let open!: () => void;
+  let arrive!: () => void;
+  const opened = new Promise<void>((r) => (open = r));
+  const arrived = new Promise<void>((r) => (arrive = r));
+  return { open, arrived, wait: () => (arrive(), opened) };
+}
+type Gate = ReturnType<typeof gate>;
+
+/** What the fake wallet did, and where it waits. */
+interface WalletLog {
+  opened: number;
+  signed: { kind: "payment" | "spend"; amount: bigint }[];
+  onOpen?: () => unknown;
+  onSign?: (kind: string) => unknown;
+}
+const walletModule = path.join(dir, "fake-wallet.mjs");
+await writeFile(
+  walletModule,
+  `export const createWallet = async (id) => {
+    const log = globalThis.__wallets.get(id);
+    log.opened++;
+    await log.onOpen?.();
+    const sign = async (kind, amount) => {
+      log.signed.push({ kind, amount });
+      await log.onSign?.(kind);
+    };
+    return {
+      address: "0xfake",
+      signPayment: async ({ amount }) => (await sign("payment", amount), { payload: { authorization: { value: String(amount) } } }),
+      signSpend: async (tool, max) => (await sign("spend", max), { authorization: { maxAmount: String(max) } }),
+    };
+  };`,
+);
+const wallets: Map<string, WalletLog> = ((globalThis as any).__wallets = new Map());
+
+type Rail = "x402" | "prepaid" | "API key";
+/** The step of a call, as the server sees it. */
+type Step = "initialize" | "bare" | "paid" | "deposit";
+const toolOf = (b: any): string | undefined => (b.params?.name === "use_tool" ? b.params.arguments.name : b.params?.name);
+const stepOf = (b: any): Step => {
+  if (b.method === "initialize") return "initialize";
+  const meta = b.params?._meta ?? {};
+  if (toolOf(b) === "account_deposit" && meta["x402/payment"]) return "deposit";
+  return meta["x402/payment"] || meta["x402/prepaid-spend"] || meta[MAX_CHARGE_META_KEY] !== undefined ? "paid" : "bare";
+};
+
+/** A server and a companion on one rail. `balance` is the prepaid one, `price` what paid_tool costs. */
+async function setup(rail: Rail, o: { balance?: bigint; session?: string; deposit?: bigint; price?: bigint } = {}) {
+  const price = o.price ?? PRICE;
+  const st = { balance: o.balance ?? 10_000_000n, charged: 0n, ran: 0, deposits: 0, steps: [] as Step[], lost: 0, down: false };
+  /** Holds the answer to the next request of that step. */
+  const hold = new Map<Step, Gate>();
+  const ask = (b: any, url: string, amount: bigint): FakeAnswer =>
+    rpcResult(b.id, { isError: true, content: [{ type: "text", text: "Payment required" }], structuredContent: { x402Version: 2, resource: { url }, accepts: [{ ...ACCEPT, amount: String(amount) }] } });
+  const fake = await startFake(async (b): Promise<FakeAnswer> => {
+    if (b?.id === undefined) return {};
+    const step = stepOf(b);
+    st.steps.push(step);
+    const g = hold.get(step);
+    hold.delete(step);
+    await g?.wait();
+    if (b.method === "initialize") {
+      if (st.down) return { status: 500, body: "down" };
+      return { json: { jsonrpc: "2.0", id: b.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {}, experimental: { [MAX_CHARGE_META_KEY]: MAX_CHARGE_CAPABILITY } }, serverInfo: { name: "fake", version: "1" } } }, headers: { "Mcp-Session-Id": "s1" } };
+    }
+    const base = basics(b);
+    if (base) return base;
+    if (st.lost > 0) {
+      st.lost--;
+      return { status: 404, body: "session not found" };
+    }
+    if (step === "deposit") {
+      st.deposits++;
+      st.balance += DEPOSIT;
+      return rpcResult(b.id, { content: [{ type: "text", text: "deposited" }], _meta: { "x402/payment-response": { success: true } } });
+    }
+    if (toolOf(b) === "free_tool") return rpcResult(b.id, { content: [{ type: "text", text: "ran" }] });
+    if (step === "bare") return toolOf(b) === "account_deposit" ? ask(b, "mcp://tool/account_deposit", DEPOSIT) : ask(b, "mcp://tool/paid_tool", price);
+    if (rail === "prepaid") {
+      if (st.balance < price) return ask(b, "mcp://tool/account_deposit", DEPOSIT);
+      st.balance -= price;
+    }
+    st.ran++;
+    st.charged += price;
+    return rpcResult(b.id, { content: [{ type: "text", text: "ran" }], _meta: { "x402/payment-response": { success: true, charged_usdc: microToUsdc(price), max_charge_micro_usdc: b.params._meta[MAX_CHARGE_META_KEY] } } });
+  });
+
+  const id = `w${wallets.size}`;
+  const wallet: WalletLog = { opened: 0, signed: [] };
+  wallets.set(id, wallet);
+  const prices: { gate?: Gate; fails?: boolean } = {};
+  /** Calls whose cancellation was handled, and how many of their requests were handed to fetch after that. */
+  const cancelled = new Set<number>();
+  let late = 0;
+  const watched: typeof fetch = (url, init) => {
+    const { name, arguments: a } = JSON.parse(String(init!.body)).params ?? {};
+    if (cancelled.has(name === "use_tool" ? a.args.n : a?.n)) late++;
+    return fetch(url, init);
+  };
+  const remote = new Remote({ url: fake.url, version: "test", fetch: watched, ...(rail === "API key" ? { apiKey: "sk_test_" + "Z".repeat(43) } : {}) });
+  const payer = new Payer({
+    maxPriceMicro: price > 100_000n ? price : 100_000n,
+    maxSessionMicro: usdcToMicro(o.session ?? "2.00"),
+    apiKey: rail === "API key",
+    walletEnabled: rail !== "API key",
+    allowedPayTo: [TEST_PAY_TO],
+    prepaid: rail === "prepaid",
+    autoDepositMicro: o.deposit ?? 0n,
+    walletKey: () => id,
+    walletModule,
+    listPrices: async (): Promise<PriceList> => {
+      await prices.gate?.wait();
+      if (prices.fails) throw new Error("down");
+      return { paid: new Map([["paid_tool", price]]), free: new Set() };
+    },
+    enforcesMaxCharge: (maxAgeMs) => remote.enforcesMaxCharge(maxAgeMs),
+    log: () => {},
+  });
+  payer.depositCall = depositVia(remote);
+  const out: any[] = [];
+  const server = createServer({ send: (l) => out.push(JSON.parse(l)), offline: false, remote, payer, roots: [dir] });
+  const say = (m: object) => server.receive(JSON.stringify({ jsonrpc: "2.0", ...m }));
+  let n = 0;
+  return {
+    st,
+    hold,
+    wallet,
+    prices,
+    payer,
+    late: () => late,
+    close: fake.close,
+    /** Requests that carried a payment, an authorization or a maximum. */
+    paid: () => st.steps.filter((s) => s === "paid").length,
+    start(tool = "paid_tool") {
+      const callId = ++n;
+      const inner = tool.replace("use_tool:", "");
+      const params = inner === tool ? { name: tool, arguments: { n: callId } } : { name: "use_tool", arguments: { name: inner, args: { n: callId } } };
+      const ended = say({ id: callId, method: "tools/call", params });
+      return {
+        ended,
+        cancel() {
+          const read = say({ method: "notifications/cancelled", params: { requestId: callId, reason: "timeout" } });
+          cancelled.add(callId);
+          return read;
+        },
+        answer: () => out.find((m) => m.id === callId),
+      };
+    },
+    /** Runs a call to its end; true if the tool ran. */
+    async run(tool = "paid_tool") {
+      const c = this.start(tool);
+      await c.ended;
+      return c.answer()?.result?.content?.[0]?.text === "ran";
+    },
+    /** Starts a call, cancels it when it reaches the gate, and lets it go on. */
+    async cancelAt(g: Gate, tool = "paid_tool") {
+      const c = this.start(tool);
+      await g.arrived;
+      await c.cancel();
+      g.open();
+      await c.ended;
+      return c;
+    },
+  };
+}
+const at = (s: Awaited<ReturnType<typeof setup>>, step: Step) => {
+  const g = gate();
+  s.hold.set(step, g);
+  return g;
+};
+
+console.log("\n[1] cancelled while the server's answer that asks for payment is on its way");
+{
+  const s = await setup("x402");
+  const c = await s.cancelAt(at(s, "bare"));
+  check(s.paid() === 0 && s.st.charged === 0n, `the payment is not sent (${s.paid()} sent, ${s.st.charged} charged)`);
+  check(s.wallet.signed.length === 0 && s.wallet.opened === 0, "nothing is signed, and the wallet is not even opened");
+  check(s.payer.spentMicro === 0n && !c.answer(), `nothing is counted (${s.payer.spentMicro}), and the client gets no answer`);
+  check((await s.run()) && s.payer.spentMicro === PRICE && s.wallet.signed.length === 1, "the next call is paid and counted as always");
+  await s.close();
+}
+
+console.log("\n[2] cancelled while the price list, or what the server announces, is read");
+for (const rail of ["prepaid", "API key"] as const) {
+  for (const fails of [false, true]) {
+    const s = await setup(rail);
+    s.prices.gate = gate();
+    s.prices.fails = fails;
+    const c = await s.cancelAt(s.prices.gate);
+    const what = `${rail}, a price list that ${fails ? "fails" : "is slow"}`;
+    check(s.paid() === 0 && s.st.steps.every((x) => x === "initialize") && s.st.charged === 0n, `${what}: the call is not sent (${s.paid()} sent, ${s.st.charged} charged)`);
+    check(s.wallet.signed.length === 0 && s.wallet.opened === 0 && s.payer.spentMicro === 0n && !c.answer(), `${what}: nothing signed, nothing counted (${s.payer.spentMicro})`);
+    s.prices.fails = false;
+    check((await s.run()) && s.payer.spentMicro === PRICE, `${what}: the next call runs`);
+    await s.close();
+  }
+}
+{
+  const s = await setup("API key");
+  await s.cancelAt(at(s, "initialize"), "video_generate");
+  check(s.paid() === 0 && s.payer.spentMicro === 0n, `a tool priced by its arguments, during the handshake: not sent (${s.paid()} sent, ${s.payer.spentMicro} counted)`);
+  await s.close();
+}
+{
+  // Two calls wait for the same list: cancelling one leaves the other alone.
+  const s = await setup("prepaid");
+  const g = (s.prices.gate = gate());
+  const kept = s.start();
+  const c = await s.cancelAt(g);
+  await kept.ended;
+  check(kept.answer()?.result?.content[0].text === "ran" && !c.answer() && s.st.ran === 1 && s.payer.spentMicro === PRICE, `two at once, one cancelled: the other runs (${s.st.ran} ran, ${s.payer.spentMicro} counted)`);
+  await s.close();
+}
+
+console.log("\n[3] cancelled while the wallet opens");
+for (const rail of ["x402", "prepaid"] as const) {
+  const s = await setup(rail);
+  const g = gate();
+  s.wallet.onOpen = g.wait;
+  await s.cancelAt(g);
+  check(s.wallet.signed.length === 0 && s.paid() === 0 && s.payer.spentMicro === 0n, `${rail}: nothing signed (${s.wallet.signed.length}), sent (${s.paid()}) or counted (${s.payer.spentMicro})`);
+  check((await s.run()) && s.payer.spentMicro === PRICE, `${rail}: the next call runs`);
+  await s.close();
+}
+for (const rail of ["x402", "prepaid"] as const) {
+  // The keychain stops the whole process to ask for permission, so the cancellation waits unread in stdin.
+  const fake = await startFake((b): FakeAnswer => {
+    if (b?.params?.name === "paid_tool") return rpcResult(b.id, { isError: true, content: [], structuredContent: { x402Version: 2, resource: { url: "mcp://tool/paid_tool" }, accepts: [ACCEPT] } });
+    return basics(b) ?? {};
+  });
+  const allowed = path.join(dir, `allowed-${rail}`);
+  const c = startClient([fake.url, rail, allowed, dir], { nodeArgs: ["--import", "tsx"], script: path.join(here, "cancel-child.ts") });
+  await initialized(c); // request 1
+  const asked = new Promise<void>((r) => c.child.stderr.on("data", (d) => String(d).includes("ASKING") && r()));
+  void c.tool("paid_tool", {}).catch(() => {}); // request 2
+  await asked;
+  await new Promise((r) => c.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } }) + "\n", r));
+  await writeFile(allowed, "");
+  await c.close();
+  const spent = /SPENT (\d+)/.exec(c.stderr.join(""))?.[1];
+  const signed = fake.calls().filter((x) => x.meta).length;
+  check(signed === 0 && spent === "0", `${rail}, while the keychain asks the person and the process is stopped: not paid (${signed} sent signed, ${spent} counted)`);
+  await fake.close();
+}
+
+console.log("\n[4] cancelled while it signs: not sent, and what was signed stays counted");
+for (const rail of ["x402", "prepaid"] as const) {
+  const s = await setup(rail);
+  const g = gate();
+  s.wallet.onSign = g.wait;
+  await s.cancelAt(g);
+  check(s.wallet.signed.length === 1 && s.paid() === 0 && s.st.charged === 0n && s.payer.spentMicro === PRICE, `${rail}: signed (${s.wallet.signed.length}), not sent (${s.paid()}), ${s.payer.spentMicro} counted`);
+  await s.close();
+}
+
+console.log("\n[5] the automatic deposit");
+{
+  const s = await setup("prepaid", { balance: 0n, deposit: DEPOSIT });
+  await s.cancelAt(at(s, "paid"));
+  const deposits = () => s.wallet.signed.filter((x) => x.kind === "payment").length;
+  check(deposits() === 0 && s.st.deposits === 0 && s.payer.spentMicro === 0n, `cancelled before the answer that asks for it: not made (${deposits()} signed, ${s.payer.spentMicro} counted)`);
+  check((await s.run()) && s.st.deposits === 1 && s.payer.spentMicro === DEPOSIT, `the next call makes it (${s.payer.spentMicro} counted)`);
+  await s.close();
+}
+{
+  // Asked for by name, nothing is signed before the deposit itself, so the wallet opens for it.
+  const s = await setup("prepaid", { balance: 0n, deposit: DEPOSIT });
+  const g = gate();
+  s.wallet.onOpen = g.wait;
+  await s.cancelAt(g, "account_deposit");
+  check(s.wallet.signed.length === 0 && s.st.deposits === 0 && s.payer.spentMicro === 0n, `cancelled while the wallet opens for it: not signed (${s.wallet.signed.length}), ${s.payer.spentMicro} counted`);
+  check((await s.run()) && s.st.deposits === 1, "the next call makes it");
+  await s.close();
+}
+{
+  const s = await setup("prepaid", { balance: 0n, deposit: DEPOSIT });
+  const g = gate();
+  s.wallet.onSign = (kind) => (kind === "payment" ? g.wait() : undefined);
+  await s.cancelAt(g);
+  check(s.st.deposits === 0 && s.payer.spentMicro === DEPOSIT, `cancelled while it is signed: not sent (${s.st.deposits}), and ${s.payer.spentMicro} counted`);
+  s.wallet.onSign = undefined;
+  check((await s.run()) && s.st.deposits === 1 && s.payer.spentMicro === 2n * DEPOSIT, `one that never left does not block the next call's (${s.st.deposits} made, ${s.payer.spentMicro} counted)`);
+  await s.close();
+}
+{
+  const s = await setup("prepaid", { balance: 0n, deposit: DEPOSIT });
+  const c = await s.cancelAt(at(s, "deposit"));
+  check(s.st.deposits === 1 && s.st.ran === 0 && s.payer.spentMicro === DEPOSIT && !c.answer(), `cancelled with the deposit already sent: it ends and counts (${s.payer.spentMicro}), and the call is not sent after it (${s.st.ran} ran)`);
+  check(s.wallet.signed.filter((x) => x.kind === "spend").length === 1, "nor signed again");
+  check((await s.run()) && s.st.deposits === 1 && s.payer.spentMicro === DEPOSIT + PRICE, "the next call uses that balance, with no other deposit");
+  await s.close();
+}
+{
+  // Signed, it waits for a session that another call lost and is opening again.
+  const s = await setup("prepaid", { balance: 0n, deposit: DEPOSIT });
+  await s.run("free_tool"); // the session is open
+  const signing = gate();
+  s.wallet.onSign = (kind) => (kind === "payment" ? signing.wait() : undefined);
+  const c = s.start();
+  await signing.arrived;
+  s.st.lost = 1;
+  const reopening = at(s, "initialize");
+  const other = s.start("free_tool");
+  await reopening.arrived;
+  signing.open();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); // the deposit is waiting for the session too
+  await c.cancel();
+  reopening.open();
+  await Promise.all([c.ended, other.ended]);
+  check(s.st.deposits === 0 && s.payer.spentMicro === DEPOSIT, `cancelled while it waits for the session: not sent (${s.st.deposits}), ${s.payer.spentMicro} counted`);
+  s.wallet.onSign = undefined;
+  check((await s.run()) && s.st.deposits === 1, "as it never left, the next call makes its own");
+  await s.close();
+}
+for (const [when, sent] of [["while the deposit is signed", 0], ["with the deposit already sent", 1]] as const) {
+  // A call that costs more than the deposit holds both: only the deposit was signed, so only it stays.
+  const s = await setup("prepaid", { balance: 400_000n, deposit: DEPOSIT, price: 800_000n });
+  const g = sent ? at(s, "deposit") : gate();
+  if (!sent) s.wallet.onSign = (kind) => (kind === "payment" ? g.wait() : undefined);
+  await s.cancelAt(g);
+  check(s.st.deposits === sent && s.st.ran === 0 && s.payer.spentMicro === DEPOSIT, `a call of 0.8 cancelled ${when}: ${s.payer.spentMicro} counted`);
+  await s.close();
+}
+{
+  // Handed to the server once, which had lost the session: it is not sent again, and as it left this machine no other is made.
+  const s = await setup("prepaid", { balance: 0n, deposit: DEPOSIT });
+  const g = at(s, "deposit");
+  const c = s.start();
+  await g.arrived;
+  s.st.lost = 1;
+  await c.cancel();
+  g.open();
+  await c.ended;
+  const again = await s.run();
+  check(s.st.steps.filter((x) => x === "deposit").length === 1 && s.st.deposits === 0 && !again && s.payer.spentMicro === DEPOSIT, `cancelled when the session is lost: sent once, not again, ${s.payer.spentMicro} counted, and no second deposit`);
+  await s.close();
+}
+
+console.log("\n[6] already sent with its payment: it runs to its end and counts");
+for (const rail of ["x402", "prepaid", "API key"] as const) {
+  const s = await setup(rail);
+  const c = await s.cancelAt(at(s, "paid"));
+  check(s.st.ran === 1 && s.paid() === 1 && s.payer.spentMicro === PRICE && !c.answer(), `${rail}: sent once, ${s.st.charged} charged, ${s.payer.spentMicro} counted, no answer`);
+  await s.close();
+}
+
+console.log("\n[7] the session with the server: opened late, or lost");
+for (const rail of ["x402", "prepaid"] as const) {
+  // The call is ready (signed, on the prepaid rail) and waits for the handshake.
+  const s = await setup(rail);
+  await s.cancelAt(at(s, "initialize"));
+  const signed = BigInt(s.wallet.signed.length) * PRICE;
+  check(s.st.steps.join() === "initialize" && s.payer.spentMicro === signed, `${rail}, cancelled during the handshake: not sent (${s.st.steps.join()}), ${s.payer.spentMicro} counted of ${signed} signed`);
+  await s.close();
+}
+{
+  const s = await setup("x402");
+  await s.cancelAt(at(s, "initialize"), "use_tool:paid_tool");
+  check(s.st.steps.join() === "initialize" && s.late() === 0, `through use_tool, cancelled during the handshake: not sent (${s.st.steps.join()})`);
+  const g = at(s, "bare");
+  await s.cancelAt(g, "use_tool:paid_tool");
+  check(s.paid() === 0 && s.wallet.signed.length === 0, "through use_tool, cancelled when it is asked to pay: not paid");
+  await s.close();
+}
+{
+  const s = await setup("prepaid");
+  s.st.down = true;
+  await s.cancelAt(at(s, "initialize"));
+  check(s.paid() === 0 && s.wallet.signed.length === 1 && s.payer.spentMicro === PRICE, `prepaid, cancelled during a handshake that then fails: ${s.payer.spentMicro} counted of ${PRICE} signed`);
+  await s.close();
+}
+for (const rail of ["x402", "prepaid", "API key"] as const) {
+  const s = await setup(rail);
+  await s.run(); // the session is open
+  const before = { paid: s.paid(), counted: s.payer.spentMicro, signed: s.wallet.signed.length };
+  const g = gate();
+  s.hold.set("paid", g);
+  const c = s.start();
+  await g.arrived;
+  s.st.lost = 1; // the server forgot the session: this call did not run, and would be sent again
+  await c.cancel();
+  g.open();
+  await c.ended;
+  const signed = BigInt(s.wallet.signed.length - before.signed) * PRICE;
+  check(s.paid() === before.paid + 1 && s.st.ran === 1 && s.payer.spentMicro === before.counted + signed, `${rail}, cancelled when the session is lost: not sent again (${s.paid() - before.paid} sent), ${s.payer.spentMicro - before.counted} counted of ${signed} signed`);
+  await s.close();
+}
+
+console.log("\n[8] the session limit");
+for (const rail of ["x402", "prepaid"] as const) {
+  const s = await setup(rail, { session: "0.03" });
+  for (let i = 0; i < 5; i++) {
+    if (rail === "x402") await s.cancelAt(at(s, "bare"));
+    else {
+      // Right after it starts, so while it waits for the price list (read once, so there is no gate to hold).
+      const c = s.start();
+      void c.cancel();
+      await c.ended;
+    }
+  }
+  const got = [await s.run(), await s.run(), await s.run(), await s.run()];
+  check(got.join() === "true,true,true,false" && s.payer.spentMicro === 30_000n, `${rail}: five cancelled calls take no room: three of 0.01 fit in 0.03 (${got.join()}, ${s.payer.spentMicro} counted)`);
+  await s.close();
+
+  const f = await setup(rail, { session: "0.03" });
+  const g = gate();
+  f.wallet.onSign = g.wait;
+  await f.cancelAt(g);
+  const after = [await f.run(), await f.run(), await f.run()];
+  check(after.join() === "true,true,false" && f.st.charged === 20_000n, `${rail}: one cancelled once signed takes its room: two fit after it (${after.join()})`);
+  await f.close();
+}
+
+console.log("\n[9] many calls at once, cancelled at any moment");
+{
+  let seed = 191;
+  const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648) >> 16) % n;
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  let bad = "";
+  let cancelled = 0;
+  let ran = 0;
+  for (let i = 0; i < 30 && !bad; i++) {
+    const rail = (["x402", "prepaid"] as const)[i % 2];
+    const s = await setup(rail, { session: "0.20" });
+    s.wallet.onOpen = () => pause(rnd(6));
+    s.wallet.onSign = () => pause(rnd(3));
+    await Promise.all(
+      Array.from({ length: 24 }, async () => {
+        await pause(rnd(10));
+        const c = s.start();
+        if (rnd(2)) {
+          await pause(rnd(8));
+          cancelled++;
+          void c.cancel();
+        }
+        await c.ended;
+      }),
+    );
+    ran += s.st.ran;
+    // Every signature counts, sent or not, and nothing else does.
+    const signed = s.wallet.signed.reduce((a, x) => a + x.amount, 0n);
+    if (s.late() || s.payer.spentMicro !== signed || s.st.charged > signed || signed > 200_000n) bad = `${rail}, round ${i}: ${s.late()} sent after their cancellation, ${s.payer.spentMicro} counted, ${signed} signed, ${s.st.charged} charged`;
+    await s.close();
+  }
+  check(!bad && cancelled > 200 && ran > 100, bad || `30 sessions of 24 calls, ${cancelled} cancelled and ${ran} run: nothing is sent for a cancelled one, and what is counted is what was signed, never over the limit`);
+}
+console.log("\n[10] the built companion, over stdio");
+{
+  // With an API key, as an MCP client does it: the price list is slow and the client gives up.
+  const g = gate();
+  const seen: string[] = [];
+  const fake = await startFake(async (b): Promise<FakeAnswer> => {
+    const base = basics(b);
+    if (base) return base;
+    seen.push(b.params.name);
+    if (b.params.name === "pricing") {
+      await g.wait();
+      return rpcResult(b.id, { content: [{ type: "text", text: JSON.stringify({ tools: [{ name: "paid_tool", tier: "paid", prepaid_price_usdc: 0.01 }] }) }] });
+    }
+    return rpcResult(b.id, { content: [{ type: "text", text: "ran" }] });
+  });
+  const c = startClient(["--root", dir], { env: onlineEnv(dir, { TOOLSNAP_REMOTE: fake.url, TOOLSNAP_API_KEY: "sk_test_" + "Z".repeat(43) }) });
+  await initialized(c); // request 1
+  void c.tool("paid_tool", {}).catch(() => {}); // request 2
+  await g.arrived;
+  c.notify("notifications/cancelled", { requestId: 2, reason: "timeout" });
+  await c.call("ping"); // the notification has been read
+  g.open();
+  const next = await c.tool("fetch_extract", { url: "https://example.com" });
+  check(!next.isError && seen.join() === "pricing,fetch_extract" && !c.stdout.some((l) => JSON.parse(l).id === 2), `the paid call is never sent nor answered, and the next one is (${seen.join()})`);
+  await c.close();
+  await fake.close();
+}
+done();

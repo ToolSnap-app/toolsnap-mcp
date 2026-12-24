@@ -362,6 +362,10 @@ export function buildOpenApi(env: Env): Record<string, unknown> {
             content: { "application/json": { schema: { type: "object" } } },
           },
           "422": { description: "The arguments could not be priced or the tool failed; nothing was charged." },
+          "503": {
+            description:
+              "The payment could not be processed right now (a temporary problem on our side). Nothing ran and nothing was charged on this attempt. Retry in a few minutes.",
+          },
         },
       },
     };

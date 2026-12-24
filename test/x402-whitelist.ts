@@ -228,6 +228,12 @@ console.log("W4. The replay guard is unavailable: fail closed");
   dataFetches = 0;
   const r = await call(outage.env, await signed());
   assert(!ran(r) && dataFetches === 0 && /unavailable/.test(text(r)), "D1 down: nothing runs", text(r).slice(0, 160));
+  const door = await handleX402HttpTool(
+    new Request(`https://mcp.toolsnap.app/x402/tools/${TOOL}`, { method: "POST", headers: { "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(await signed())).toString("base64"), "content-type": "application/json" }, body: JSON.stringify(QUERY_ARGS) }),
+    outage.env,
+    ctx
+  );
+  assert(door.status === 503 && dataFetches === 0, "and the HTTP door answers 503", `${door.status}`);
 
   const noTable = makeEnv(owner.address);
   noTable.d1.sqlite.exec("DROP TABLE x402_call_nonces");

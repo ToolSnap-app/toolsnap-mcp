@@ -1732,6 +1732,29 @@ console.log("N4. What the settler said counts, and an RPC that is behind cannot 
   chain.txs.delete("0x" + "ee".repeat(32));
 }
 
+console.log("H3. An authorization sent again: check the first payment before paying again");
+{
+  const asksToCheck = (said: string) =>
+    /nothing was charged on this attempt\. If you already sent this same authorization before, check whether that payment went through before paying again\. A new payment needs a new nonce\./.test(said) && !/Sign a new authorization/.test(said);
+  const reason = (r: Record<string, any>) => String(r.error?.message ?? r.result?.structuredContent?.error ?? text(r));
+  for (const what of ["call", "deposit"] as const) {
+    const price = what === "call" ? IMAGE_PRICE : 500_000n;
+    // It paid. Sent again from where KV does not show it yet, the chain says that the nonce is spent.
+    reset();
+    let h = makeHarness({ settler: what === "call" ? "cdp" : "relayer", kvGetAlwaysNull: true });
+    let p = await signedPayload(price);
+    const first = await pay(what, h, p);
+    const again = await pay(what, h, p);
+    assert(first.tx !== undefined && /already used or canceled on-chain/.test(reason(again.r)) && asksToCheck(reason(again.r)), `${what}, sent again after it paid: told to check that payment first`, reason(again.r));
+    // Two at once: the second finds it taken.
+    reset();
+    h = makeHarness({ settler: what === "call" ? "cdp" : "relayer", kvGetAlwaysNull: true });
+    p = await signedPayload(price);
+    const taken = (await Promise.all([pay(what, h, p), pay(what, h, p)])).map((o) => reason(o.r)).filter((s) => /already in use/.test(s));
+    assert(taken.length === 1 && asksToCheck(taken[0]), `${what}, sent twice at once: the one refused is told to check the other's payment first`, JSON.stringify(taken));
+  }
+}
+
 console.log("K. Wallets we neither charge nor serve");
 {
   type What = "call" | "deposit";
@@ -1875,7 +1898,9 @@ console.log("K. Wallets we neither charge nor serve");
     reset();
     const h = makeHarness();
     cdpReply = { op, status, body };
-    const paid = [await pay("call", h), await pay("call", h)];
+    // One wallet: CDP's screening pages again for another one (K2).
+    const wallet = privateKeyToAccount(generatePrivateKey());
+    const paid = [await pay("call", h, await signedPayload(IMAGE_PRICE, wallet)), await pay("call", h, await signedPayload(IMAGE_PRICE, wallet))];
     const seen = pages.filter((t) => !/primera llamada pagada/.test(t));
     assert(page ? seen.length === 1 && page.test(seen[0]) : seen.length === 0, `CDP ${op} ${status} (${label}): ${page ? "one page for two calls" : "nobody is paged"}`, JSON.stringify(seen));
     const refused = status === 403;
@@ -1886,18 +1911,46 @@ console.log("K. Wallets we neither charge nor serve");
 
 console.log("K2. CDP turns our own address down: every payer is refused, and we hear of it");
 {
+  const KYT_REPLY = { op: "verify", status: 403, body: { errorType: "kyt_risk_detected", errorMessage: "risk" } } as const;
+  const KEY = "alert:err:402v:cdp_screening: kyt_risk_detected";
+  const screened = () => pages.filter((t) => /cdp_screening/.test(t));
+  const ttls = (h: Harness) => [...h.kvTtl].filter(([k]) => k.startsWith(KEY)).map(([, ttl]) => ttl);
   reset();
   const h = makeHarness();
   // A client's own mistake, a moment before, does not hide it.
   const broke = await signedPayload(IMAGE_PRICE);
   chain.broke.add(broke.payload.authorization.from.toLowerCase());
   await pay("call", h, broke);
-  cdpReply = { op: "verify", status: 403, body: { errorType: "kyt_risk_detected", errorMessage: "risk" } };
-  for (let i = 0; i < 5; i++) await pay("call", h);
-  assert(falCalls === 0 && pages.length === 2 && /Insufficient USDC balance/.test(pages[0]) && /cdp_screening/.test(pages[1]), "five wallets refused: one page", JSON.stringify(pages));
-  assert(h.kvTtl.get("alert:err:402v:cdp_screening: kyt_risk_detected") === 86_400, "and no other for a day", JSON.stringify([...h.kvTtl]));
-  const payers = h.d1.sqlite.prepare("SELECT count(DISTINCT payer) AS n FROM analytics_events WHERE detail = 'cdp_screening: kyt_risk_detected'").get() as { n: number };
+  cdpReply = KYT_REPLY;
+  // One wallet, however it writes its address, is one wallet.
+  const account = privateKeyToAccount(generatePrivateKey());
+  await pay("call", h, await signedPayload(IMAGE_PRICE, account));
+  const lower = await signedPayload(IMAGE_PRICE, account);
+  lower.payload.authorization.from = lower.payload.authorization.from.toLowerCase();
+  await pay("call", h, lower);
+  assert(screened().length === 1 && /la cartera que paga o la nuestra de cobro/.test(screened()[0]), "one wallet refused twice: one page", JSON.stringify(pages));
+  await pay("call", h);
+  assert(screened().length === 2 && /segunda cartera distinta.*probablemente es la nuestra/s.test(screened()[1]), "a second wallet refused: one more page, saying that it is probably our address", JSON.stringify(pages));
+  for (let i = 0; i < 3; i++) await pay("call", h);
+  assert(falCalls === 0 && pages.length === 3 && /Insufficient USDC balance/.test(pages[0]), "five wallets refused: two pages", JSON.stringify(pages));
+  assert(ttls(h).length === 2 && ttls(h).every((ttl) => ttl === 86_400), "and no other for a day", JSON.stringify([...h.kvTtl]));
+  const payers = h.d1.sqlite.prepare("SELECT count(DISTINCT lower(payer)) AS n FROM analytics_events WHERE detail = 'cdp_screening: kyt_risk_detected'").get() as { n: number };
   assert(payers.n === 5, "the panel has the five wallets", `${payers.n}`);
+
+  // The first key has expired, the other has not: the next day pages twice again.
+  h.kv.delete(KEY);
+  pages.length = 0;
+  for (let i = 0; i < 3; i++) await pay("call", h);
+  assert(screened().length === 2 && /segunda cartera distinta/.test(screened()[1]), "the next day: two pages again", JSON.stringify(pages));
+
+  // KV fails: it pages all the same, and the call is answered as usual.
+  for (const [opts, label] of [[{ kvGetThrowsFor: KEY }, "KV cannot be read"], [{ kvWritesFail: true }, "KV cannot be written"]] as const) {
+    reset();
+    const h = makeHarness(opts);
+    cdpReply = KYT_REPLY;
+    const paid = [await pay("call", h), await pay("call", h)];
+    assert(screened().length >= 2 && paid.every(({ r }) => isPaymentRequired(r) && thisAttemptOnly(r)), `${label}: paged all the same, and the payer is answered as usual`, `${screened().length} pages; ${text(paid[1].r).slice(0, 200)}`);
+  }
 }
 
 console.log("N5. The HTTP door says how the payment ended");
@@ -1937,7 +1990,12 @@ console.log("N5. The HTTP door says how the payment ended");
   reset();
   chain.oracle = "reverts";
   d = await door(makeHarness({ settler: "relayer" }));
-  assert(d.status === 422 && d.payment === null && !d.challenge && /Retry in a few minutes/.test(d.error) && thisAttemptOnly(d), "nobody could check the wallet: try later, not charged", JSON.stringify(d));
+  assert(d.status === 503 && d.payment === null && !d.challenge && /Retry in a few minutes/.test(d.error) && thisAttemptOnly(d), "nobody could check the wallet: 503, try later, not charged", JSON.stringify(d));
+  reset();
+  const down = makeHarness();
+  down.d1.failWith = "D1_ERROR: D1 DB reached its daily read limit: SQLITE_ERROR (code 7500)";
+  d = await door(down);
+  assert(d.status === 503 && d.payment === null && !d.challenge && /database problem.*Retry in a few minutes/.test(d.error) && thisAttemptOnly(d), "D1 down: 503, try later, not charged", JSON.stringify(d));
   // The tool failed: nothing was settled, so there is no payment to report.
   reset();
   d = await door(makeHarness(), { ...QUERY_ARGS, url: BAD_DATA_URL });

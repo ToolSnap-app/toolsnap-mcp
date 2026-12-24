@@ -71,8 +71,10 @@ repository's workflow with npm provenance: `npm audit signatures` checks it.
 
 - **Online (the default).** `tools/list` has the local tools and the server's
   tools. It connects to `TOOLSNAP_REMOTE` (default `https://mcp.toolsnap.app/mcp`;
-  plain `http` only to `localhost`) as `toolsnap-local/<version>`. If the server
-  cannot be reached, the local tools still work.
+  plain `http` only to `localhost`) as `toolsnap-local/<version>`. That is only
+  an address: with an API key in it, the companion does not start and says
+  where the key goes (below). If the server cannot be reached, the local tools
+  still work.
 - **`--offline`.** Only the local tools. No network connection of any kind;
   a tool given a URL fails.
 
@@ -100,6 +102,8 @@ In this order:
    (you get a warning on stderr if the file is readable by other users; use
    `chmod 600`). It is sent only as `Authorization: Bearer` to the server, and
    never printed or logged: messages name where it came from, never the value.
+   Those are its only two places: an address with the key in it
+   (`https://mcp.toolsnap.app/mcp/sk_...`, for other clients) is refused here.
    Paid tools are charged to your balance; if the tool fails, the server
    refunds it (later, if its database is down at that moment).
 2. **x402 wallet, optional:** `TOOLSNAP_WALLET_KEY`, `~/.toolsnap/wallet.key`
@@ -182,9 +186,12 @@ Limits, with the API key and with the wallet alike:
   (and the session limit) allows them.
 
 ToolSnap's credential files are never read by the tools, with any option
-(`--allow-hidden` included): `~/.toolsnap/` and `~/.config/toolsnap/`. A
-`--root` or `--out-dir` that is one of those folders, or inside one, is
-refused at start; a folder the client shares there is refused too.
+(`--allow-hidden` included): `~/.toolsnap/` and `~/.config/toolsnap/`. They are
+recognised by what they are on the disk as well as by their path, so the same
+goes for another path to those folders, a hard link to one of the files, or the
+file that a link in them leads to. A `--root` or `--out-dir` that is one of
+those folders, or inside one, is refused at start; a folder the client shares
+there is refused too.
 
 ## What runs where, and what leaves your machine
 
@@ -265,6 +272,9 @@ What it does with a page:
 
 - **With `--root`:** only those folders. The folders the MCP client shares are ignored.
 - **Without `--root`:** only the folders the client shares (`roots`), except a folder that holds your home folder and anything one level or less below `/` or a drive root (`/Users`, `/private`, `C:\Users`). If the client shares none, or does not answer, every tool answers with an error that says to pass `--root`; if it shared folders and they were all refused, the error names each one and why. The working directory is never used on its own.
+- **`/proc`, `/sys` and `/dev` are never read or written**, with any option, not even with `--root /` (macOS and Linux): they hold processes and devices, not documents. On Linux this includes `/dev/shm`, and `proc` and `sysfs` mounted somewhere else (`/host/proc` in a container). As a `--root` or `--out-dir` they are refused at start; a search over a folder that contains them goes past them.
+- **A shared folder that is reached through a link:** your own links work as before (`~/work` to another disk, `/tmp` on macOS), and stderr says once which folder is in use. A link that is inside a repository (a folder with `.git`, `.hg`, `.svn` or `.jj`) came with the repository, so it is followed only while it stays inside it: if it leads out, or to a hidden folder such as `.git` (without `--allow-hidden`), the shared folder is refused, and the message names the real one so that you can pass it with `--root` if it is the one you want. A home folder that is itself a repository counts as yours.
+- **A shared folder has to stay where it was** when the companion first used it. If its path leads somewhere else later (a link that changed), it is refused until you restart the companion.
 - A relative path is looked up in the shared folders, never in the working directory: with one folder, against it; with several, in the first that has the file (if none has it, the error lists them).
 - Paths are checked as text first: anything that starts with two separators in any mix (`\\host\share`, `//host/share`, `/\host\share`, `\\?\`, `\\.\`) is refused, before and after resolving it, so Windows never opens a network connection to resolve one. Then they are resolved with `realpath`: `..` and symbolic links that lead out are refused.
 - Only regular files are opened (no pipes, devices or folders), without following a final link where the system allows it.
@@ -274,7 +284,7 @@ What it does with a page:
 
 Only `output_path` writes, and only inside one output folder: `toolsnap-out/` in the first shared folder, or the folder you give with `--out-dir` (inside a shared folder, and not the shared folder itself). The folder is created when first needed, one level at a time.
 
-- Every folder from the shared folder down to the output folder, and every subfolder of `output_path`, must be a real folder: a symbolic link anywhere on that way is refused, so a repository cannot redirect the output by shipping its own `toolsnap-out` link. Nothing is created before the folder above it has been checked.
+- Every folder from the shared folder down to the output folder, and every subfolder of `output_path`, must be a real folder: a symbolic link anywhere on that way is refused, so a repository cannot redirect the output by shipping its own `toolsnap-out` link. Nothing is created before the folder above it has been checked. The folders that are never read are never written either.
 - At most 1,000 files or 1 GB per session.
 
 - `output_path` is a name **relative to that folder**, such as `results/rows.csv`. Absolute paths and `..` are refused: the agent cannot choose where the folder is.

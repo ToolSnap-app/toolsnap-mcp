@@ -142,7 +142,7 @@ export function tooOld(resp: RpcResponse): string | null {
 
 export function createServer(opts: ServerOptions) {
   const explicitRoots = opts.roots ?? [];
-  const guard = new RootsGuard(explicitRoots, { cwd: opts.cwd ?? process.cwd(), allowHidden: opts.allowHidden });
+  const guard = new RootsGuard(explicitRoots, { cwd: opts.cwd ?? process.cwd(), allowHidden: opts.allowHidden, log: (m) => void process.stderr.write(`[toolsnap] ${m}\n`) });
   const reader = makeReader(guard);
   let regexPattern = "";
   const env: InputEnv = {
@@ -182,6 +182,7 @@ export function createServer(opts: ServerOptions) {
         }
       }
       guard.setAnnounced(dirs);
+      void guard.roots().catch(() => {}); // settles where each one leads; the tools give the error
       resolveRoots?.();
     });
     opts.send(JSON.stringify({ jsonrpc: "2.0", id, method: "roots/list" }));

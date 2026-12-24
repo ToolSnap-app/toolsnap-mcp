@@ -62,7 +62,7 @@ export const pdfOcrTool: McpTool = {
   description:
     "Read a SCANNED PDF (a photocopy, fax or phone scan with no text layer) on this machine with OCR, and return its text page by page; optionally also write a searchable copy (the original pages with an invisible text layer) into the companion's output folder. Runs locally and offline with Tesseract (English and Spanish): the document never leaves the machine; free. " +
     `At most ${MAX_PAGES_PER_CALL} pages per call (about 3-8 s each) and ${CALL_SECONDS} s per call: pass pages, and continue with next_pages from the response. Send one pdf_ocr call at a time: they run one after another, and time spent waiting counts. Pages whose own text already covers them are skipped (use pdf_text_extract or doc_read for those); a scan with only a header or stamp in text is still read. ` +
-    "Each page comes back with a status: ocr (with confidence 0-100; under about 80 expect misread words), illegible (too poor to read: no text is returned rather than guessed), blank, has_text, too_large, timeout (stopped after " +
+    "Each page comes back with a status: ocr (with confidence 0-100; under about 80 expect misread words; in tables, even above it, a minus sign or a decimal can be missing and a number can lose its row: check figures against the page), illegible (too poor to read: no text is returned rather than guessed), blank, has_text, too_large, timeout (stopped after " +
     `${PAGE_SECONDS} s: no text), failed, or not_processed (the call ran out of time; it is in next_pages). ` +
     `Needs a one-time optional engine download (about 13 MB) that the user runs in a terminal: ${INSTALL_COMMAND}`,
   inputSchema: {

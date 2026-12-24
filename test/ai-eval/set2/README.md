@@ -11,6 +11,8 @@ Orden de uso (cada paso, su script):
 5. Medición única sobre prueba: `EVAL_MODE=measure EVAL_SPLIT=test EVAL_TAG=test-jev ... npx tsx test/ai-eval/set2/run.ts`, y lo mismo con `AI_FIND_JUDGE=haiku`.
 6. Tablas: `npx tsx test/ai-eval/set2/report.ts results/results-test-jev.json results/results-test-haiku.json`.
 
+Para cambiar de versión de Jev (`JEV_MODEL` en `src/ai/config.ts`), compara las dos sobre los 36 casos de `doc_find` de prueba. No hace falta `wrangler dev`; cuesta unos 0,02 $ por versión: `EVAL_CACHE=<dir> npx tsx test/ai-eval/set2/compare-jev.ts jev-1.16.0 <otra>`, tras el paso 1.
+
 `run.ts` suma el coste real de cada llamada (las líneas `ai_usage` del propio servidor) en `results/ledger.json` y se para antes de una llamada que pueda pasar de `EVAL_CAP_USD` (5 $ por defecto). Las claves van en un fichero de entorno fuera del repo.
 
 `results/` guarda las salidas de la corrida que dio las cifras (respuestas truncadas a 400 caracteres, sin claves).

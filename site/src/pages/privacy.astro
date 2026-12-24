@@ -2,7 +2,7 @@
 import DocsLayout from '../layouts/DocsLayout.astro';
 import ai from '../data/ai.json';
 // The AI document tools add Anthropic (and TypeSafe with the Jev judge) as processors only while they are on.
-const updated = ai.enabled ? '2026-12-24' : '2026-07-14';
+const updated = '2026-12-24';
 ---
 
 <DocsLayout
@@ -15,7 +15,7 @@ const updated = ai.enabled ? '2026-12-24' : '2026-07-14';
     <p>Data controller: <strong>Icosaedro Music &amp; Human Development LLC</strong>, 2201 Menaul Blvd NE Ste A, Albuquerque, NM 87107, USA.</p>
 
     <h2>What we collect</h2>
-    <p>We collect the minimum needed to operate the service: your email (via Polar, for account identification and receipts), a hash of your API key, and per-call usage metadata (tool name, timestamp, latency, client name/version, session id, payment metadata) for billing and abuse prevention.</p>
+    <p>We collect the minimum needed to operate the service: your email (via Polar, for account identification and receipts), a hash of your API key, and per-call usage metadata (tool name, timestamp, latency, client name/version, session id, payment metadata) for billing and abuse prevention. If you pay from a wallet, we keep its public address with the payment. Before accepting a payment we check that address against public sanctions lists on the Base network. If we refuse it, we keep the address and which check refused it, for as long as the rest of the usage metadata.</p>
 
     <h2>What we don't collect</h2>
     <p>We do not log the URLs you fetch, the content of files you process, or the arguments of your tool calls. On a failed call, we log only the error message text, and it is redacted before it is stored: URLs, quoted values and any fragment of your data the message echoed back are stripped out, leaving the shape of the error and nothing else. You still receive the full, unredacted message. Full detail is in our <a href="/security">Security &amp; Data Handling</a> page.</p>
@@ -24,10 +24,10 @@ const updated = ai.enabled ? '2026-12-24' : '2026-07-14';
     <p>Usage metadata is retained for 365 days (connection events for 60 days) and purged automatically. Files you explicitly send to <code>POST /upload</code> or <code>upload_file</code> (images, CSV, JSON, PDF, HTML) are stored for up to 24 hours, then auto-deleted, often sooner once a tool consumes them; tool outputs stored for delivery (screenshot_url, remove_background) follow the same 24-hour window. Content you pass inline, or fetch by URL, is processed in memory only and never written to storage: those two paths are more private than an upload, since nothing is retained at all. Session-level data used to remember which tools you've discovered is held in ephemeral key-value storage and expires within hours.</p>
 
     <h2>Basis for processing</h2>
-    <p>We process the data described above to operate the service (delivering tool results, billing usage) and to prevent abuse (rate limiting, fraud detection). We do not use it for any other purpose.</p>
+    <p>We process the data described above to operate the service (delivering tool results, billing usage), to prevent abuse (rate limiting, fraud detection), and to comply with sanctions law. We do not use it for any other purpose.</p>
 
     <h2>Subprocessors</h2>
-    <p>Cloudflare (compute, storage, edge network) and Polar (Merchant of Record for card payments) process data on our behalf for every request. Tools that call an external provider on your behalf, only when you call them, additionally use fal.ai, DataForSEO, or ScreenshotOne/Microlink{ai.enabled ? (ai.typesafe ? ', and, for the AI document tools, TypeSafe (Jev) as the relevance judge of doc_find and doc_ask, and Anthropic (Claude Haiku) for doc_ask and doc_extract' : ', and Anthropic (Claude Haiku) for the AI document tools doc_find, doc_ask and doc_extract') : ''}.</p>
+    <p>Cloudflare (compute, storage, edge network) and Polar (Merchant of Record for card payments) process data on our behalf for every request. Coinbase (CDP x402 Facilitator) receives the signed authorization of each per-call payment from a wallet, to screen, verify and settle it on Base. Tools that call an external provider on your behalf, only when you call them, additionally use fal.ai, DataForSEO, or ScreenshotOne/Microlink{ai.enabled ? (ai.typesafe ? ', and, for the AI document tools, TypeSafe (Jev) as the relevance judge of doc_find and doc_ask, and Anthropic (Claude Haiku) for doc_ask and doc_extract' : ', and Anthropic (Claude Haiku) for the AI document tools doc_find, doc_ask and doc_extract') : ''}.</p>
 
     <h2>Your rights</h2>
     <p>We do not sell personal data. Payment card data is handled entirely by Polar and never touches our servers. To request a copy or deletion of your account data, contact us below.</p>

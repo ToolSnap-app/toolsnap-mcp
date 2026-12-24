@@ -572,10 +572,13 @@ interface Harness {
   d1: SqliteD1;
   kv: Map<string, string>;
   kvPuts: string[];
+  /** expirationTtl of each key. */
+  kvTtl: Map<string, number | undefined>;
 }
 function makeHarness(opts: { kvWritesFail?: boolean; kvGetThrowsFor?: string; kvGetAlwaysNull?: boolean; settler?: "cdp" | "relayer"; spareRpc?: boolean } = {}): Harness {
   const kv = new Map<string, string>();
   const kvPuts: string[] = [];
+  const kvTtl = new Map<string, number | undefined>();
   const d1 = makeSqliteD1();
   const env = {
     X402_PAY_TO_ADDRESS: PAY_TO,
@@ -602,8 +605,9 @@ function makeHarness(opts: { kvWritesFail?: boolean; kvGetThrowsFor?: string; kv
         if (opts.kvGetAlwaysNull) return null; // a colo that has not seen the write yet
         return kv.get(k) ?? null;
       },
-      put: async (k: string, v: string) => {
+      put: async (k: string, v: string, o?: { expirationTtl?: number }) => {
         kvPuts.push(k);
+        kvTtl.set(k, o?.expirationTtl);
         if (opts.kvWritesFail) throw new Error("KV put() limit exceeded for the day.");
         kv.set(k, v);
       },
@@ -614,7 +618,7 @@ function makeHarness(opts: { kvWritesFail?: boolean; kvGetThrowsFor?: string; kv
     FREE_FETCH_RL: { limit: async () => ({ success: true }) },
     PREPAID_DB: d1.db,
   } as unknown as Env;
-  return { env, d1, kv, kvPuts };
+  return { env, d1, kv, kvPuts, kvTtl };
 }
 const background: Promise<unknown>[] = [];
 const ctx = { waitUntil: (p: Promise<unknown>) => void background.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
@@ -692,6 +696,11 @@ const text = (r: Record<string, any>) => String(r.result?.content?.map((c: { tex
 const hasData = (r: Record<string, any>) => !r.result?.isError && /"a"/.test(text(r));
 const hasImage = (r: Record<string, any>) => !r.result?.isError && text(r).includes(R2_PUBLIC);
 const meta = (r: Record<string, any>) => r.result?._meta?.["x402/payment-response"];
+/** A refusal before the reservation speaks of that attempt only: the authorization may have paid in an earlier one. */
+const thisAttemptOnly = (r: Record<string, any>) => {
+  const said = JSON.stringify(r);
+  return /nothing was charged on this attempt\. If you already sent this same authorization before, check whether/.test(said) && !/charged(?! on this attempt)|was not used/.test(said);
+};
 const isPaymentRequired = (r: Record<string, any>) => r.result?.isError && r.result?.structuredContent?.x402Version === 2;
 
 const QUERY_PRICE = getToolPrice(TOOL, {}).payPerCallMicro;
@@ -899,8 +908,8 @@ console.log("A4d. The transfer is simulated before anything runs");
 
   for (const settler of ["relayer", "cdp"] as const) {
     await refuses(settler, "account whose code rejects the signature", (a) => chain.delegated.set(a, "rejects"), /cannot be settled.*invalid signature/);
-    await refuses(settler, "payer on the sanctions oracle", (a) => chain.sanctioned.add(a), /This wallet cannot be used to pay here\. Nothing ran and nothing was charged/);
-    await refuses(settler, "payer on USDC's blacklist", (a) => chain.blacklisted.add(a), /This wallet cannot be used to pay here\. Nothing ran and nothing was charged/);
+    await refuses(settler, "payer on the sanctions oracle", (a) => chain.sanctioned.add(a), /This wallet cannot be used to pay here\. Nothing ran and nothing was charged on this attempt/);
+    await refuses(settler, "payer on USDC's blacklist", (a) => chain.blacklisted.add(a), /This wallet cannot be used to pay here\. Nothing ran and nothing was charged on this attempt/);
     // Our own address on it is no fault of the payer's.
     await refuses(settler, "payee on USDC's blacklist", () => chain.blacklisted.add(PAY_TO.toLowerCase()), /cannot be settled.*blacklisted/);
     await refuses(settler, "account whose code takes 5M gas", (a) => chain.delegated.set(a, "accepts, for 5M gas"), /cannot be settled.*invalid signature/);
@@ -1263,11 +1272,13 @@ console.log("D. D1 unavailable, or the table missing -> nothing runs, nothing se
   const h = makeHarness();
   h.d1.failWith = "D1_ERROR: D1 DB reached its daily read limit: SQLITE_ERROR (code 7500)";
   let r = await queryCall(h.env, await signedPayload(QUERY_PRICE));
-  assert(r.result?.isError === true && dataFetches === 0 && cdpSettleCalls === 0, "D1 down: fails closed with a readable error", text(r).slice(0, 120));
+  assert(r.result?.isError === true && dataFetches === 0 && cdpSettleCalls === 0 && thisAttemptOnly(r), "D1 down: fails closed with a readable error, about this attempt", text(r).slice(0, 300));
+  r = await call(h.env, "account_deposit", {}, await signedPayload(500_000n));
+  assert(r.result?.isError === true && rawTxSent === 0 && thisAttemptOnly(r), "a deposit: the same", text(r).slice(0, 300));
   const h2 = makeHarness();
   h2.d1.sqlite.exec("DROP TABLE x402_call_nonces");
   r = await queryCall(h2.env, await signedPayload(QUERY_PRICE));
-  assert(r.result?.isError === true && dataFetches === 0 && cdpSettleCalls === 0 && /nothing was charged/.test(text(r)), "migration not applied: fails closed");
+  assert(r.result?.isError === true && dataFetches === 0 && cdpSettleCalls === 0 && thisAttemptOnly(r), "migration not applied: fails closed");
 }
 
 console.log("G. first_free read failing in KV after the reservation");
@@ -1725,7 +1736,7 @@ console.log("K. Wallets we neither charge nor serve");
 {
   type What = "call" | "deposit";
   type Settler = "cdp" | "relayer";
-  const LISTED = "This wallet cannot be used to pay here. Nothing ran and nothing was charged.";
+  const LISTED = "This wallet cannot be used to pay here. Nothing ran and nothing was charged on this attempt. If you already sent this same authorization before, check whether that payment went through before paying again.";
   const ACCUSES = /sanction|blacklist|chainalysis|oracle|kyt|risk/i;
   const price = (what: What) => (what === "call" ? IMAGE_PRICE : 500_000n);
   const rows = (h: Harness) => h.d1.sqlite.prepare("SELECT nonce FROM x402_call_nonces").all().length;
@@ -1743,6 +1754,7 @@ console.log("K. Wallets we neither charge nor serve");
       chain[list].add(from.toLowerCase());
       const out = await pay(what, h, p);
       assert(reason(out.r) === LISTED && !ACCUSES.test(JSON.stringify(out.r)), `${label}: told that it cannot pay here and was not charged, and nothing about why`, JSON.stringify(out.r).slice(0, 300));
+      if (what === "call") assert(!/account_deposit/.test(JSON.stringify(out.r)), `${label}: a deposit is not suggested`, JSON.stringify(out.r).slice(0, 1500));
       assert(falCalls === 0 && cdpSettleCalls === 0 && rawTxSent === 0 && out.credited === 0 && rows(h) === 0, `${label}: nothing runs, nothing is charged`);
       const [e, ...more] = events(h, "wallet_refused%");
       assert(e?.payer === from && e.type === "402_rejected" && !more.length && pages.length === 0, `${label}: logged with its wallet, and nobody is paged`, JSON.stringify([e, more, pages]));
@@ -1760,10 +1772,10 @@ console.log("K. Wallets we neither charge nor serve");
       chain.oracle = oracle;
       if (down) cdpReply = { op: down, status: 503, body: { errorType: "service_unavailable" } };
       const out = await pay(what, h, p);
-      assert(out.r.result?.isError === true && /[Nn]othing was charged.*Retry in a few minutes/.test(text(out.r)) && !ACCUSES.test(JSON.stringify(out.r)), `${label}: told to retry later, not charged`, JSON.stringify(out.r).slice(0, 300));
+      assert(out.r.result?.isError === true && /Retry in a few minutes/.test(text(out.r)) && thisAttemptOnly(out.r) && !ACCUSES.test(JSON.stringify(out.r)), `${label}: told to retry later, not charged`, JSON.stringify(out.r).slice(0, 300));
       assert(falCalls === 0 && cdpSettleCalls === 0 && rawTxSent === 0 && out.credited === 0 && rows(h) === 0, `${label}: nothing runs, nothing is charged, and the authorization is not taken`);
       await pay(what, h);
-      assert(pages.length === 1 && /wallet_unchecked/.test(pages[0]), `${label}: we are paged, once for two refusals`, JSON.stringify(pages));
+      assert(pages.length === 1 && /wallet_unchecked/.test(pages[0]) && [...h.kvTtl].some(([k, ttl]) => /402v:wallet_unchecked/.test(k) && ttl === 3_600), `${label}: we are paged, once an hour`, JSON.stringify([pages, [...h.kvTtl]]));
       chain.oracle = "answers";
       const again = await pay(what, h, p);
       assert(what === "call" ? hasImage(again.r) : again.credited === 500_000, `${label}: the same authorization pays once it answers`, text(again.r).slice(0, 200));
@@ -1800,7 +1812,37 @@ console.log("K. Wallets we neither charge nor serve");
     reset();
     rpcDown = true;
     const { r } = await pay(what, makeHarness({ settler }));
-    assert(/RPC error.*nothing was charged\. Try again in a few minutes/.test(reason(r)) && falCalls === 0 && rawTxSent === 0 && cdpSettleCalls === 0, `${what}, ${settler}, no RPC: refused, not charged, try again later`, reason(r));
+    assert(/RPC error.*Try again in a few minutes/.test(reason(r)) && thisAttemptOnly(r) && falCalls === 0 && rawTxSent === 0 && cdpSettleCalls === 0, `${what}, ${settler}, no RPC: refused, not charged, try again later`, reason(r));
+  }
+
+  // Only the read of the payer fails, whole, and the simulation says yes:
+  // nothing has been looked at, not even with CDP there to collect.
+  for (const [what, settler] of PATHS) {
+    reset();
+    rpcFault = (_rpc, m, params) => (isPayerRead(m, params) ? { code: -32005, message: "rate limit exceeded" } : undefined);
+    const out = await pay(what, makeHarness({ settler }));
+    assert(/RPC error.*rate limit exceeded/.test(reason(out.r)) && thisAttemptOnly(out.r) && falCalls === 0 && rawTxSent === 0 && cdpSettleCalls === 0 && out.credited === 0, `${what}, ${settler}, the lists, balance and nonce cannot be read: refused, nothing runs`, `ran ${falCalls}, sent ${rawTxSent}, CDP ${cdpSettleCalls}; ${reason(out.r)}`);
+  }
+
+  // CDP collects and answers 502, no RPC can tell, and the payer sends the same
+  // authorization again. Whatever refuses it then does not know that it paid.
+  for (const [again, why] of [
+    [() => { rpcDown = true; }, /RPC error/],
+    // An RPC from before the payment, and the transfer simulated in one that is not.
+    [() => { rpcFault = (_rpc, m, params) => (isPayerRead(m, params) ? "behind" : undefined); }, /cannot be settled on-chain.*used or canceled/],
+    [(from: string) => { chain.blacklisted.add(from); }, /cannot be used to pay here/],
+  ] as const) {
+    reset("cdp_502_after_submit");
+    const h = makeHarness();
+    const p = await signedPayload(IMAGE_PRICE);
+    onFal = () => { rpcDown = true; onFal = null; };
+    const first = await pay("call", h, p);
+    assert(first.tx !== undefined && inDoubt("call", first) && /Before paying again/.test(text(first.r)), "paid, and nobody can tell: in doubt", text(first.r).slice(0, 300));
+    rpcDown = false;
+    resetRpcCooldownForTest();
+    again(p.payload.authorization.from.toLowerCase());
+    const { r } = await pay("call", h, p);
+    assert(why.test(reason(r)) && thisAttemptOnly(r) && falCalls === 1, `the same authorization again, ${why}: not told that it was not charged`, reason(r));
   }
 
   // A payment that CDP does not understand does not hide that our key lost its permissions.
@@ -1817,10 +1859,12 @@ console.log("K. Wallets we neither charge nor serve");
   // Who gets paged for what CDP answers.
   const KYT = { errorType: "kyt_risk_detected", errorMessage: "risk" };
   for (const [op, status, body, page, label] of [
-    ["verify", 403, KYT, null, "CDP will not take the payer"],
+    // The payer or our own address: CDP does not say which.
+    ["verify", 403, KYT, /402_rejected.*cdp_screening: kyt_risk_detected.*la nuestra de cobro/s, "CDP's screening"],
+    ["verify", 403, { isValid: false, invalidReason: "invalid_exact_evm_payload_authorization_to_address_kyt" }, /402_rejected.*cdp_screening: \w+_to_address_kyt.*la nuestra de cobro/s, "CDP's screening, our address"],
     // The tool has run by then, at our expense.
-    ["settle", 403, KYT, /settle_failed.*does not accept this wallet/s, "CDP will not take the payer"],
-    ["settle", 403, { success: false, errorReason: "kyt_risk_detected", errorMessage: "risk", transaction: "" }, /settle_failed.*does not accept this wallet/s, "CDP will not take the payer"],
+    ["settle", 403, KYT, /settle_failed.*cdp_screening: kyt_risk_detected.*la nuestra de cobro/s, "CDP's screening"],
+    ["settle", 403, { success: false, errorReason: "kyt_risk_detected", errorMessage: "risk", transaction: "" }, /settle_failed.*cdp_screening: kyt_risk_detected.*la nuestra de cobro/s, "CDP's screening"],
     ["verify", 403, { errorType: "forbidden" }, /402_rejected.*HTTP 403, forbidden/s, "403 that does not say who it is about"],
     ["settle", 403, { errorType: "forbidden" }, /settle_failed.*HTTP 403, forbidden/s, "403 that does not say who it is about"],
     ["verify", 401, { errorType: "unauthorized" }, /CDP rechaza nuestra cuenta: HTTP 401/, "our key"],
@@ -1836,8 +1880,24 @@ console.log("K. Wallets we neither charge nor serve");
     assert(page ? seen.length === 1 && page.test(seen[0]) : seen.length === 0, `CDP ${op} ${status} (${label}): ${page ? "one page for two calls" : "nobody is paged"}`, JSON.stringify(seen));
     const refused = status === 403;
     assert(paid.every(({ r }) => hasImage(r) === !refused) && rawTxSent === (refused ? 0 : 2), `CDP ${op} ${status} (${label}): ${refused ? "refused, and our relayer does not collect" : "our relayer collects"}`, `sent ${rawTxSent}; ${text(paid[0].r).slice(0, 200)}`);
-    if (refused) assert(falCalls === (op === "verify" ? 0 : 2) && paid.every(({ r }) => /not charged|nothing was charged/.test(JSON.stringify(r)) && !ACCUSES.test(JSON.stringify(r)) && !/forbidden/.test(JSON.stringify(r))), `CDP ${op} ${status} (${label}): the payer reads that it was not charged, and not what CDP said`, JSON.stringify(paid[0].r).slice(0, 400));
+    if (refused) assert(falCalls === (op === "verify" ? 0 : 2) && paid.every(({ r }) => (op === "verify" ? thisAttemptOnly(r) : /You were not charged/.test(JSON.stringify(r))) && !ACCUSES.test(JSON.stringify(r)) && !/forbidden/.test(JSON.stringify(r))), `CDP ${op} ${status} (${label}): the payer reads that it was not charged, and not what CDP said`, JSON.stringify(paid[0].r).slice(0, 400));
   }
+}
+
+console.log("K2. CDP turns our own address down: every payer is refused, and we hear of it");
+{
+  reset();
+  const h = makeHarness();
+  // A client's own mistake, a moment before, does not hide it.
+  const broke = await signedPayload(IMAGE_PRICE);
+  chain.broke.add(broke.payload.authorization.from.toLowerCase());
+  await pay("call", h, broke);
+  cdpReply = { op: "verify", status: 403, body: { errorType: "kyt_risk_detected", errorMessage: "risk" } };
+  for (let i = 0; i < 5; i++) await pay("call", h);
+  assert(falCalls === 0 && pages.length === 2 && /Insufficient USDC balance/.test(pages[0]) && /cdp_screening/.test(pages[1]), "five wallets refused: one page", JSON.stringify(pages));
+  assert(h.kvTtl.get("alert:err:402v:cdp_screening: kyt_risk_detected") === 86_400, "and no other for a day", JSON.stringify([...h.kvTtl]));
+  const payers = h.d1.sqlite.prepare("SELECT count(DISTINCT payer) AS n FROM analytics_events WHERE detail = 'cdp_screening: kyt_risk_detected'").get() as { n: number };
+  assert(payers.n === 5, "the panel has the five wallets", `${payers.n}`);
 }
 
 console.log("N5. The HTTP door says how the payment ended");
@@ -1873,11 +1933,11 @@ console.log("N5. The HTTP door says how the payment ended");
   reset();
   cdpReply = { op: "settle", status: 403, body: { errorType: "kyt_risk_detected" } };
   d = await door(makeHarness());
-  assert(d.status === 402 && !d.challenge && d.payment?.success === false && d.payment.transaction === "" && /This wallet cannot be used to pay here.*You were not charged/.test(d.error) && !/kyt|risk/i.test(JSON.stringify(d)), "CDP will not take the wallet: 402, not charged, and nothing about why", JSON.stringify(d));
+  assert(d.status === 402 && !d.challenge && d.payment?.success === false && d.payment.transaction === "" && /does not take payments from this wallet to ToolSnap.*You were not charged/.test(d.error) && !/kyt|risk/i.test(JSON.stringify(d)), "CDP will not take the wallet: 402, not charged, and nothing about why", JSON.stringify(d));
   reset();
   chain.oracle = "reverts";
   d = await door(makeHarness({ settler: "relayer" }));
-  assert(d.status === 422 && d.payment === null && !d.challenge && /nothing was charged.*Retry in a few minutes/.test(d.error), "nobody could check the wallet: try later, not charged", JSON.stringify(d));
+  assert(d.status === 422 && d.payment === null && !d.challenge && /Retry in a few minutes/.test(d.error) && thisAttemptOnly(d), "nobody could check the wallet: try later, not charged", JSON.stringify(d));
   // The tool failed: nothing was settled, so there is no payment to report.
   reset();
   d = await door(makeHarness(), { ...QUERY_ARGS, url: BAD_DATA_URL });

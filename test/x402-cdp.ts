@@ -424,8 +424,9 @@ console.log("A no from CDP is final; the relayer collects only when CDP did not 
 {
   const html = "<html>Forbidden</html>";
   const NO = "refused", OUR_TURN = "relayer", DOUBT = "in doubt";
-  const NEUTRAL = /This wallet cannot be used to pay here/;
+  const NEUTRAL = /The payment processor does not take payments from this wallet to ToolSnap/;
   const FROM_KYT = "invalid_exact_evm_payload_authorization_from_address_kyt";
+  const TO_KYT = "invalid_exact_evm_payload_authorization_to_address_kyt";
   for (const [status, body, verify, settle] of [
     [403, { errorType: "kyt_risk_detected", errorMessage: "Payer risk" }, NO, NO],
     [500, { errorType: "kyt_risk_detected", errorMessage: "Payer risk" }, NO, DOUBT],
@@ -433,6 +434,7 @@ console.log("A no from CDP is final; the relayer collects only when CDP did not 
     [403, { success: false, errorReason: "kyt_risk_detected" }, NO, NO],
     [403, { isValid: true, errorType: "kyt_risk_detected" }, NO, NO],
     [400, { isValid: false, invalidReason: FROM_KYT, invalidMessage: "Payer failed KYT", success: false, errorReason: FROM_KYT }, NO, NO],
+    [400, { isValid: false, invalidReason: TO_KYT, invalidMessage: "Recipient failed KYT", success: false, errorReason: TO_KYT }, NO, NO],
     [403, { errorType: "request_blocked_by_location" }, NO, NO],
     [403, { errorType: "forbidden" }, NO, NO],
     [403, html, NO, NO],
@@ -450,7 +452,7 @@ console.log("A no from CDP is final; the relayer collects only when CDP did not 
     [502, html, OUR_TURN, OUR_TURN],
     [503, { errorType: "service_unavailable" }, OUR_TURN, OUR_TURN],
   ] as const) {
-    const payer = /kyt/.test(JSON.stringify(body));
+    const screening = /kyt/.test(JSON.stringify(body));
     for (const [op, want] of [["verify", verify], ["settle", settle]] as const) {
       reset();
       verifyReplies = [op === "verify" ? { status, body } : VALID];
@@ -464,8 +466,9 @@ console.log("A no from CDP is final; the relayer collects only when CDP did not 
       }
       assert(rawTxSent === 0 && r.result?.isError === true && !/"a"/.test(r.result.content[0].text), `${label}: refused, and the relayer does not collect`, `sent ${rawTxSent}; ${all.slice(0, 300)}`);
       assert(dataCalls().length === (op === "verify" ? 0 : 1) && cdpCalls().filter((c) => c.url.endsWith("/settle")).length === (op === "verify" ? 0 : 1), `${label}: ${op === "verify" ? "nothing runs or settles" : "asked once"}`);
-      assert(want === DOUBT ? !/not charged/.test(all) && /Before paying again/.test(all) : /You were not charged|nothing was charged/.test(all), `${label}: ${want === DOUBT ? "CDP may have sent it, so in doubt" : "told that it was not charged"}`, all.slice(0, 400));
-      assert(!/kyt|risk|location|forbidden/i.test(all) && (want === DOUBT || NEUTRAL.test(all) === payer), `${label}: ${payer ? "a neutral reason" : "it does not blame the wallet"}`, all.slice(0, 400));
+      assert(want === DOUBT ? !/not charged/.test(all) && /Before paying again/.test(all) : /You were not charged|nothing was charged on this attempt\. If you already sent/.test(all), `${label}: ${want === DOUBT ? "CDP may have sent it, so in doubt" : "told that it was not charged"}`, all.slice(0, 400));
+      assert(!/kyt|risk|location|forbidden/i.test(all) && (want === DOUBT || NEUTRAL.test(all) === screening), `${label}: ${screening ? "a neutral reason, true if it is about us" : "it does not mention the wallet"}`, all.slice(0, 400));
+      if (op === "verify") assert(/account_deposit/.test(all) === !screening, `${label}: ${screening ? "a deposit is not suggested" : "a deposit is still suggested"}`, all.slice(0, 1500));
     }
   }
 }

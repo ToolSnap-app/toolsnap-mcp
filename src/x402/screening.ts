@@ -19,11 +19,14 @@ export const SANCTIONS_ORACLE: Address = "0x3A91A31cB3dC49b4db9Ce721F50a9D076c8D
 export const SANCTIONS_ORACLE_ABI = parseAbi(["function isSanctioned(address addr) view returns (bool)"]);
 export const USDC_BLACKLIST_ABI = parseAbi(["function isBlacklisted(address account) view returns (bool)"]);
 
-/** What the payer reads. True of every case, and it says nothing about why. */
-export const WALLET_REFUSED = "This wallet cannot be used to pay here. Nothing ran and nothing was charged.";
+/** What a payer on a list reads. It says nothing about why. */
+export const WALLET_REFUSED = "This wallet cannot be used to pay here.";
+/** And one that CDP's screening stops, which may be about our address and not the payer's (SCREENING_CODES in cdp.ts). */
+export const CDP_DECLINED = "The payment processor does not take payments from this wallet to ToolSnap.";
 
-/** How our log words it. A 402_rejected that starts with this does not page: there is nothing to do about it. */
+/** How our log words a payer on a list. A 402_rejected that starts with this does not page: there is nothing to do about it. */
 export const WALLET_REFUSED_LOG = "wallet_refused";
-/** The other two refusals, which do page (error-alerts.ts): nobody could check the payer, and CDP said no without a verdict. */
+/** The other refusals do page (error-alerts.ts): CDP's screening, nobody could check the payer, and CDP said no without a verdict. */
+export const CDP_DECLINED_LOG = "cdp_screening";
 export const WALLET_UNCHECKED_LOG = "wallet_unchecked: the sanctions oracle on Base did not answer, and CDP does not vouch for the payer";
 export const CDP_REFUSED_LOG = "cdp_refused";

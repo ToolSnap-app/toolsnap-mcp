@@ -187,6 +187,8 @@ export interface VerifyResult {
    * CDP, which screens payers itself.
    */
   screened?: boolean;
+  /** The payer is on a list. */
+  declinedByScreening?: boolean;
   authorization?: Eip3009Authorization;
   /** The payer's signature as USDC takes it: v written as 27 or 28. */
   signature?: Hex;
@@ -573,6 +575,14 @@ export function rpcErrorText(err: unknown): string {
   return clip(text.replace(/\b(https?|wss?):\/\/[^\s"'<>]+/gi, "[url]"), 200);
 }
 
+/**
+ * What a refusal before the reservation can promise. It speaks of this attempt
+ * only: the same authorization may have paid in an earlier one that ended in
+ * doubt, and whoever refuses here has not looked, or read an RPC that is behind.
+ */
+export const THIS_ATTEMPT =
+  "Nothing ran and nothing was charged on this attempt. If you already sent this same authorization before, check whether that payment went through before paying again.";
+
 // ---------------------------------------------------------------------------
 // buildPaymentRequiredResponse
 // ---------------------------------------------------------------------------
@@ -592,7 +602,9 @@ export function buildPaymentRequiredResponse(
   config: PaymentConfig,
   requestId: string | number | null,
   reason?: string,
-  discovery?: { description: string; resource: Record<string, unknown>; extensions: Record<string, unknown> }
+  discovery?: { description: string; resource: Record<string, unknown>; extensions: Record<string, unknown> },
+  /** Screening turned the payment down: a deposit from that wallet is not suggested. */
+  declinedByScreening = false
 ): object {
   // Amount comes from the per-tool price carried in config.priceUSDC (set by the
   // dispatcher via getToolPrice), not a hardcoded flat rate.
@@ -623,8 +635,12 @@ export function buildPaymentRequiredResponse(
         },
       },
     ],
-    parallel_calls:
-      "Pay-per-call runs one paid call per wallet at a time (tools with a real per-call cost). For parallel calls, deposit once with account_deposit and spend from the prepaid balance.",
+    ...(declinedByScreening
+      ? {}
+      : {
+          parallel_calls:
+            "Pay-per-call runs one paid call per wallet at a time (tools with a real per-call cost). For parallel calls, deposit once with account_deposit and spend from the prepaid balance.",
+        }),
     fiat: {
       checkout: "https://mcp.toolsnap.app/checkout",
       how: "No crypto? Buy credits with a card and get an API key — send it as an Authorization: Bearer header, or embed it in the URL as /mcp/<key> if your client can't send custom headers.",
@@ -904,7 +920,7 @@ export async function verifyPayment(
 
     if (sanctioned.result || blacklisted.result) {
       const list = sanctioned.result ? "Chainalysis oracle" : "USDC blacklist";
-      return { ok: false, reason: WALLET_REFUSED, detail: `${WALLET_REFUSED_LOG}: ${list}`, payer: from };
+      return { ok: false, reason: `${WALLET_REFUSED} ${THIS_ATTEMPT}`, detail: `${WALLET_REFUSED_LOG}: ${list}`, payer: from, declinedByScreening: true };
     }
     if (balance.error || nonceUsed.error) throw balance.error ?? nonceUsed.error;
     screened = sanctioned.status === "success";
@@ -929,13 +945,13 @@ export async function verifyPayment(
       if (!/^execution reverted/i.test(said)) throw simulationError;
       return {
         ok: false,
-        reason: `This payment cannot be settled on-chain: USDC would reject the transfer (${said}). Nothing ran and nothing was charged. An account with code (EIP-7702) can only pay if that code accepts its signature`,
+        reason: `This payment cannot be settled on-chain: USDC would reject the transfer (${said}). An account with code (EIP-7702) can only pay if that code accepts its signature. ${THIS_ATTEMPT}`,
       };
     }
   } catch (err) {
     return {
       ok: false,
-      reason: `On-chain payment check RPC error: ${rpcErrorText(err)}. Nothing ran and nothing was charged. Try again in a few minutes`,
+      reason: `On-chain payment check RPC error: ${rpcErrorText(err)}. Try again in a few minutes. ${THIS_ATTEMPT}`,
     };
   }
 
@@ -990,8 +1006,8 @@ export interface SettlementFacts {
   txHash?: string | null;
   /** Another one it gave for the same payment, besides the one being looked up. It may still land. */
   alsoSent?: string | null;
-  /** The facilitator will not take this payer. */
-  walletRefused?: boolean;
+  /** The facilitator's screening turned the payment down: the payer, or our address. */
+  declinedByScreening?: boolean;
   /** What it answered, when that was no verdict. For our log, not for the client. */
   answered?: string;
 }

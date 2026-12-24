@@ -20,6 +20,7 @@ import {
   settlementFacts,
   SettlementError,
   rpcErrorText,
+  THIS_ATTEMPT,
   recordSettledNonce,
   isWhitelistedPayer,
   estimateCogsUsdc,
@@ -49,7 +50,7 @@ import { VIDEO_PAYMENT_CONTEXT_KEY, type VideoPaymentContext } from "../tools/vi
 import { alertNonceNotRecorded, alertPaymentUnresolved } from "../x402/nonce-alert.js";
 import { reserveCallNonce, releaseCallNonce, resolveCallNonce, recordAcceptedTx, IN_FLIGHT_WINDOW_SEC } from "../x402/call-nonce.js";
 import { confirmAuthorizationPaid } from "../x402/onchain.js";
-import { WALLET_UNCHECKED_LOG } from "../x402/screening.js";
+import { CDP_DECLINED, WALLET_UNCHECKED_LOG } from "../x402/screening.js";
 import { maybeCheckRelayerBalance } from "../alerts/relayer-balance.js";
 import type { SettlementFacts, SettlementResult } from "../x402/middleware.js";
 import { INVALID_MAX_CHARGE_DETAIL, MAX_CHARGE_CAPABILITY, MAX_CHARGE_META_KEY, readMaxCharge } from "../x402/max-charge.js";
@@ -266,7 +267,7 @@ async function handleAccountDeposit(
       content: [
         {
           type: "text",
-          text: "Deposit could not be processed right now (a check we make on every paying wallet did not answer). Nothing was charged and your authorization was not used. Retry in a few minutes.",
+          text: `Deposit could not be processed right now (a check we make on every paying wallet did not answer). Retry in a few minutes. ${THIS_ATTEMPT}`,
         },
       ],
       isError: true,
@@ -310,7 +311,7 @@ async function handleAccountDeposit(
       content: [
         {
           type: "text",
-          text: "Deposit could not be processed right now (temporary database problem). Nothing was charged and your authorization was not used. Retry in a few minutes.",
+          text: `Deposit could not be processed right now (temporary database problem). Retry in a few minutes. ${THIS_ATTEMPT}`,
         },
       ],
       isError: true,
@@ -1534,7 +1535,8 @@ export async function dispatch(
             config,
             id,
             verifyResult.reason,
-            mcpDiscoveryFields(toolName, price.payPerCallStr)
+            mcpDiscoveryFields(toolName, price.payPerCallStr),
+            verifyResult.declinedByScreening
           ) as JsonRpcResponse;
         }
 
@@ -1579,7 +1581,8 @@ export async function dispatch(
               config,
               id,
               cdpCheck.reason,
-              mcpDiscoveryFields(toolName, price.payPerCallStr)
+              mcpDiscoveryFields(toolName, price.payPerCallStr),
+              cdpCheck.declinedByScreening
             ) as JsonRpcResponse;
           }
           if (cdpCheck.kind === "unavailable") {
@@ -1609,7 +1612,7 @@ export async function dispatch(
             content: [
               {
                 type: "text",
-                text: "Payment could not be processed right now (a check we make on every paying wallet did not answer). The tool did not run and nothing was charged; your authorization was not used. Retry in a few minutes.",
+                text: `Payment could not be processed right now (a check we make on every paying wallet did not answer). Retry in a few minutes. ${THIS_ATTEMPT}`,
               },
             ],
             isError: true,
@@ -1690,7 +1693,7 @@ export async function dispatch(
             content: [
               {
                 type: "text",
-                text: "Payment could not be processed right now (temporary database problem). The tool did not run and nothing was charged; your authorization was not used. Retry in a few minutes.",
+                text: `Payment could not be processed right now (temporary database problem). Retry in a few minutes. ${THIS_ATTEMPT}`,
               },
             ],
             isError: true,
@@ -1915,7 +1918,6 @@ export async function dispatch(
           }
 
           if (paidTx === null) {
-            const walletRefused = facts.walletRefused === true && !maybePaid;
             log({
               toolName,
               paymentType: "settle_failed",
@@ -1932,8 +1934,8 @@ export async function dispatch(
                   type: "text",
                   text: maybePaid
                     ? `Your payment could not be confirmed on-chain, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. It may still go through. Before paying again, check whether the transfer reached us; keep this ${lookAt ? "tx hash" : "authorization nonce"} (${lookAt ?? auth.nonce}). Detail: ${unpaidReason}`
-                    : walletRefused
-                    ? "This wallet cannot be used to pay here, so the result of this call is withheld. You were not charged."
+                    : facts.declinedByScreening
+                    ? `${CDP_DECLINED} The result of this call is withheld. You were not charged.`
                     : `Payment did not go through, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. You were not charged. Sign a new payment authorization (new nonce) and retry. Detail: ${unpaidReason}`,
                 },
               ],

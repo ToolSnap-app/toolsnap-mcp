@@ -35,8 +35,8 @@
  * Pending: https://docs.cdp.coinbase.com/x402/seller/settlement-pending
  */
 
-import { NETWORK, NONCE_SPENT_REASON, USDC_ADDRESS, USDC_EIP712_NAME, USDC_EIP712_VERSION, type SettlementFacts } from "./middleware.js";
-import { CDP_REFUSED_LOG, WALLET_REFUSED, WALLET_REFUSED_LOG } from "./screening.js";
+import { NETWORK, NONCE_SPENT_REASON, THIS_ATTEMPT, USDC_ADDRESS, USDC_EIP712_NAME, USDC_EIP712_VERSION, type SettlementFacts } from "./middleware.js";
+import { CDP_DECLINED, CDP_DECLINED_LOG, CDP_REFUSED_LOG } from "./screening.js";
 
 export const CDP_FACILITATOR_HOST = "api.cdp.coinbase.com";
 export const CDP_FACILITATOR_BASE_PATH = "/platform/v2/x402";
@@ -228,14 +228,20 @@ function bazaarStatus(r: CdpCall): string | undefined {
 }
 
 /**
- * CDP's codes for a payer that its sanctions and risk screening stops. Its docs
- * list both; the error guide only explains the first (HTTP 403, not retryable).
- * `..._to_address_kyt` is not here: that one is about our own address.
+ * CDP's codes for a payment that its sanctions and risk screening stops. Its
+ * error guide only explains the first (HTTP 403, not retryable): "the payer or
+ * the recipient was declined", and the recipient is us. If it is our address,
+ * every pay-per-call stops, so these page (error-alerts.ts).
  */
-const PAYER_RISK_CODES = ["kyt_risk_detected", "invalid_exact_evm_payload_authorization_from_address_kyt"];
+const SCREENING_CODES = [
+  "kyt_risk_detected",
+  "invalid_exact_evm_payload_authorization_from_address_kyt",
+  "invalid_exact_evm_payload_authorization_to_address_kyt",
+];
 /** The fields that can carry a code. The docs do not show the body of that 403, so all are looked at. */
 const codesIn = (d: Record<string, unknown>) => [d.errorType, d.invalidReason, d.errorReason].filter((c): c is string => typeof c === "string" && /^\w+$/.test(c));
-const refusesWallet = (d: Record<string, unknown>) => codesIn(d).some((c) => PAYER_RISK_CODES.includes(c));
+/** The code with which CDP's screening stopped the payment, if it did. */
+const screeningCode = (d: Record<string, unknown>) => codesIn(d).find((c) => SCREENING_CODES.includes(c));
 
 /** CDP's complaint is about us: our key (401), or our account having no payment method once past the free tier (402). */
 const refusesUs = (status: number | null, d: Record<string, unknown>) => status === 401 || (status === 402 && d.errorType === "payment_method_required");
@@ -247,7 +253,7 @@ const refusesUs = (status: number | null, d: Record<string, unknown>) => status 
  * may be CDP settling it already: neither goes to the relayer.
  */
 function turnsDown(status: number | null, d: Record<string, unknown>): boolean {
-  if (refusesWallet(d)) return true;
+  if (screeningCode(d)) return true;
   return status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429 && !refusesUs(status, d);
 }
 
@@ -260,21 +266,22 @@ const whyNoVerdict = (status: number | null, d: Record<string, unknown>) => (ref
 export type CdpVerifyResult =
   | { kind: "valid"; payer?: string; bazaar?: string }
   /** reason: for the client. detail: for our log. */
-  | { kind: "invalid"; reason: string; detail: string }
+  | { kind: "invalid"; reason: string; detail: string; declinedByScreening?: boolean }
   | { kind: "unavailable"; reason: string; why: string };
 
 export async function cdpVerify(env: CdpEnv, req: CdpRequest): Promise<CdpVerifyResult> {
   const r = await postCdp(env, "verify", req);
   const d = r.ok ? r.data : {};
   const answer = r.ok ? `CDP verify HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}` : r.reason;
-  if (refusesWallet(d)) return { kind: "invalid", reason: WALLET_REFUSED, detail: `${WALLET_REFUSED_LOG}: CDP verify` };
+  const screening = screeningCode(d);
+  if (screening) return { kind: "invalid", reason: `${CDP_DECLINED} ${THIS_ATTEMPT}`, detail: `${CDP_DECLINED_LOG}: ${screening}`, declinedByScreening: true };
   if (d.isValid === false) {
     const reason = `CDP verify: ${[d.invalidReason, d.invalidMessage].filter(Boolean).join(": ") || "rejected by CDP facilitator"}`;
     return { kind: "invalid", reason, detail: reason };
   }
   if (turnsDown(r.status, d)) {
     console.warn(answer);
-    return { kind: "invalid", reason: `The payment processor did not accept this payment (HTTP ${r.status}). Nothing ran and nothing was charged.`, detail: `${CDP_REFUSED_LOG}: ${inShort(r.status, d)}` };
+    return { kind: "invalid", reason: `The payment processor did not accept this payment (HTTP ${r.status}). ${THIS_ATTEMPT}`, detail: `${CDP_REFUSED_LOG}: ${inShort(r.status, d)}` };
   }
   if (!r.ok || d.isValid !== true) return { kind: "unavailable", reason: answer, why: whyNoVerdict(r.status, d) };
   return { kind: "valid", payer: d.payer as string | undefined, bazaar: bazaarStatus(r) };
@@ -319,7 +326,7 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
   let alsoSent: string | null = null;
   for (let attempt = 0; ; attempt++) {
     const d = r.ok ? r.data : {};
-    const walletRefused = refusesWallet(d);
+    const screening = screeningCode(d);
     if (typeof d.transaction === "string" && /^0x[0-9a-f]{64}$/i.test(d.transaction)) {
       sentTx ??= d.transaction;
       if (d.transaction !== sentTx && mayHaveSent(r.status, d.errorReason)) alsoSent = d.transaction;
@@ -335,9 +342,9 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
       const facts = alsoSent ? { maybeSent: true, alsoSent: sentTx } : undefined;
       return { kind: "settled", txHash: d.transaction, pending: true, bazaar: bazaarStatus(r), facts };
     }
-    const facts: SettlementFacts = { maybeSent: mayHaveSent(r.status, d.errorReason), txHash: sentTx, alsoSent, walletRefused };
+    const facts: SettlementFacts = { maybeSent: mayHaveSent(r.status, d.errorReason), txHash: sentTx, alsoSent, declinedByScreening: screening !== undefined };
     // The client reads these reasons: they do not say what the screening found.
-    if (walletRefused) return { kind: "failed", reason: "CDP settle: the payment processor does not accept this wallet", facts };
+    if (screening) return { kind: "failed", reason: "CDP settle: turned down by the payment processor", facts: { ...facts, answered: `${CDP_DECLINED_LOG}: ${screening}` } };
     if (typeof d.success !== "boolean") {
       const answer = r.ok ? `CDP settle HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}` : r.reason;
       if (r.status !== null) facts.answered = inShort(r.status, d);

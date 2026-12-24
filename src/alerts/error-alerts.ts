@@ -2,7 +2,7 @@ import { sendTelegram } from "./telegram.js";
 import { page, type AgentEnv } from "./agent.js";
 import { isPagedToolError } from "./error-classification.js";
 import { PAID_TYPES_SET } from "../analytics/payment-types.js";
-import { CDP_REFUSED_LOG, WALLET_REFUSED_LOG, WALLET_UNCHECKED_LOG } from "../x402/screening.js";
+import { CDP_DECLINED_LOG, CDP_REFUSED_LOG, WALLET_REFUSED_LOG, WALLET_UNCHECKED_LOG } from "../x402/screening.js";
 
 /**
  * Real-time Telegram alerts for failed/rejected analytics events, called from
@@ -88,7 +88,7 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
         // Normal x402 discovery handshake (agent probing without a wallet yet), not an error.
         if (paymentType === "402_rejected" && detail === "no_payment_payload") return;
 
-        // A wallet that may not pay here (src/x402/screening.ts): refused before
+        // A wallet on a sanctions list (src/x402/screening.ts): refused before
         // anything ran, and there is nothing for us to do.
         if (paymentType === "402_rejected" && detail?.startsWith(WALLET_REFUSED_LOG)) return;
 
@@ -130,11 +130,12 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
           ttlSec = HOUR_SEC;
         } else {
           // 402_rejected with a real payment-verification failure (not a bare handshake).
-          // These two can be stopping every payment: one key per reason, for all
+          // These three can be stopping every payment: one key per reason, for all
           // tools, so that one client's mistake does not hide it.
-          const stopsAll = [WALLET_UNCHECKED_LOG, CDP_REFUSED_LOG].some((c) => detail?.startsWith(c));
+          const stopsAll = [WALLET_UNCHECKED_LOG, CDP_REFUSED_LOG, CDP_DECLINED_LOG].some((c) => detail?.startsWith(c));
           key = `alert:err:402v:${stopsAll ? detail : toolName}`;
-          ttlSec = HOUR_SEC;
+          // CDP's screening usually stops one payer, who may keep trying: once a day.
+          ttlSec = detail?.startsWith(CDP_DECLINED_LOG) ? 24 * HOUR_SEC : HOUR_SEC;
         }
 
         if (!(await shouldAlert(env.X402_NONCES, key, ttlSec))) return;
@@ -145,6 +146,9 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
           provider ? `proveedor: ${provider}` : null,
           detail ? `detail: ${detail}` : null,
           `payer: ${truncatePayer(payer)}${client ? ` · client: ${client}` : ""}`,
+          detail?.includes(CDP_DECLINED_LOG)
+            ? "CDP rechaza por cumplimiento la cartera que paga o la nuestra de cobro. Mira en el panel si le pasa a varias carteras: entonces es la nuestra, y nadie puede pagar por llamada hasta que Coinbase la acepte. Se reclama en el Discord de CDP."
+            : null,
           polarOrder
             ? "Pago cobrado que puede estar sin abonar. Polar lo reintenta solo durante una hora como mucho. Después, busca el evento en Polar → Settings → Webhooks → toolsnap-fiat-credits → Deliveries. Si su última entrega no es un 200 y no has devuelto el pago, pulsa Redeliver cuando el motivo esté resuelto y comprueba que sale un 200. No abona dos veces."
             : null,

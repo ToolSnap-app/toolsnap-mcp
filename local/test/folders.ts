@@ -1,10 +1,10 @@
 // Which folders are used: ToolSnap's credentials and the system's own folders
 // under any of their names, shared folders reached through links, and the
 // ordinary uses that have to keep working. Invented keys, temporary folders.
-import { link, mkdir, readdir, readFile, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { check, done, initialized, onlineEnv, startClient, tmpDir, type Client } from "./_support.js";
-import { forbidden, holdsHome, linksTo, neverUsed } from "../places.js";
+import { aboveHome, forbidden, holdsHome, linksTo, neverUsed } from "../places.js";
 import { makeReader, RootsGuard } from "../reader.js";
 
 const win = process.platform === "win32";
@@ -363,6 +363,79 @@ const plain = await newHome("home-plain");
   await mkdir(path.join(dot.home, ".git"));
   await dirLink(disk, path.join(dot.home, "work"));
   check((await read(path.join(dot.home, "work"), [], "a.txt", dot.env)).text.includes("on the other disk"), "in a home folder that is itself a repository, a link out of it is followed");
+  if (mac && (await exists("/System/Volumes/Data" + dot.home))) {
+    check((await read(`/System/Volumes/Data${dot.home}/work`, [], "a.txt", dot.env)).text.includes("on the other disk"), "also by the second name of the volume");
+  }
+  // The same when the repository is a folder above the home folder.
+  const above = path.join(base, "above");
+  await mkdir(path.join(above, ".git"), { recursive: true });
+  const under = await newHome(path.join("above", "users", "home-under"));
+  await dirLink(disk, path.join(under.home, "work"));
+  check((await read(path.join(under.home, "work"), [], "a.txt", under.env)).text.includes("on the other disk"), "and in a home folder kept inside a repository");
+}
+
+// --- Whose a repository is ------------------------------------------------------------------
+{
+  console.log("\n[whose a repository is]");
+  // What a repository holds does not make it the person's: it has links named
+  // like the folders on the way to the home folder, one by one and all at once.
+  const { home, env } = await newHome(path.join("whose", "accounts", "home-whose"));
+  const real = await realpath(home);
+  const { root } = path.parse(real);
+  const parts = path.relative(root, real).split(path.sep);
+  const cloud = path.join(home, ".cloud");
+  await mkdir(cloud);
+  await writeFile(path.join(cloud, "a.txt"), SECRET + "\n");
+  await mkdir(path.join(home, "Documents"));
+  await writeFile(path.join(home, "Documents", "a.txt"), SECRET + "\n");
+  const names = parts.map((name, i) => [name, path.join(root, ...parts.slice(0, i + 1))] as const);
+  const top = names[0];
+  for (const [n, [what, extra]] of (
+    [
+      [`the top folder (${top[0]})`, [top]],
+      ["the folder above the home folder", [names[names.length - 2]]],
+      ["the home folder", [names[names.length - 1]]],
+      ["every folder on the way", names],
+    ] as [string, (readonly [string, string])[]][]
+  ).entries()) {
+    const repo = path.join(home, "code", `repo-${n}`);
+    await mkdir(path.join(repo, ".git"), { recursive: true });
+    await mkdir(path.join(repo, "src"));
+    await writeFile(path.join(repo, "src", "a.txt"), "inside the repository\n");
+    await dirLink(cloud, path.join(repo, "docs"));
+    await dirLink(path.dirname(real), path.join(repo, "people"));
+    await dirLink(real, path.join(repo, "me"));
+    for (const [name, target] of extra) if (!(await exists(path.join(repo, name)))) await dirLink(target, path.join(repo, name));
+    check(!(await aboveHome(await realpath(repo), real)), `a repository with a link to ${what} is not the person's for that`);
+    for (const [link, file, out] of [
+      ["docs", "a.txt", cloud],
+      ["people", path.join(path.basename(real), "Documents", "a.txt"), path.dirname(real)],
+      ["me", path.join("Documents", "a.txt"), real],
+    ]) {
+      const asked = path.join(repo, link);
+      for (const [how, args, opts] of [
+        ["--root", ["--root", asked], {}],
+        ["shared by the client", [], { roots: [asked] }],
+      ] as const) {
+        const c = await start([...args], { env, ...(opts as object) });
+        const byPath = await c.tool("doc_read", { path: path.join(asked, file) });
+        const relative = await c.tool("doc_read", { path: file });
+        check(byPath.isError && relative.isError && !leaks(byPath.text + relative.text), `with a link to ${what}, ${link} (${how}) is not read`);
+        if (how === "--root") check(/leads out of it/.test(byPath.text) && byPath.text.includes(asked), `with a link to ${what}, ${link} (${how}): the link is named`);
+        const w = await c.tool("html_to_markdown", { html: "<p>x</p>", output_path: "x.md" });
+        const written = await exists(path.join(out, "toolsnap-out"));
+        check(w.isError && !written, `with a link to ${what}, ${link} (${how}): nothing is written there`);
+        if (written) await rm(path.join(out, "toolsnap-out"), { recursive: true });
+        await c.close();
+      }
+    }
+    const own = await start(["--root", path.join(repo, "src")], { env });
+    check((await own.tool("doc_read", { path: "a.txt" })).text.includes("inside the repository"), `with a link to ${what}, the repository's own folders are read`);
+    await own.close();
+  }
+  check((await aboveHome(real, real)) && (await aboveHome(path.dirname(real), real)) && (await aboveHome(root, real)), "the home folder and those above it are");
+  check(await aboveHome(path.join(base, "again", "whose"), real), "under another name too");
+  check(!(await aboveHome(path.join(real, "code"), real)) && !(await aboveHome(await realpath(plain.home), real)), "one inside it or next to it is not");
 }
 
 // --- A shared folder stays where it was ----------------------------------------------------

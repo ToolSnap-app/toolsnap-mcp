@@ -151,13 +151,30 @@ export function depthOf(p: string): number {
   return path.relative(path.parse(plain).root, plain).split(path.sep).filter(Boolean).length;
 }
 
-/** True when `folder` is the home folder or holds it, under any of its paths. */
-export async function holdsHome(folder: string, home: string): Promise<boolean> {
+/**
+ * True when `folder` is the home folder or one above it, under any of its
+ * paths. It is answered from the home folder up, by what each folder is on the
+ * disk: nothing that `folder` holds is looked at. Both paths are real ones.
+ */
+export async function aboveHome(folder: string, home: string): Promise<boolean> {
   const plain = without(folder, NO_FOLLOW);
   if (within(home, plain) || (mac && within(DATA_VOLUME + home, plain))) return true;
+  const id = await idOf(folder);
+  if (!id) return false;
+  for (const q of upwards(home)) if ((await idOf(q)) === id) return true;
+  return false;
+}
+
+/**
+ * The same, and also true when the home folder is found by going down from
+ * `folder`, as when it is mounted there. Only for refusing `folder`: what it
+ * holds takes part in the answer.
+ */
+export async function holdsHome(folder: string, home: string): Promise<boolean> {
+  if (await aboveHome(folder, home)) return true;
   const id = await idOf(home);
   if (!id) return false;
-  // `folder` can be another name of the home folder or of one above it.
+  // `folder` can be another name of any of the folders above the home folder.
   const parts = path.relative(path.parse(home).root, home).split(path.sep).filter(Boolean);
   for (let i = 0; i <= parts.length; i++) if ((await idOf(path.join(folder, ...parts.slice(i)))) === id) return true;
   return false;
@@ -225,12 +242,13 @@ async function below(real: string, folder: string): Promise<string | null> {
  * person's. It is followed to a shared folder only while it stays inside that
  * repository and does not lead to a hidden folder of it (`hidden` says which
  * are; null: all may be read). Returns the link that does not, and its repository.
- * A repository that is the home folder itself, or above it, is the person's own.
+ * A repository that is the home folder itself, or above it, is the person's own:
+ * that is settled without looking at what the repository holds.
  */
 export async function strayLink(links: string[], real: string, home: string, hidden: ((rel: string) => boolean) | null): Promise<{ link: string; repository: string; out: boolean } | null> {
   for (const link of links) {
     const repository = await repositoryOf(path.dirname(link));
-    if (!repository || (await holdsHome(repository, home))) continue;
+    if (!repository || (await aboveHome(repository, home))) continue;
     const rel = await below(real, repository);
     if (rel === null) return { link, repository, out: true };
     if (hidden?.(rel)) return { link, repository, out: false };

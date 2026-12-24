@@ -301,6 +301,35 @@ console.log("\n[4b] paid per call by the wallet, at once near the session limit"
   await srv.close();
 }
 
+console.log("\n[4c] paid per call by the wallet, and the answer to the payment is lost or cannot tell");
+{
+  // Calling again signs another payment: whoever reads the error has to know that this one may have been charged.
+  const WARNS = /signed for this call and ToolSnap may have charged it\. Before you call it again/;
+  const srv = await server(ok);
+  const turnedDown = rpcError(402, { x402Version: 2, accepts: [ACCEPT] });
+  for (const [what, answer, warns] of [
+    ["the connection is cut", () => "drop", true],
+    ["HTTP 500 with no body", () => ({ status: 500 }), true],
+    ["HTTP 502 with a page of the edge", () => ({ status: 502, body: "<html>bad gateway</html>" }), true],
+    ["an error of the server that does not say", rpcError(-32603), true],
+    ['an error that says "unknown"', d1({ charged: "unknown", refundQueued: true }), true],
+    ["an error that says it did not charge", d1({ charged: false }), false],
+    ["an error from before running", rpcError(-32602), false],
+    ["refused at the door (HTTP 429)", () => ({ status: 429 }), false],
+    ["the payment is turned down", turnedDown, false],
+    ["the call is paid and runs", ok, false],
+    ["the call is charged and fails, and the server says so", paid({ success: true, charged_usdc: "0.01" }), false],
+  ] as [string, Answer, boolean][]) {
+    const before = srv.calls().length;
+    srv.st.answer = (b) => (b.params._meta?.["x402/payment"] ? answer(b) : paid({ success: false }, true, { structuredContent: { x402Version: 2, accepts: [ACCEPT] } })(b));
+    const c = companion(srv.url, "x402");
+    const r = await c.call("paid_tool");
+    const sent = srv.calls().slice(before).filter((x) => x.meta?.["x402/payment"]).length;
+    check(WARNS.test(r.text) === warns && /transfers of 0x[0-9a-fA-F]{40} on Base: it can still appear there for up to 10 minutes\./.test(r.text) === warns && sent === 1 && c.payer.spentMicro === 10_000n, `${what}: ${warns ? "warns" : "no warning"}, ${sent} payment sent, ${c.payer.spentMicro} counted`);
+  }
+  await srv.close();
+}
+
 console.log("\n[5] with no price list, the per-call limit is reserved");
 {
   const srv = await server(ok);

@@ -367,16 +367,29 @@ export class Payer {
     if (why) return note(resp, why.replace("Not run:", "Not paid:"));
     // Reserved before any await: a signed authorization can be settled.
     this.spentMicro += amount;
+    let w: Wallet | null = null;
     let payment: unknown;
     try {
-      const w = await this.walletFor(signal);
+      w = await this.walletFor(signal);
       if (w && !signal?.aborted) payment = await w.signPayment({ amount, payTo, validSeconds: Number(accept.maxTimeoutSeconds ?? 300) || PAY_MAX_VALID_SECONDS });
     } finally {
       if (!payment) this.spentMicro -= amount; // nothing was signed
     }
-    if (!payment) return resp; // no wallet, or cancelled while it opened: the server's notice, untouched
+    if (!w || !payment) return resp; // no wallet, or cancelled while it opened: the server's notice, untouched
     this.cfg.log(`paying ${microToUsdc(amount)} USDC for ${tool} (session total ${microToUsdc(this.spentMicro)})`);
-    return send({ "x402/payment": payment });
+    // Calling again signs another payment, so an answer that is lost or cannot tell says that this one may have been charged.
+    const signed = `A payment of ${microToUsdc(amount)} USDC was signed for this call and ToolSnap may have charged it. Before you call it again, which signs another payment, look at the USDC transfers of ${w.address} on Base: it can still appear there for up to ${PAY_MAX_VALID_SECONDS / 60} minutes. Its ${staysCounted(amount)}`;
+    let answer: RpcResponse;
+    try {
+      answer = await send({ "x402/payment": payment });
+    } catch (err) {
+      if (err instanceof NotDelivered) throw err; // it never reached the tools: nobody charged it
+      throw new Error(`${(err instanceof Error ? err.message : String(err)).replace(/\.$/, "")}. ${signed}`);
+    }
+    const charge = reportedCharge(answer);
+    const silent = charge === null && answer.error && !neverRan(answer.error) && !paymentRequired(answer);
+    if (!answer.error || !(charge === "unknown" || silent)) return answer;
+    return { ...answer, error: { ...answer.error, message: `${String(answer.error.message).replace(/\.$/, "")}. ${signed}` } };
   }
 
   /**

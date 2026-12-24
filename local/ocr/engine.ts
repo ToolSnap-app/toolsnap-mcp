@@ -278,7 +278,7 @@ export async function loadEngine(langs: Lang[], dir = engineDir()): Promise<Load
 function missingLine(dir: string, lang?: Lang): string {
   const what = lang ? `the ${lang} language data is not installed` : "the OCR engine is not installed";
   return (
-    `pdf_ocr: ${what}. It is an optional download of about 13 MB (Tesseract and PDFium in WebAssembly, plus English and Spanish data), ` +
+    `pdf_ocr: ${what}. It is an optional download of about 47 MB, 13 MB of it kept (Tesseract and PDFium in WebAssembly, plus English and Spanish data), ` +
     `from registry.npmjs.org with pinned hashes, kept in ${dir}. The user installs it once, in a terminal: ${INSTALL_COMMAND}` +
     (lang ? ` --langs ${LANGS.join(",")}` : "") +
     ` . After that pdf_ocr works without network.`

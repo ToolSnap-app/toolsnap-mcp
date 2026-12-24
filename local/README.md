@@ -63,7 +63,7 @@ options, transport stdio. To keep everything on your machine, add `--offline`.
 Check it from a terminal: `npx -y toolsnap --version`.
 
 `npx -y toolsnap` takes the latest version each time it starts. To stay on one
-version (it can sign payments if you give it a wallet), write `toolsnap@0.2.0`
+version (it can sign payments if you give it a wallet), write `toolsnap@0.3.0`
 instead and update on purpose. Every version is published from this
 repository's workflow with npm provenance: `npm audit signatures` checks it.
 
@@ -143,7 +143,8 @@ Limits, with the API key and with the wallet alike:
   charges it after all, its price is reserved from the next call on. While
   the list cannot be read, every call reserves the per-call limit. A payment
   the wallet signs for one call counts from the moment it is signed, even if
-  the server then turns it down. So does an automatic deposit; of the call it
+  the server then turns it down; if its answer is lost, the error says that it
+  may have been charged. An automatic deposit counts the same way; of the call it
   was made for, only what it costs above the deposit counts on top.
 - If the client cancels a call (`notifications/cancelled`, which clients also
   send when they give up on one), the companion signs nothing more for it, and

@@ -21,6 +21,7 @@ import {
   SettlementError,
   rpcErrorText,
   THIS_ATTEMPT,
+  RETRY_LATER_META_KEY,
   recordSettledNonce,
   isWhitelistedPayer,
   estimateCogsUsdc,
@@ -291,7 +292,7 @@ async function handleAccountDeposit(
     return buildDepositRequiredResponse(
       id,
       env,
-      "This payment authorization is already in use by another deposit, or was already spent. Sign a new authorization (new nonce) and retry."
+      `This payment authorization is already in use by another deposit, or was already spent. ${THIS_ATTEMPT} A new payment needs a new nonce.`
     );
   }
   if (reservation.kind === "unavailable") {
@@ -1093,6 +1094,7 @@ export async function dispatch(
                   },
                 ],
                 isError: true,
+                ...(unavailable ? { _meta: { [RETRY_LATER_META_KEY]: true } } : {}),
               });
             }
             try {
@@ -1616,6 +1618,7 @@ export async function dispatch(
               },
             ],
             isError: true,
+            _meta: { [RETRY_LATER_META_KEY]: true },
           });
         }
         const ownCost = hasOwnCost(toolName);
@@ -1637,7 +1640,7 @@ export async function dispatch(
         });
         if (reservation.kind === "in_use") {
           const reason =
-            "This payment authorization is already in use by another call, or was already spent. Sign a new authorization (new nonce) and retry.";
+            `This payment authorization is already in use by another call, or was already spent. ${THIS_ATTEMPT} A new payment needs a new nonce.`;
           log({
             toolName,
             paymentType: "402_rejected",
@@ -1697,6 +1700,7 @@ export async function dispatch(
               },
             ],
             isError: true,
+            _meta: { [RETRY_LATER_META_KEY]: true },
           });
         }
 

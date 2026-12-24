@@ -583,6 +583,12 @@ export function rpcErrorText(err: unknown): string {
 export const THIS_ATTEMPT =
   "Nothing ran and nothing was charged on this attempt. If you already sent this same authorization before, check whether that payment went through before paying again.";
 
+/**
+ * _meta key of a tool error that asks to retry in a few minutes: it is us who
+ * cannot serve right now, and nothing ran. The HTTP door answers it with 503.
+ */
+export const RETRY_LATER_META_KEY = "toolsnap/retry-later";
+
 // ---------------------------------------------------------------------------
 // buildPaymentRequiredResponse
 // ---------------------------------------------------------------------------
@@ -928,7 +934,7 @@ export async function verifyPayment(
     if (nonceUsed.result) {
       return {
         ok: false,
-        reason: "Authorization nonce already used or canceled on-chain. Sign a new authorization (new nonce).",
+        reason: `Authorization nonce already used or canceled on-chain. ${THIS_ATTEMPT} A new payment needs a new nonce.`,
       };
     }
 

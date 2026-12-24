@@ -63,6 +63,33 @@ async function shouldAlert(kv: KVNamespace | undefined, key: string, ttlSec: num
   return true;
 }
 
+const SCREENING_TTL_SEC = 24 * HOUR_SEC;
+
+/**
+ * CDP's screening does not say whether it turns down the payer or our own
+ * address. The first wallet it stops pages; another one within 24 h pages again,
+ * since it is then probably ours. Two pages per code at most, and one that
+ * cannot tell (KV down) pages anyway.
+ */
+async function screeningPage(kv: KVNamespace | undefined, key: string, payer: string): Promise<"first" | "other" | null> {
+  if (!kv) return "first";
+  const wallet = payer.toLowerCase();
+  try {
+    const seen = await kv.get(key);
+    if (!seen) {
+      await kv.put(key, `${Date.now()} ${wallet}`, { expirationTtl: SCREENING_TTL_SEC });
+      return "first";
+    }
+    const [since, firstWallet] = seen.split(" ");
+    if (!firstWallet || firstWallet === wallet) return null;
+    // Keyed by when the first page went out, so that it does not silence the next day's.
+    return (await shouldAlert(kv, `${key}:other:${since}`, SCREENING_TTL_SEC)) ? "other" : null;
+  } catch (err) {
+    console.warn("alert throttle KV failed:", err instanceof Error ? err.message : String(err));
+    return "first";
+  }
+}
+
 export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: ErrorEventParams): void {
   ctx.waitUntil(
     (async () => {
@@ -134,11 +161,17 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
           // tools, so that one client's mistake does not hide it.
           const stopsAll = [WALLET_UNCHECKED_LOG, CDP_REFUSED_LOG, CDP_DECLINED_LOG].some((c) => detail?.startsWith(c));
           key = `alert:err:402v:${stopsAll ? detail : toolName}`;
-          // CDP's screening usually stops one payer, who may keep trying: once a day.
-          ttlSec = detail?.startsWith(CDP_DECLINED_LOG) ? 24 * HOUR_SEC : HOUR_SEC;
+          ttlSec = HOUR_SEC;
         }
 
-        if (!(await shouldAlert(env.X402_NONCES, key, ttlSec))) return;
+        // CDP's screening usually stops one payer, who may keep trying: screeningPage
+        // counts wallets instead of repeating by the hour.
+        let otherWallet = false;
+        if (paymentType === "402_rejected" && detail?.startsWith(CDP_DECLINED_LOG)) {
+          const which = await screeningPage(env.X402_NONCES, key, payer);
+          if (!which) return;
+          otherWallet = which === "other";
+        } else if (!(await shouldAlert(env.X402_NONCES, key, ttlSec))) return;
 
         const provider = classifyProvider(detail);
         const lines = [
@@ -147,7 +180,9 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
           detail ? `detail: ${detail}` : null,
           `payer: ${truncatePayer(payer)}${client ? ` · client: ${client}` : ""}`,
           detail?.includes(CDP_DECLINED_LOG)
-            ? "CDP rechaza por cumplimiento la cartera que paga o la nuestra de cobro. Mira en el panel si le pasa a varias carteras: entonces es la nuestra, y nadie puede pagar por llamada hasta que Coinbase la acepte. Se reclama en el Discord de CDP."
+            ? otherWallet
+              ? "Es la segunda cartera distinta que CDP rechaza en 24 horas: probablemente es la nuestra de cobro, y entonces nadie puede pagar por llamada hasta que Coinbase la acepte. Confírmalo en el panel y reclámalo en el Discord de CDP."
+              : "CDP rechaza por cumplimiento la cartera que paga o la nuestra de cobro. Mira en el panel si le pasa a varias carteras: entonces es la nuestra, y nadie puede pagar por llamada hasta que Coinbase la acepte. Se reclama en el Discord de CDP."
             : null,
           polarOrder
             ? "Pago cobrado que puede estar sin abonar. Polar lo reintenta solo durante una hora como mucho. Después, busca el evento en Polar → Settings → Webhooks → toolsnap-fiat-credits → Deliveries. Si su última entrega no es un 200 y no has devuelto el pago, pulsa Redeliver cuando el motivo esté resuelto y comprueba que sale un 200. No abona dos veces."
@@ -156,10 +191,11 @@ export function maybeAlertError(env: AlertEnv, ctx: ExecutionContext, params: Er
 
         // What survives to this line is a page, so the alert agent gets it too
         // (shadow mode: it answers with a verdict under the alert, see agent.ts).
-        // Its dedupe key doubles as the incident fingerprint.
+        // Its dedupe key doubles as the incident fingerprint; the second wallet
+        // of CDP's screening is an incident of its own.
         await page(env, lines.join("\n"), {
           kind: paymentType,
-          fingerprint: key,
+          fingerprint: otherWallet ? `${key}:other` : key,
           facts: { tool: toolName, payment_type: paymentType, provider },
           untrusted: { detail, payer, client, client_name: clientName },
           tool: toolName,

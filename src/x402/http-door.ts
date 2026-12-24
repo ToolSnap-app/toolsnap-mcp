@@ -14,7 +14,7 @@
 
 import type { Env } from "../index.js";
 import { dispatch } from "../mcp/server.js";
-import { requiresPayment, getToolPrice, isPaymentRequiredResult, type ToolPrice } from "./middleware.js";
+import { requiresPayment, getToolPrice, isPaymentRequiredResult, RETRY_LATER_META_KEY, type ToolPrice } from "./middleware.js";
 import { AI_TOOL_NAMES } from "../ai/config.js";
 import { HTTP_TOOL_PREFIX, buildHttpPaymentRequired } from "./discovery.js";
 
@@ -191,6 +191,8 @@ export async function handleX402HttpTool(
     // PAYMENT-REQUIRED: the payment may be in doubt (settlement_pending,
     // settlement_unconfirmed), and answering a challenge would be paying again.
     if (settlement) return jsonOut({ error: text }, 402, settlementHeader);
+    // We could not serve just now: nothing wrong with the request.
+    if (r.result._meta?.[RETRY_LATER_META_KEY]) return jsonOut({ error: text }, 503);
     // Pricing or tool failure: the MCP gate never settles on these.
     return jsonOut({ error: text }, 422);
   }

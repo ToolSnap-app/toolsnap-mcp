@@ -32,19 +32,23 @@
  * Outcomes:
  *  - paid:       a transaction meeting the rule (its hash is returned; the
  *                caller records it, unique, so it can never count twice).
- *  - unpaid:     final: the nonce is not used (and nobody may have a transaction
- *                out there), was canceled, or was spent by a transaction that
- *                is not this exact call to us.
+ *  - unpaid:     the nonce was canceled, was spent by a transaction that is not
+ *                this exact call to us, or is not used in a block late enough
+ *                to show it, and either nobody else can have sent the transfer
+ *                or USDC would refuse it now (balance gone, expired).
  *  - pending:    a transaction we know of is not mined yet, nonce still unused.
  *  - unresolved: the nonce is spent but the transaction is not visible yet (a
  *                lagging load-balanced RPC), ours included, the facilitator may
- *                have sent one and has not said, or the chain could not be read.
- *                Callers withhold and page a human.
+ *                have sent one and has not said, the chain could not be read, or
+ *                every RPC answered from too old a block. Callers withhold and
+ *                page a human.
  *
- * "Not used" is only as good as the RPC that says it: public ones can be 20 s
- * behind. So what the settler knew counts (SettlementFacts), and once our
- * transaction reverted the nonce is read at the block after it: an RPC that
- * does not have that block answers with an error, never with an older state.
+ * "Not used" is only as good as the block it was read at: public RPCs can be
+ * 20 s behind. So the nonce is read together with the number and the time of
+ * the block that answers, and "not used" counts only from a block after the
+ * settler gave up or, if our transaction reverted, after that one. Each attempt
+ * starts with a different RPC. What the settler knew counts too
+ * (SettlementFacts), as a doubt and never as proof.
  *
  * Reads use retryCount 0 (decision 16): this loop is the retry. RPC calls per
  * check: at most 6 per attempt plus one block-number read, and the expensive
@@ -53,6 +57,7 @@
 import {
   createPublicClient,
   getAddress,
+  parseAbi,
   parseAbiItem,
   encodeEventTopics,
   decodeAbiParameters,
@@ -64,18 +69,15 @@ import { base } from "viem/chains";
 import { USDC_ADDRESS, type SettlementFacts } from "./middleware.js";
 import { baseTransport, type BaseRpcEnv } from "./rpc.js";
 
-const AUTHORIZATION_STATE_ABI = [
-  {
-    inputs: [
-      { name: "authorizer", type: "address" },
-      { name: "nonce", type: "bytes32" },
-    ],
-    name: "authorizationState",
-    outputs: [{ name: "", type: "bool" }],
-    stateMutability: "view",
-    type: "function",
-  },
-] as const;
+const USDC_STATE_ABI = parseAbi([
+  "function authorizationState(address authorizer, bytes32 nonce) view returns (bool)",
+  "function balanceOf(address account) view returns (uint256)",
+]);
+/** Multicall3 says which block it runs in, so the state and its block come from one RPC. */
+const BLOCK_ABI = parseAbi([
+  "function getBlockNumber() view returns (uint256)",
+  "function getCurrentBlockTimestamp() view returns (uint256)",
+]);
 
 export const AUTHORIZATION_USED_EVENT = parseAbiItem(
   "event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)"
@@ -98,8 +100,16 @@ const TWA_SELECTORS = new Map<string, readonly { type: string }[]>([
   [toFunctionSelector("transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,bytes)"), [...TWA_HEAD, { type: "bytes" }]],
 ]);
 
-/** Blocks searched for the nonce's events: ~1 h on Base, the longest validity verifyPayment accepts. */
+/**
+ * Blocks searched for the nonce's events: 6 minutes on Base (0.2 s a block,
+ * measured 2026-12-24). A nonce spent earlier ends "unresolved".
+ */
 const LOG_WINDOW_BLOCKS = 1_800n;
+/**
+ * Seconds that the timestamp of a block may run ahead of the clock when a
+ * transaction gets into it (under 1 measured), plus our own clock's error.
+ */
+const BLOCK_CLOCK_MARGIN_S = 2n;
 
 let pollDelaysMs = [0, 2_500, 2_500, 3_000];
 
@@ -177,6 +187,19 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
   }) as Hex[];
   const canceledSig = (encodeEventTopics({ abi: [AUTHORIZATION_CANCELED_EVENT], eventName: "AuthorizationCanceled" }) as Hex[])[0];
   const client = createPublicClient({ chain: base, transport: baseTransport(env, { retryCount: 0 }) });
+  // The settler has just answered: what it did is in the blocks up to here.
+  const askedAt = BigInt(Math.floor(Date.now() / 1000));
+  /** The nonce, the payer's balance and the block they were read at, starting with the RPC of that turn. */
+  const readState = (turn: number) =>
+    createPublicClient({ chain: base, transport: baseTransport(env, { retryCount: 0, first: turn }) }).multicall({
+      allowFailure: false,
+      contracts: [
+        { address: USDC_ADDRESS, abi: USDC_STATE_ABI, functionName: "authorizationState", args: [from, nonce] },
+        { address: USDC_ADDRESS, abi: USDC_STATE_ABI, functionName: "balanceOf", args: [from] },
+        { address: base.contracts.multicall3.address, abi: BLOCK_ABI, functionName: "getBlockNumber" },
+        { address: base.contracts.multicall3.address, abi: BLOCK_ABI, functionName: "getCurrentBlockTimestamp" },
+      ],
+    });
 
   const txCache = new Map<string, { to: string | null; input: string } | null>();
   const getTx = async (hash: string) => {
@@ -207,7 +230,7 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
   let spent = req.nonceSpent === true;
   let latest: bigint | null = null;
   let last: PaidCheck = { status: "unresolved", reason: "not checked" };
-  for (const delay of pollDelaysMs) {
+  for (const [turn, delay] of pollDelaysMs.entries()) {
     await sleep(delay);
     try {
       // 1. The transaction we know of, if any.
@@ -220,23 +243,24 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
       }
       notOurs ||= !!tx && !oursExact;
 
-      // 2. Is the nonce spent at all? If ours reverted, whatever beat it is in
-      // the same block or before: ask at the next one, since an RPC may serve
-      // the latest block while it is still being filled.
-      spent ||= await client.readContract({
-        address: USDC_ADDRESS,
-        abi: AUTHORIZATION_STATE_ABI,
-        functionName: "authorizationState",
-        args: [from, nonce],
-        ...(revertedIn === null ? {} : { blockNumber: revertedIn + 1n }),
-      });
+      // 2. Is the nonce spent at all?
       if (!spent) {
-        // Nobody else's could go through either: what stopped ours stops it.
-        if (revertedIn !== null) return { status: "unpaid", reason: `transaction ${req.txHash} reverted, authorization not used on-chain` };
-        if (req.txHash && !notOurs) last = { status: "pending", reason: `transaction ${req.txHash} not mined yet` };
-        else if (req.maybeSent) last = { status: "unresolved", reason: "authorization not used on-chain yet, but the facilitator may have sent it" };
-        else last = { status: "unpaid", reason: "authorization not used on-chain" };
-        continue;
+        const [used, balance, block, time] = await readState(turn);
+        spent = used;
+        if (!used) {
+          const unused = `${revertedIn === null ? "" : `transaction ${req.txHash} reverted, `}authorization not used on-chain`;
+          // If ours reverted, whatever beat it is in the same block or before.
+          // Not that same block: an RPC may serve it while it is being filled.
+          const lateEnough = revertedIn === null ? time > askedAt + BLOCK_CLOCK_MARGIN_S : block > revertedIn;
+          const refused = balance < want.value ? "the payer's USDC balance does not cover it" : time >= want.validBefore ? "it has expired" : null;
+          if (req.txHash && !notOurs && revertedIn === null) last = { status: "pending", reason: `transaction ${req.txHash} not mined yet` };
+          else if (!lateEnough) last = { status: "unresolved", reason: `${unused} as of block ${block}, too early to tell` };
+          else if (!req.maybeSent && !notOurs) return { status: "unpaid", reason: unused };
+          // The facilitator may still get it through: keep looking to the end.
+          else if (refused) last = { status: "unpaid", reason: `${unused}, and ${refused}` };
+          else last = { status: "unresolved", reason: `${unused} yet, but the facilitator may have sent it` };
+          continue;
+        }
       }
 
       // 3. Spent: by what? One query for both events of this (payer, nonce).

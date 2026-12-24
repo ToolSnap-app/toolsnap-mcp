@@ -959,10 +959,7 @@ export interface SettlementResult {
 export interface SettlementFacts {
   /** The nonce is already spent. By what, the chain tells. */
   nonceSpent?: boolean;
-  /**
-   * The facilitator may have sent the transfer without telling us. false when
-   * USDC told our relayer that it cannot have (see NONCE_UNUSED_REASON).
-   */
+  /** The facilitator may have sent the transfer, or still send it, without telling us. */
   maybeSent?: boolean;
   /** A transaction the facilitator says it sent. */
   txHash?: string | null;
@@ -982,12 +979,6 @@ export const settlementFacts = (err: unknown): SettlementFacts => (err instanceo
 
 /** USDC's own words when the nonce of a transferWithAuthorization is spent. */
 export const NONCE_SPENT_REASON = /authorization is used or canceled/i;
-/**
- * What USDC only checks once it has seen that the nonce is not spent: the
- * transfer was not made, and cannot be by anyone while that lasts. Expiry, the
- * blacklist and a pause come before the nonce and say nothing about it.
- */
-const NONCE_UNUSED_REASON = /exceeds balance|invalid signature/i;
 
 /** The reason USDC gave for reverting a call, or null if it was not USDC that failed. */
 function usdcRevertReason(err: unknown): string | null {
@@ -1042,8 +1033,9 @@ export async function settlePayment(
   try {
     txHash = await walletClient.writeContract(transferCall(authorization, parts));
   } catch (err) {
-    const reason = usdcRevertReason(err) ?? "";
-    throw new SettlementError(rpcErrorText(err), NONCE_SPENT_REASON.test(reason) ? { nonceSpent: true } : NONCE_UNUSED_REASON.test(reason) ? { maybeSent: false } : {});
+    // Any other refusal ("exceeds balance") says nothing about the nonce: the
+    // RPC that gave it may be behind.
+    throw new SettlementError(rpcErrorText(err), NONCE_SPENT_REASON.test(usdcRevertReason(err) ?? "") ? { nonceSpent: true } : {});
   }
 
   // The payer has paid from here on: nothing below may throw.

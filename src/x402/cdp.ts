@@ -165,8 +165,8 @@ export function buildCdpRequest(
 
 type CdpCall =
   | { ok: true; status: number; data: Record<string, unknown>; extensionResponses: Record<string, unknown> | null }
-  /** status: the HTTP status, "not sent" if the request never left, or null with no answer. */
-  | { ok: false; status: number | "not sent" | null; reason: string };
+  /** status: the HTTP status, or null with no answer. */
+  | { ok: false; status: number | null; reason: string };
 
 function decodeExtensionResponses(h: string | null): Record<string, unknown> | null {
   if (!h) return null;
@@ -185,10 +185,9 @@ function decodeExtensionResponses(h: string | null): Record<string, unknown> | n
  */
 async function postCdp(env: CdpEnv, op: "verify" | "settle", body: CdpRequest): Promise<CdpCall> {
   const path = `${CDP_FACILITATOR_BASE_PATH}/${op}`;
-  let status: number | "not sent" | null = "not sent";
+  let status: number | null = null;
   try {
     const jwt = await cdpJwt(env.CDP_API_KEY_ID!, env.CDP_API_KEY_SECRET!, "POST", path);
-    status = null;
     const res = await fetch(`https://${CDP_FACILITATOR_HOST}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${jwt}` },
@@ -248,14 +247,19 @@ export type CdpSettleResult =
   | { kind: "failed"; reason: string; facts: SettlementFacts }
   | { kind: "unavailable"; reason: string; facts: SettlementFacts };
 
+/** CDP's reasons (it documents over 40) for a nonce that is already spent. */
+const NONCE_SPENT_CODE = /nonce_(already_)?used/;
+/** Those that it gives once it has tried to send, so they do not rule it out. */
+const TRIED_TO_SEND_CODE = /pending|timed_out|receipt|node_failure/;
+
 /**
- * Could CDP have sent the transfer, given how it answered? Only a 4xx says it
- * turned the request down (408 and 409 do not); a 5xx, a timeout or a body we
- * cannot read say nothing.
+ * Could CDP have sent the transfer, given how it answered? A 4xx (408 and 409
+ * aside) or any readable reason says it turned the request down; a 5xx, a
+ * timeout or a body we cannot read say nothing.
  */
-function mayHaveSent(status: number | "not sent" | null): boolean {
-  if (status === "not sent") return false;
-  return status === null || status < 400 || status >= 500 || status === 408 || status === 409;
+function mayHaveSent(status: number | null, errorReason?: unknown): boolean {
+  if (status === null || status >= 500 || status === 408 || status === 409) return true;
+  return errorReason ? TRIED_TO_SEND_CODE.test(String(errorReason)) : status < 400;
 }
 
 export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettleResult> {
@@ -293,7 +297,7 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
     return {
       kind: "failed",
       reason: `CDP settle: ${reason}`,
-      facts: { nonceSpent: /nonce_used/.test(String(d.errorReason)) || NONCE_SPENT_REASON.test(reason), maybeSent: mayHaveSent(r.status), txHash: sentTx },
+      facts: { nonceSpent: NONCE_SPENT_CODE.test(String(d.errorReason)) || NONCE_SPENT_REASON.test(reason), maybeSent: mayHaveSent(r.status, d.errorReason), txHash: sentTx },
     };
   }
 }

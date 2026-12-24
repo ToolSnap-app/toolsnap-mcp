@@ -582,7 +582,7 @@ async function checkAbuseRateLimit(env: Env, key: string): Promise<boolean> {
 }
 
 /** A SettlementResult plus which settler took it and whether CDP still reports it pending. */
-type PerCallSettlement = SettlementResult & { pending: boolean; detail: string };
+type PerCallSettlement = SettlementResult & { pending: boolean; detail: string; facts?: SettlementFacts };
 
 /**
  * Settle a verified pay-per-call payment: through the CDP facilitator when a
@@ -613,9 +613,9 @@ async function settleX402(
     console.warn(`CDP settle unavailable, settling via relayer: ${s.reason}`);
     try {
       const r = await settlePayment(authorization, signature, env);
-      return { ...r, pending: false, detail: "settler=relayer (cdp settle unavailable)" };
+      // CDP may have sent it too, or still be at it: ours can lose to it.
+      return { ...r, pending: false, detail: "settler=relayer (cdp settle unavailable)", facts: s.facts };
     } catch (err) {
-      // CDP may have sent it before failing, unless the relayer knows better.
       throw new SettlementError(rpcErrorText(err), { ...s.facts, ...settlementFacts(err) });
     }
   }
@@ -1756,6 +1756,7 @@ export async function dispatch(
           try {
             const s = await settleX402(env, cdpRequest, auth, verifyResult.signature!);
             settlement = s;
+            facts = s.facts ?? {};
             // A16 — the relayer paid the gas (CDP off or unavailable): check its floor.
             if (s.detail.startsWith("settler=relayer")) ctx.waitUntil(maybeCheckRelayerBalance(env));
             // Keep the "cdp verify unavailable" note when the relayer settled.

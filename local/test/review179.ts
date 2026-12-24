@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { recoverTypedDataAddress } from "viem";
 import { check, done, here, initialized, onlineEnv, startClient, tmpDir } from "./_support.js";
 import { basics, rpcResult, startFake, startRemote } from "./_remote.js";
-import { parsePriceList, Payer, usdcToMicro } from "../payments.js";
+import { depositVia, parsePriceList, Payer, usdcToMicro } from "../payments.js";
 import { spawn } from "node:child_process";
 import { Remote } from "../remote.js";
 import { createServer } from "../server.js";
@@ -29,14 +29,14 @@ function inProcess(url: string, cfg: Partial<ConstructorParameters<typeof Payer>
     allowedPayTo: [TEST_PAY_TO],
     prepaid: false,
     autoDepositMicro: 0n,
-    walletKey: () => WALLET,
+    walletKey: async () => WALLET,
     walletModule,
     listPrices: async () => ({ paid: new Map(), free: new Set() }),
     enforcesMaxCharge: () => remote.enforcesMaxCharge(),
+    depositCall: depositVia(remote),
     log: () => {},
     ...cfg,
   });
-  payer.depositCall = (p) => remote.callTool("account_deposit", {}, { "x402/payment": p });
   const out: string[] = [];
   const server = createServer({ send: (l) => out.push(l), offline: false, remote, payer, roots: [dir] });
   let n = 0;

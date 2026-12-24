@@ -45,13 +45,15 @@ export interface PaymentConfig {
   /** TOOLSNAP_AUTO_DEPOSIT_USDC in micro-USDC; 0 = never deposit. */
   autoDepositMicro: bigint;
   /** Returns the wallet key, or null. Called at most once, never with an API key. */
-  walletKey(): string | null;
+  walletKey(): Promise<string | null>;
   /** Where dist/wallet.mjs lives. */
   walletModule: string;
   /** The server's price list: balance price (micro-USDC) of each paid tool, and the free tools. */
   listPrices(): Promise<PriceList>;
   /** Whether the server enforces a maximum charge sent with an API key call, as it said at most `maxAgeMs` ago. Rejects if it cannot be reached. */
   enforcesMaxCharge(maxAgeMs?: number): Promise<boolean>;
+  /** Sends a signed deposit: depositVia the server. Required: without it, a deposit would be signed and counted, and never sent. */
+  depositCall: DepositCall;
   log(msg: string): void;
 }
 
@@ -183,9 +185,6 @@ export class Payer {
 
   constructor(private cfg: PaymentConfig) {}
 
-  /** Set by whoever creates the payer: depositVia its server. */
-  depositCall: DepositCall = async () => null;
-
   /** Null when a charge of `price` fits both caps; otherwise the reason, with how to raise the cap. */
   private overCap(price: bigint, tool: string, why: "known" | "unknown" | "dynamic" = "known"): string | null {
     if (price > this.cfg.maxPriceMicro) {
@@ -234,7 +233,7 @@ export class Payer {
       this.wallet = (async () => {
         let key: string | null;
         try {
-          key = this.cfg.walletKey();
+          key = await this.cfg.walletKey();
         } catch (err) {
           this.cfg.log(err instanceof Error ? err.message : String(err));
           return null;
@@ -242,7 +241,7 @@ export class Payer {
         if (!key) return null;
         const mod = (await import(pathToFileURL(this.cfg.walletModule).href)) as typeof import("./wallet.js");
         const wallet = await mod.createWallet(key);
-        // Reading the key (the keychain may stop to ask the person) and loading the module block this process.
+        // Loading the module and creating the account block this process for some tenths of a second.
         // What the client sent meanwhile, a cancellation say, waits unread: it is read here, before anything is
         // signed. One turn of the event loop may already be past its input, so there are two.
         await loopTurn();
@@ -251,6 +250,24 @@ export class Payer {
       })();
     }
     return this.wallet;
+  }
+
+  /**
+   * The wallet for one call: null as soon as the call is cancelled, so that it
+   * holds nothing while the keychain waits for the person, who may never answer.
+   */
+  private async walletFor(signal?: AbortSignal): Promise<Wallet | null> {
+    const opening = this.getWallet();
+    if (!signal) return opening;
+    if (signal.aborted) return null;
+    let cancel!: () => void;
+    const cancelled = new Promise<null>((r) => (cancel = () => r(null)));
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      return await Promise.race([opening, cancelled]);
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
   }
 
   /**
@@ -309,12 +326,14 @@ export class Payer {
     let meta: Record<string, unknown> | undefined;
     if (max !== null) meta = { [MAX_CHARGE_META_KEY]: max.toString() };
     else if (this.cfg.prepaid && reserved > 0n) {
-      const w = await this.getWallet();
-      if (signal?.aborted) {
-        this.spentMicro -= reserved;
-        throw new Cancelled();
+      try {
+        const w = await this.walletFor(signal);
+        if (signal?.aborted) throw new Cancelled();
+        if (w) meta = { "x402/prepaid-spend": await w.signSpend(tool, reserved) };
+      } catch (err) {
+        this.spentMicro -= reserved; // cancelled, or the wallet failed: nothing was signed
+        throw err;
       }
-      if (w) meta = { "x402/prepaid-spend": await w.signSpend(tool, reserved) };
     }
     const c: Sent = { tool, reserved, known, dynamic, max, deposit: 0n };
     const { resp, asked: pr } = await this.run(send, meta, c);
@@ -337,12 +356,14 @@ export class Payer {
     if (why) return note(resp, why.replace("Not run:", "Not paid:"));
     // Reserved before any await: a signed authorization can be settled.
     this.spentMicro += amount;
-    const w = await this.getWallet();
-    if (!w || signal?.aborted) {
-      this.spentMicro -= amount;
-      return resp; // no wallet, or cancelled while it opened: the server's notice, untouched
+    let payment: unknown;
+    try {
+      const w = await this.walletFor(signal);
+      if (w && !signal?.aborted) payment = await w.signPayment({ amount, payTo, validSeconds: Number(accept.maxTimeoutSeconds ?? 300) || PAY_MAX_VALID_SECONDS });
+    } finally {
+      if (!payment) this.spentMicro -= amount; // nothing was signed
     }
-    const payment = await w.signPayment({ amount, payTo, validSeconds: Number(accept.maxTimeoutSeconds ?? 300) || PAY_MAX_VALID_SECONDS });
+    if (!payment) return resp; // no wallet, or cancelled while it opened: the server's notice, untouched
     this.cfg.log(`paying ${microToUsdc(amount)} USDC for ${tool} (session total ${microToUsdc(this.spentMicro)})`);
     return send({ "x402/payment": payment });
   }
@@ -459,7 +480,7 @@ export class Payer {
     let w: Wallet | null = null;
     let payment: unknown;
     try {
-      w = await this.getWallet();
+      w = await this.walletFor(signal);
       if (w && !signal?.aborted) payment = await w.signPayment({ amount, payTo: accept.payTo as string, validSeconds: PAY_MAX_VALID_SECONDS });
     } finally {
       if (!payment) {
@@ -474,7 +495,7 @@ export class Payer {
     let failure = "";
     let left = false;
     try {
-      dep = await this.depositCall(payment, signal, () => void (left = true));
+      dep = await this.cfg.depositCall(payment, signal, () => void (left = true));
     } catch (err) {
       if (err instanceof Cancelled && !left) {
         // Signed and never sent: it stays counted like all that is signed, but nobody can credit it, so the next call may deposit.
@@ -507,7 +528,11 @@ export class Payer {
     }
     try {
       // Signed for what the call reserved, as the first time: never for more.
-      const { resp: again, asked } = await this.run(send, { "x402/prepaid-spend": await w.signSpend(c.tool, c.reserved) }, c);
+      const spend = await w.signSpend(c.tool, c.reserved).catch((err) => {
+        this.spentMicro -= extra; // the call was not signed: only the deposit stays
+        throw err;
+      });
+      const { resp: again, asked } = await this.run(send, { "x402/prepaid-spend": spend }, c);
       if (asked) this.spentMicro -= extra;
       return note(again, made);
     } catch (err) {

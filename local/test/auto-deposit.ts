@@ -9,7 +9,7 @@ import { check, done, here, tmpDir } from "./_support.js";
 import { ACCEPT, basics, rpcResult, startFake, TEST_PAY_TO, type FakeAnswer } from "./_remote.js";
 import { d1UnavailableRpc } from "../../src/d1-errors.js";
 import { describeRefund } from "../../src/x402/pending-refunds.js";
-import { Payer, usdcToMicro, type PriceList } from "../payments.js";
+import { depositVia, Payer, usdcToMicro, type PriceList } from "../payments.js";
 import { NotDelivered, Remote } from "../remote.js";
 import { createServer } from "../server.js";
 
@@ -87,13 +87,13 @@ function companion(url: string, o: Opts = {}) {
     allowedPayTo: [o.payTo ?? TEST_PAY_TO],
     prepaid: o.prepaid ?? true,
     autoDepositMicro: usdcToMicro(o.deposit ?? "0.50"),
-    walletKey: () => (o.wallet === undefined ? WALLET : o.wallet),
+    walletKey: async () => (o.wallet === undefined ? WALLET : o.wallet),
     walletModule: o.walletModule ?? path.resolve(here, "../wallet.ts"),
     listPrices: o.prices ?? (async () => ({ paid: new Map(Object.entries(o.list ?? {})), free: new Set<string>() })),
     enforcesMaxCharge: () => remote.enforcesMaxCharge(),
+    depositCall: o.depositCall ?? depositVia(remote),
     log: () => {},
   });
-  payer.depositCall = o.depositCall ?? ((p) => remote.callTool("account_deposit", {}, { "x402/payment": p }));
   const out: string[] = [];
   const s = createServer({ send: (l) => out.push(l), offline: false, remote, payer, roots: [dir] });
   let n = 0;

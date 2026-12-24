@@ -172,6 +172,12 @@ const SPARSE_CHARS = 200;
 const SPARSE_MODES = ["6", "11"];
 /** Words above this confidence count for a reading, words below it count against it. */
 const GOOD_WORD_CONFIDENCE = 60;
+/** A letter or digit on its own counts for a reading from this confidence on: grain reads as loose letters too, but few of them this clear. */
+const CLEAR_CHAR_CONFIDENCE = 80;
+/** This many clear loose characters, and at least half of the reading, are a grid of figures and not grain. */
+const GRID_CHARS = 6;
+
+const lettersOf = (text: string): number => text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
 
 /**
  * How good a reading of a page is: what it reads well minus what it reads
@@ -181,15 +187,20 @@ const GOOD_WORD_CONFIDENCE = 60;
  */
 export function readingScore(words: Pick<TessWord, "text" | "confidence">[]): number {
   return words.reduce((sum, w) => {
-    const letters = w.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+    const letters = lettersOf(w.text);
     const points = letters * (w.confidence - GOOD_WORD_CONFIDENCE);
-    // Grain reads as loose letters, some of them with high confidence: they never count for a reading.
-    return sum + (letters > 1 ? points : Math.min(0, points));
+    return sum + (letters > 1 || w.confidence >= CLEAR_CHAR_CONFIDENCE ? points : Math.min(0, points));
   }, 0);
 }
 
-/** False when a reading holds no word at all, only loose letters, punctuation and guesses: grain, a smudge or a shadow. Exported for tests. */
+/**
+ * False when a reading holds no word at all, only loose letters, punctuation
+ * and guesses: grain, a smudge or a shadow. A grid of single figures read
+ * clearly (marks, a sudoku) does count. Exported for tests.
+ */
 export function hasWords(words: Pick<TessWord, "text" | "confidence">[]): boolean {
+  const clear = words.filter((w) => w.confidence >= CLEAR_CHAR_CONFIDENCE && lettersOf(w.text) === 1).length;
+  if (clear >= GRID_CHARS && clear * 2 >= words.length) return true;
   return words.some((w) => w.confidence >= MIN_PAGE_CONFIDENCE && /[\p{L}\p{N}]{2}/u.test(w.text));
 }
 

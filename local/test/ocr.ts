@@ -34,6 +34,14 @@ check(readingScore(blankAuto) > readingScore(blankBack), "on the blank back of a
 check(!hasWords(blankAuto) && !hasWords([]), "loose letters and punctuation are no words: that page is blank or illegible, never read");
 check(hasWords(oneTitle) && hasWords(asWords([["12", 91]])), "one title, or a page number, is something read");
 check(!hasWords(asWords([["La", 31], [".", 96], ["|", 95]])), "a guess below the page's confidence bar is no word either");
+// A short table of single figures (drawn, 200 dpi): the reading that skips them must not win for being cleaner.
+const marks = asWords([["Maria", 96], ["Lopez", 96], ["5", 96], ["4", 94], ["A", 96], ["Juan", 96], ["Perez", 96], ["2", 96], ["yá", 39], ["B", 93], ["Ana", 96], ["Ruiz", 96], ["9", 96], ["0", 92], ["Cc", 57], ["Luis", 95], ["Gil", 95], ["6", 96], ["3", 96], ["D", 92], ["Eva", 96], ["Mora", 96], ["3", 96], ["6", 96], ["A", 95], ["Pablo", 96], ["Sanz", 96], ["0", 93], ["9", 96], ["B", 93], ["Rosa", 96], ["Vidal", 96], ["7", 57], ["73", 43], ["C", 77], ["Hugo", 96], ["Marin", 96], ["4", 95], ["5", 96], ["D", 93]]);
+const marksLost = asWords([["Maria", 95], ["Lopez", 96], ["Juan", 96], ["Perez", 96], ["Ana", 96], ["Ruiz", 96], ["Luis", 96], ["Gil", 92], ["Eva", 95], ["Mora", 95], ["Pablo", 95], ["Sanz", 96], ["Rosa", 96], ["Vidal", 96], ["Hugo", 96], ["Marin", 96]]);
+check(readingScore(marks) > readingScore(marksLost), "a short table keeps its single figures, although the reading without them has no noise");
+const grid = asWords([["2", 96], ["5", 97], ["8", 96], ["1", 96], ["-", 82], ["9", 96], ["2", 96], ["5", 96], ["8", 96], ["1", 96], ["6", 96], ["9", 96], ["2", 96], ["5", 96], ["8", 96], ["3", 96], ["6", 96], ["9", 95], ["2", 96], ["5", 97]]);
+check(hasWords(grid) && readingScore(grid) > 0, "a grid of single figures read clearly is something read");
+const blankPencil = asWords([["{", 91], ["J", 38], [":", 75], ["f", 79], ["|", 56], ["1", 61], ["i", 43], ["y", 73], ["í", 27], ["!", 92], ["|", 59], ["i", 78], ["|", 94], ["{", 64], ["i", 84], ["{", 65], ["i", 80], ["{", 87], ["1", 64], ["Á", 79], ["i", 61], ["1", 36], ["x", 27]]);
+check(!hasWords(blankPencil) && !hasWords(grid.slice(0, 5)), "a few loose letters on a blank sheet are not");
 
 // --- time limits (review A1)
 check(ocrLimits({}).pageSeconds === PAGE_SECONDS && ocrLimits({}).callSeconds === CALL_SECONDS, `default limits: ${PAGE_SECONDS} s a page, ${CALL_SECONDS} s a call`);

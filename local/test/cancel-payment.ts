@@ -733,7 +733,7 @@ console.log("\n[11] the built companion, over stdio");
 }
 {
   // With the wallet, as main.ts connects it. It pays only the default server, so every request to it goes to a fake one, and any other fails.
-  const built = async (env: Record<string, string>, asksToPay?: Gate) => {
+  const built = async (env: Record<string, string>, asksToPay?: Gate, paidAnswer = "ran") => {
     const slow = gate();
     const fake = await startFake(async (b): Promise<FakeAnswer> => {
       if (b?.params?.name === "fetch_extract") {
@@ -741,6 +741,7 @@ console.log("\n[11] the built companion, over stdio");
         return rpcResult(b.id, { content: [{ type: "text", text: "ran" }] });
       }
       if (b?.params?.name !== "paid_tool") return basics(b) ?? {};
+      if (b.params._meta) return rpcResult(b.id, { content: [{ type: "text", text: paidAnswer }], _meta: { "x402/payment-response": { success: true, charged_usdc: microToUsdc(PRICE) } } });
       await asksToPay?.wait();
       return rpcResult(b.id, { isError: true, content: [{ type: "text", text: "Payment required" }], structuredContent: { x402Version: 2, resource: { url: "mcp://tool/paid_tool" }, accepts: [ACCEPT] } });
     });
@@ -788,7 +789,8 @@ console.log("\n[11] the built companion, over stdio");
       s.slow.open();
       const ended = await within(15_000, closed.then(() => true));
       check(!asking() && waits && ended && s.signed() === 0, `the client closes ${closes} while the keychain asks the person: it stops asking, nothing is signed (${s.signed()}), and the companion ends once the other call does`);
-      if (closes === "stdin") check(s.c.child.exitCode === 0 && (await s.paying)?.text === "Payment required" && (await s.other)?.text === "ran", "the paid call gets the server's notice, and the other one its answer");
+      check(s.c.child.exitCode === (closes === "stdin" ? 0 : 1), `and its exit code says whether an answer was lost (${s.c.child.exitCode})`);
+      if (closes === "stdin") check((await s.paying)?.text === "Payment required" && (await s.other)?.text === "ran", "the paid call gets the server's notice, and the other one its answer");
       if (!ended) s.c.child.kill();
       await s.close();
     }
@@ -798,6 +800,9 @@ console.log("\n[11] the built companion, over stdio");
     const asksToPay = gate();
     const s = await built({ TOOLSNAP_WALLET_KEY: key }, asksToPay);
     await asksToPay.arrived;
+    // Two more with the same id, which a client should not do.
+    for (let i = 0; i < 2; i++) s.c.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 99, method: "tools/call", params: { name: "paid_tool", arguments: {} } }) + "\n");
+    await s.c.call("ping");
     s.c.child.stdout.destroy();
     const exit = new Promise<true>((r) => s.c.child.once("exit", () => r(true)));
     if (stdin === "closed") s.c.child.stdin.end();
@@ -808,6 +813,31 @@ console.log("\n[11] the built companion, over stdio");
     const ended = await within(15_000, exit);
     check(waits && ended && s.c.child.exitCode === 1 && s.signed() === 0, `nobody reads the answers (stdin ${stdin}) when the server asks to be paid: nothing is signed (${s.signed()}), and the companion ends, saying that one was lost (exit code ${s.c.child.exitCode})`);
     if (!ended) s.c.child.kill();
+    await s.close();
+  }
+  {
+    // printf ... | toolsnap, with an answer that does not fit in a pipe at once.
+    const long = "x".repeat(2_000_000);
+    const s = await built({ TOOLSNAP_WALLET_KEY: key }, undefined, long);
+    const closed = s.c.close();
+    s.slow.open();
+    const got = (await within(15_000, s.paying))?.text;
+    await closed;
+    check(got === long && s.signed() === 1 && s.c.child.exitCode === 0, `from a pipe, a long answer already paid arrives whole (${got?.length} characters, exit code ${s.c.child.exitCode})`);
+    await s.close();
+  }
+  {
+    // Only the last answer is lost, right before the companion ends.
+    const asksToPay = gate();
+    const s = await built({}, asksToPay);
+    s.slow.open();
+    await s.other;
+    s.c.child.stdout.destroy();
+    const closed = s.c.close();
+    asksToPay.open();
+    await closed;
+    const err = s.c.stderr.join("");
+    check(s.c.child.exitCode === 1 && err.includes("could not be written") && !err.includes("Unhandled"), `the last answer is lost: stderr and the exit code say so (${s.c.child.exitCode})`);
     await s.close();
   }
 }

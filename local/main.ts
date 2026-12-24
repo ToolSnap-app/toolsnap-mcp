@@ -183,18 +183,26 @@ async function main(): Promise<void> {
   // An answer that cannot be written: the client is gone. The calls not sent yet are cancelled, so nothing more is
   // paid, what is under way runs to its end, and the companion ends.
   let lost = false;
-  process.stdout.on("error", (err) => {
+  const lose = (err: Error) => {
     if (lost) return;
     lost = true;
     warn(`an answer could not be written (${err.message}): the calls not sent yet are cancelled`);
     server.cancelAll();
     rl.close();
-  });
+  };
+  process.stdout.on("error", lose);
   process.stderr.on("error", () => {}); // a log that nobody reads stops nothing
   rl.on("line", (line) => {
     if (!lost) void server.receive(line);
   });
-  rl.on("close", () => void server.end().then(() => process.exit(lost ? 1 : 0)));
+  rl.on("close", async () => {
+    await server.end();
+    // Not before the last answer is out: a long one, which may have been paid, does not fit in a pipe at once.
+    process.stdout.write("", (err) => {
+      if (err) lose(err);
+      process.exit(lost ? 1 : 0);
+    });
+  });
 }
 
 // The same file is the entry of pdf_ocr's worker thread (ocr/worker.ts): there, no server.

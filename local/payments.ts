@@ -189,7 +189,8 @@ export class Payer {
   /**
    * The client closed its input. The calls that wait for a person to give the
    * wallet's key give up, and answer as if there were no wallet: they would pay
-   * for an answer that nobody may be there to read. Every other call goes on.
+   * for an answer that nobody may be there to read. The person is not asked
+   * again, so nor does a later call pay with the wallet. Every other call goes on.
    */
   inputClosed(): void {
     this.left.abort();

@@ -247,24 +247,34 @@ export type CdpSettleResult =
   | { kind: "failed"; reason: string; facts: SettlementFacts }
   | { kind: "unavailable"; reason: string; facts: SettlementFacts };
 
-/** CDP's reasons (it documents over 40) for a nonce that is already spent. */
 const NONCE_SPENT_CODE = /nonce_(already_)?used/;
-/** Those that it gives once it has tried to send, so they do not rule it out. */
-const TRIED_TO_SEND_CODE = /pending|timed_out|receipt|node_failure/;
+/**
+ * The reasons in CDP's OpenAPI (x402SettleErrorReason, read 2026-12-24) that
+ * rule the transfer out for `exact` on EVM: turned down before sending, or sent
+ * and reverted. The rest do not, by name (settle_exact_node_failure), because
+ * its error reference says the payment may have landed
+ * (invalid_exact_evm_verification_failed) or because they are catch-alls
+ * (invalid_payload, unknown_error).
+ */
+const RULED_OUT_CODE = new RegExp(
+  "^(insufficient_funds|amount_too_low|self_send_not_allowed|kyt_risk_detected|request_blocked_by_location" +
+    "|preflight_validation_failed|unsupported_payload_type|settle_exact_failed_onchain" +
+    "|invalid_(amount|scheme|network|x402_version|payment_requirements|bazaar_extension)" +
+    "|invalid_exact_evm_(payload_\\w+|signature\\w*|insufficient_(balance|funds)|transaction_simulation_failed))$"
+);
 
 /**
- * Could CDP have sent the transfer, given how it answered? A 4xx (408 and 409
- * aside) or any readable reason says it turned the request down; a 5xx, a
- * timeout or a body we cannot read say nothing.
+ * Could CDP have sent the transfer, given how it answered? Its reason decides;
+ * without one, only a 4xx says no (408 and 409 aside).
  */
 function mayHaveSent(status: number | null, errorReason?: unknown): boolean {
-  if (status === null || status >= 500 || status === 408 || status === 409) return true;
-  return errorReason ? TRIED_TO_SEND_CODE.test(String(errorReason)) : status < 400;
+  if (errorReason) return !RULED_OUT_CODE.test(String(errorReason));
+  return status === null || status < 400 || status >= 500 || status === 408 || status === 409;
 }
 
 export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettleResult> {
   let r = await postCdp(env, "settle", req);
-  /** The transaction of a first "pending" answer: the second one may not repeat it. */
+  /** The last transaction CDP gave: the answer after a "pending" may not repeat it. */
   let sentTx: string | null = null;
   for (let attempt = 0; ; attempt++) {
     // The first answer said pending: a tx is in flight, so what follows is not
@@ -274,12 +284,12 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
       return { kind: noVerdict, reason: r.reason, facts: { maybeSent: mayHaveSent(r.status), txHash: sentTx } };
     }
     const d = r.data;
+    if (typeof d.transaction === "string" && /^0x[0-9a-f]{64}$/i.test(d.transaction)) sentTx = d.transaction;
     if (d.success === true && typeof d.transaction === "string" && d.transaction) {
       return { kind: "settled", txHash: d.transaction, pending: false, bazaar: bazaarStatus(r) };
     }
     if (d.errorReason === "settlement_pending" && typeof d.transaction === "string" && d.transaction) {
       if (attempt === 0) {
-        sentTx = d.transaction;
         r = await postCdp(env, "settle", req); // identical body, once
         continue;
       }
@@ -289,11 +299,10 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
       return {
         kind: noVerdict,
         reason: `CDP settle HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}`,
-        facts: { maybeSent: mayHaveSent(r.status), txHash: sentTx },
+        facts: { maybeSent: mayHaveSent(r.status, d.errorReason), txHash: sentTx },
       };
     }
     const reason = [d.errorReason, d.errorMessage].filter(Boolean).join(": ") || "settlement failed";
-    if (typeof d.transaction === "string" && /^0x[0-9a-f]{64}$/i.test(d.transaction)) sentTx = d.transaction;
     return {
       kind: "failed",
       reason: `CDP settle: ${reason}`,

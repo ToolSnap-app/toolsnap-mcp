@@ -311,15 +311,24 @@ console.log("What a failed settlement says about the transfer");
   for (const [status, body, maybeSent, nonceSpent, txHash] of [
     [400, no("insufficient_funds"), false, false, null],
     [200, no("insufficient_funds"), false, false, null],
-    [500, no("insufficient_funds"), true, false, null],
-    [408, no("insufficient_funds"), true, false, null],
-    [409, no("insufficient_funds"), true, false, null],
+    [500, no("insufficient_funds"), false, false, null],
+    [200, no("invalid_exact_evm_payload_signature"), false, false, null],
+    [500, no("settle_exact_failed_onchain"), false, false, null],
+    [400, no("invalid_exact_evm_verification_failed"), true, false, null],
+    [400, no("invalid_payload"), true, false, null],
+    [500, no("unknown_error"), true, false, null],
+    [400, no("a_code_of_next_year"), true, false, null],
     [200, no(), true, false, null],
+    [400, no(), false, false, null],
+    [408, {}, true, undefined, null],
+    [409, {}, true, undefined, null],
+    [500, { errorReason: NODE, transaction: TX }, true, undefined, TX],
+    [400, { errorReason: NODE, transaction: TX }, true, undefined, TX],
     [400, no(NODE), true, false, null],
     [400, no("invalid_exact_evm_failed_to_get_receipt"), true, false, null],
     [400, no("settle_exact_evm_transaction_confirmation_timed_out"), true, false, null],
     [400, no("settlement_pending"), true, false, null], // it must carry a hash, and does not
-    [400, no("invalid_exact_evm_nonce_already_used"), false, true, null],
+    [400, no("invalid_exact_evm_nonce_already_used"), true, true, null], // by whoever: the chain tells
     [400, no("invalid_exact_evm_payload_authorization_nonce_used"), false, true, null],
     [400, no("settle_exact_failed_onchain", TX), false, false, TX],
     [401, { errorType: "unauthorized" }, false, undefined, null],
@@ -347,7 +356,7 @@ console.log("CDP gives the transaction of another payment");
   const meta = r.result?._meta?.["x402/payment-response"];
   const said = String(r.result?.content?.[0]?.text);
   assert(r.result?.isError && meta?.result_withheld === true && !/"a"/.test(said), "result withheld: one transaction does not pay twice", said.slice(0, 200));
-  assert(!/not charged/.test(said) && /Before paying again/.test(said) && meta?.errorReason === "settlement_pending" && meta.transaction === TX, "but CDP did say it was paid: in doubt, not \"not charged\"", JSON.stringify(meta));
+  assert(!/not charged/.test(said) && /Before paying again/.test(said) && meta?.errorReason === "settlement_unconfirmed" && meta.transaction === "", "but CDP did say it was paid: in doubt, not \"not charged\", and not with someone else's hash", JSON.stringify(meta));
 }
 
 console.log("CDP verify rejects");

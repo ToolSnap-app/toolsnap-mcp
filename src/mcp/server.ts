@@ -371,18 +371,20 @@ async function handleAccountDeposit(
         });
       }
       // pending / unresolved: never credit blind; a human checks and credits.
+      // A transaction that cannot be the payment would only mislead the payer.
+      const lookAt = check.status === "unresolved" && check.txRuledOut ? null : submittedTx;
       return successResponse(id, {
         content: [
           {
             type: "text",
-            text: `Deposit ${submittedTx ? `submitted in tx ${submittedTx} but ` : ""}not confirmed on-chain yet, so your balance was not credited. If the transfer to us confirms, it will be reviewed and credited manually; keep this ${submittedTx ? "tx hash" : "authorization nonce"} (${submittedTx ?? auth.nonce}). Do not resend the same authorization.`,
+            text: `Deposit ${lookAt ? `submitted in tx ${lookAt} but ` : ""}not confirmed on-chain yet, so your balance was not credited. If the transfer to us confirms, it will be reviewed and credited manually; keep this ${lookAt ? "tx hash" : "authorization nonce"} (${lookAt ?? auth.nonce}). Do not resend the same authorization.`,
           },
         ],
         isError: true,
         _meta: {
           [MCP_PAYMENT_RESPONSE_META_KEY]: {
             success: false,
-            transaction: submittedTx ?? "",
+            transaction: lookAt ?? "",
             network: "eip155:8453",
             payer: v.payer,
             errorReason: "deposit_unconfirmed",
@@ -1772,6 +1774,8 @@ export async function dispatch(
           let pending = false;
           let unpaidReason = "";
           let maybePaid = false;
+          /** What an unsure payer is told to look at: not a transaction that cannot be its payment. */
+          let lookAt = sentTx;
           const relayerSettled = settlement !== null && settlement.detail.startsWith("settler=relayer");
           if (settlement && !settlement.pending && !relayerSettled) {
             paidTx = settlement.txHash;
@@ -1807,6 +1811,7 @@ export async function dispatch(
                 // not mined, perhaps one we were not told about, or the chain
                 // could not be read. Withheld, and a human looks it up.
                 maybePaid = true;
+                if (check.status === "unresolved" && check.txRuledOut) lookAt = null;
                 alertPaymentUnresolved(env, ctx, {
                   kind: "pay_per_call",
                   tool: toolName,
@@ -1828,6 +1833,7 @@ export async function dispatch(
             if (accepted.kind === "tx_already_counted") {
               unpaidReason = `transaction ${paidTx} was already counted as payment for another authorization`;
               maybePaid = true; // the settler did say that this one was paid
+              lookAt = null;
               alertPaymentUnresolved(env, ctx, {
                 kind: "pay_per_call",
                 tool: toolName,
@@ -1865,7 +1871,7 @@ export async function dispatch(
                 {
                   type: "text",
                   text: maybePaid
-                    ? `Your payment could not be confirmed on-chain, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. It may still go through. Before paying again, check whether the transfer reached us; keep this ${sentTx ? "tx hash" : "authorization nonce"} (${sentTx ?? auth.nonce}). Detail: ${unpaidReason}`
+                    ? `Your payment could not be confirmed on-chain, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. It may still go through. Before paying again, check whether the transfer reached us; keep this ${lookAt ? "tx hash" : "authorization nonce"} (${lookAt ?? auth.nonce}). Detail: ${unpaidReason}`
                     : `Payment did not go through, so the result of this call is withheld: paid tools are only delivered once the payment is on-chain. You were not charged. Sign a new payment authorization (new nonce) and retry. Detail: ${unpaidReason}`,
                 },
               ],
@@ -1877,7 +1883,7 @@ export async function dispatch(
                   // In doubt, x402's own non-terminal code, which must carry the
                   // hash of the transaction; with no hash, one of ours.
                   ...(maybePaid
-                    ? { transaction: sentTx ?? "", errorReason: sentTx ? "settlement_pending" : "settlement_unconfirmed", errorMessage: unpaidReason }
+                    ? { transaction: lookAt ?? "", errorReason: lookAt ? "settlement_pending" : "settlement_unconfirmed", errorMessage: unpaidReason }
                     : { transaction: "", errorReason: `Settlement failed after tool execution: ${unpaidReason}` }),
                   payer,
                   result_withheld: true,

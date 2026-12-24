@@ -53,8 +53,8 @@ const OPTIONAL_METHODS = new Set(["eth_fillTransaction", "eth_maxPriorityFeePerG
 const KEEPS_PLACE_CODES = new Set([-32602, 35]);
 const ALREADY_KNOWN = /\balready known\b|\bknown transaction\b|already imported|already in (the )?mempool/i;
 const NONCE_TOO_LOW = /nonce too low/i;
-/** The RPC failed, whatever it did with the transaction: "internal error", or no answer from the sequencer. */
-const INTERNAL_ERROR = -32603;
+/** The RPC failed, whatever it did with the transaction: "internal error" (19 is dRPC's), or no answer from the sequencer. */
+const INTERNAL_ERROR_CODES = new Set([-32603, 19]);
 const SEQUENCER_SILENT = /timed? ?out|deadline exceeded|connection re(set|fused)|\bEOF\b/i;
 /** URL -> until when it goes last. Per isolate, best effort. */
 const coolingUntil = new Map<string, number>();
@@ -116,7 +116,7 @@ export function baseTransport(env: BaseRpcEnv, opts: { batch?: boolean; retryCou
           const said = details || message;
           const noSuchMethod = NO_SUCH_METHOD_CODES.has(code as number);
           const limited = LIMITED_CODES.has(code as number) || LIMITED_TEXT.test(said);
-          const itsOwnFault = method === BROADCAST && (code === INTERNAL_ERROR || SEQUENCER_SILENT.test(said));
+          const itsOwnFault = method === BROADCAST && (INTERNAL_ERROR_CODES.has(code as number) || SEQUENCER_SILENT.test(said));
           const judged = typeof code === "number" && !noSuchMethod && !limited && !itsOwnFault;
           // Answers, not failures: another RPC must not be asked.
           if (method === BROADCAST && judged) {

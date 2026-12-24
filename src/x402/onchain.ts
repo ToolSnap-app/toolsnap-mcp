@@ -122,7 +122,8 @@ export type PaidCheck =
   | { status: "paid"; txHash: string }
   | { status: "unpaid"; reason: string; canceled?: boolean }
   | { status: "pending"; reason: string }
-  | { status: "unresolved"; reason: string };
+  /** txRuledOut: the transaction we asked about cannot be the payment (it reverted, or is not this one). */
+  | { status: "unresolved"; reason: string; txRuledOut?: boolean };
 
 export type PaidCheckEnv = BaseRpcEnv;
 
@@ -224,7 +225,7 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
 
   // Kept across attempts: a later one may ask an RPC that has not seen the receipt.
   let revertedIn: bigint | null = null; // the block where our call reverted
-  let notOurs = false; // a settler returned an unrelated hash
+  let notOurs = false; // the hash we were given is of another payment, or another transaction spent the nonce
   // Same for the nonce: once spent it stays spent, so it is not asked again. An
   // RPC that is behind would say "not used", and that reads as "not charged".
   let spent = req.nonceSpent === true;
@@ -293,6 +294,7 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
         last = { status: "unresolved", reason: `nonce spent by ${usedBy} (ours), ${tx ? "receipt" : "transaction"} not visible yet` };
         continue;
       }
+      notOurs = true;
       const theirs = await getTx(usedBy);
       if (!theirs) {
         last = { status: "unresolved", reason: `nonce spent by ${usedBy}, transaction not visible yet` };
@@ -307,5 +309,5 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
       last = { status: "unresolved", reason: `chain read failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}` };
     }
   }
-  return last;
+  return last.status === "unresolved" ? { ...last, txRuledOut: revertedIn !== null || notOurs } : last;
 }

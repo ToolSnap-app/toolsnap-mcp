@@ -1056,7 +1056,7 @@ console.log("R2. A broadcast is judged once");
   // the RPC itself failed.
   for (const e of [
     { code: -32005, message: "x" }, { code: -32603, message: "Rate limit exceeded" }, { code: -32601, message: "method not found" },
-    { code: -32603, message: "Internal error" }, { code: -32000, message: "failed to forward tx to sequencer, please try again. Error message: 'context deadline exceeded'" },
+    { code: -32603, message: "Internal error" }, { code: 19, message: "Temporary internal error. Please retry" }, { code: -32000, message: "failed to forward tx to sequencer, please try again. Error message: 'context deadline exceeded'" },
   ]) {
     reset();
     rpcFault = (rpc, m) => (rpc === 0 && m === "eth_sendRawTransaction" ? e : undefined);
@@ -1496,8 +1496,20 @@ console.log("N4. What the settler said counts, and an RPC that is behind cannot 
       const label = `${what}: ours reverts because another transaction had paid`;
       assert(rawTxSent === 1 && !!out.tx && asked.join() === "0,1,2", `${label} (sent once, and each attempt asks another RPC)`, `sent ${rawTxSent}, asked ${asked}`);
       if (oneCatchesUp) assert(meta(out.r)?.success === true && meta(out.r)?.transaction === out.tx && (what === IMAGE ? hasImage(out.r) : out.credited === 500_000) && unresolvedPages().length === 0, `${label}, one RPC has seen it: paid, with that transaction`, text(out.r).slice(0, 250));
-      else assert(inDoubt(what, out), `${label}, no RPC has seen it: in doubt and paged, never "not charged"`, `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+      else {
+        assert(inDoubt(what, out), `${label}, no RPC has seen it: in doubt and paged, never "not charged"`, `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+        const reverted = [...chain.txs].find(([, t]) => t.status === "0x0" && t.input.includes(p.payload.authorization.nonce.slice(2)))![0];
+        assert(meta(out.r)?.transaction === "" && meta(out.r)?.errorReason === (what === IMAGE ? "settlement_unconfirmed" : "deposit_unconfirmed") && text(out.r).includes(`authorization nonce (${p.payload.authorization.nonce})`) && unresolvedPages()[0].includes(reverted), `${label}: the client gets the nonce to look for, not the hash that reverted; the page, that hash`, JSON.stringify(meta(out.r)));
+      }
     }
+  }
+  // Ours never lands because CDP's took the nonce, and no RPC has CDP's yet.
+  {
+    reset("cdp_502_after_submit");
+    relayerTx = "stuck";
+    rpcFault = (_rpc, m) => (m === "eth_estimateGas" || m === "eth_getTransactionByHash" ? "behind" : undefined);
+    const out = await pay(IMAGE, harness(IMAGE));
+    assert(rawTxSent === 1 && out.tx && inDoubt(IMAGE, out) && meta(out.r)?.transaction === "" && meta(out.r)?.errorReason === "settlement_unconfirmed", "CDP's spent the nonce and ours cannot land: in doubt, and the client is not given ours", JSON.stringify(meta(out.r)));
   }
   // An ordinary revert (the payer moved its USDC) is not in doubt, CDP down or
   // not, and even if the first RPC asked is behind.
@@ -1565,6 +1577,7 @@ console.log("N4. What the settler said counts, and an RPC that is behind cannot 
   mineTwa("0x" + "ee".repeat(32), authOf(other));
   const out = await pay(IMAGE, harness(IMAGE));
   assert(!hasImage(out.r) && inDoubt(IMAGE, out), "CDP pending with the hash of another payment: withheld, in doubt and paged", `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+  assert(meta(out.r)?.transaction === "" && meta(out.r)?.errorReason === "settlement_unconfirmed" && !text(out.r).includes("ee".repeat(32)), "and the client is not sent to look at someone else's transaction", JSON.stringify(meta(out.r)));
   chain.txs.delete("0x" + "ee".repeat(32));
 }
 

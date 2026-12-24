@@ -60,8 +60,9 @@ function checked(value: string, source: string, warn: (msg: string) => void): Ap
 // reads: no crypto here. macOS may ask the person before it gives the keychain
 // entry, for as long as they take, so that read never stops this process.
 //
-// The first source that holds something decides. If that is not a key, it says
-// so and stops: the next source may be another wallet, which nobody chose.
+// The first source that holds something decides. If that is not a key, or its
+// file cannot be read, it says so and stops: the next source may be another
+// wallet, which nobody chose.
 // ---------------------------------------------------------------------------
 
 /** An entry that needs nobody's permission is given in far less than this. */
@@ -81,7 +82,9 @@ export async function resolveWalletKey(env: NodeJS.ProcessEnv, left?: AbortSigna
   let fromFile = "";
   try {
     fromFile = readFileSync(file, "utf8").trim();
-  } catch {
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw new Error(`The wallet key in ${file} cannot be read (${code}); no wallet is used.`);
     /* not there: try the keychain */
   }
   if (fromFile) return normalizeWalletKey(fromFile, file);
@@ -96,7 +99,7 @@ export async function resolveWalletKey(env: NodeJS.ProcessEnv, left?: AbortSigna
 async function askKeychain(left?: AbortSignal): Promise<string> {
   const asking = run("security", ["find-generic-password", "-s", "toolsnap-agent-wallet", "-a", "default", "-w"], { encoding: "utf8" });
   let withdrawn = false;
-  // If the companion ends first, nobody is asked any more.
+  // If the companion exits first (a signal that kills it runs none of this), nobody is asked any more.
   const stop = () => void asking.child.kill();
   let timer: NodeJS.Timeout | undefined;
   const onLeft = () => {

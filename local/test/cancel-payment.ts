@@ -6,9 +6,10 @@
 // when the client leaves while the keychain waits for the person.
 // No network and no money: a fake server, and a fake wallet or a throwaway
 // key. Each wait is a gate that the test opens, so nothing depends on timing,
-// except in [10], where the moments are random on purpose.
+// except in [10], where the moments are random on purpose, and with a keychain
+// that is asked when the client leaves, which has a second to answer.
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { check, done, here, initialized, onlineEnv, repo, startClient, tmpDir } from "./_support.js";
@@ -368,6 +369,7 @@ echo "\${KEY:-${key}}"
       for (let i = 0; i < 500 && alive(); i++) await new Promise((r) => setTimeout(r, 10));
       check(before && ended?.signed === 0 && ended.spent === "0" && !alive(), `${what}: the companion ends without waiting for them, and the keychain stops asking (${ended?.signed} sent signed, ${ended?.spent} counted)`);
       check((await within(1_000, free))?.text === "ran", `${what}: a call that does not wait for the wallet runs to its end`);
+      if (!cancels) check(s.c.stderr.join("").includes("The client left while the keychain was asking"), `${what}: stderr says why`);
     }
     // printf ... | toolsnap: the input ends right after the call, and whoever wrote it waits for the answer. On the
     // prepaid rail the wallet is needed at once, so the keychain is asked just before the end; on the other, after it.
@@ -657,6 +659,16 @@ for (const [what, bad] of [["all zeros", "0".repeat(64)], ["all f", "f".repeat(6
     check(!(err + s.c.stdout.join("")).includes(typo.slice(0, 16)), `a mistyped key in the ${where}: it is not printed`);
     if (inFile) check(!existsSync(asked), "a mistyped key in the file: the keychain, which may hold another wallet, is not asked");
   }
+  {
+    // A folder in its place cannot be read, on any system and by any user.
+    await rm(asked, { force: true });
+    const home = await tmpDir();
+    await mkdir(path.join(home, ".toolsnap", "wallet.key"), { recursive: true });
+    const s = await overStdio("x402", realWallet, { PATH: bin, HOME: home, USERPROFILE: home, TOOLSNAP_NO_KEYCHAIN: "0", ASKED: asked, KEY: key });
+    const r = await s.pay();
+    const { signed } = await s.end();
+    check(r?.text === "Payment required" && signed === 0 && !existsSync(asked) && /The wallet key in .+wallet\.key cannot be read \(E[A-Z]+\)/.test(s.c.stderr.join("")), `a key file that cannot be read: said on stderr, and the keychain is not asked (${signed} sent signed)`);
+  }
 }
 
 console.log("\n[10] many calls at once, cancelled at any moment");
@@ -718,5 +730,50 @@ console.log("\n[11] the built companion, over stdio");
   check(!next.isError && seen.join() === "pricing,fetch_extract" && !c.stdout.some((l) => JSON.parse(l).id === 2), `the paid call is never sent nor answered, and the next one is (${seen.join()})`);
   await c.close();
   await fake.close();
+}
+if (process.platform !== "win32") {
+  // With the wallet, as main.ts connects it. It pays only the default server, so every request to it goes to a fake one, and any other fails.
+  const bin = await tmpDir();
+  const asked = path.join(bin, "asked");
+  await writeFile(path.join(bin, "security"), `#!/bin/sh\necho asked >> "$ASKED"\nexec /bin/sleep 30\n`, { mode: 0o755 });
+  for (const reads of [true, false]) {
+    await rm(asked, { force: true });
+    const slow = gate();
+    const fake = await startFake(async (b): Promise<FakeAnswer> => {
+      if (b?.params?.name === "fetch_extract") {
+        await slow.wait();
+        return rpcResult(b.id, { content: [{ type: "text", text: "ran" }] });
+      }
+      if (b?.params?.name !== "paid_tool") return basics(b) ?? {};
+      return rpcResult(b.id, { isError: true, content: [{ type: "text", text: "Payment required" }], structuredContent: { x402Version: 2, resource: { url: "mcp://tool/paid_tool" }, accepts: [ACCEPT] } });
+    });
+    const preload = path.join(bin, "preload.mjs");
+    await writeFile(
+      preload,
+      `Object.defineProperty(process, "platform", { value: "darwin" });
+      const real = fetch;
+      globalThis.fetch = async (url, init) => {
+        if (String(url) !== "https://mcp.toolsnap.app/mcp") throw new Error("not in this test: " + url);
+        return real(${JSON.stringify(fake.url)}, init);
+      };`,
+    );
+    const c = startClient(["--root", dir], { nodeArgs: ["--import", pathToFileURL(preload).href], env: onlineEnv(await tmpDir(), { PATH: bin, TOOLSNAP_NO_KEYCHAIN: "0", TOOLSNAP_PAY_TO: TEST_PAY_TO, ASKED: asked }) });
+    await initialized(c);
+    const paying = c.tool("paid_tool", {}).catch(() => null);
+    const other = c.tool("fetch_extract", { url: "https://example.com" }).catch(() => null);
+    await slow.arrived;
+    while (!existsSync(asked)) await new Promise((r) => setTimeout(r, 10));
+    if (!reads) c.child.stdout.destroy();
+    const closed = c.close();
+    for (let i = 0; i < 1_000 && !c.stderr.join("").includes("The client left while the keychain was asking"); i++) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 200)); // the notice of the paid call is written, or fails to be
+    slow.open();
+    const ended = await within(15_000, closed.then(() => true));
+    const signed = fake.calls().filter((x) => x.meta).length;
+    check(ended && c.child.exitCode === 0 && signed === 0, `the client leaves while the keychain asks the person${reads ? "" : ", and nobody reads the answers"}: nothing is signed (${signed}), and the companion ends well (exit code ${c.child.exitCode})`);
+    if (reads) check((await paying)?.text === "Payment required" && (await other)?.text === "ran", "the paid call gets the server's notice, and the other one its answer");
+    if (!ended) c.child.kill();
+    await fake.close();
+  }
 }
 done();

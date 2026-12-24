@@ -105,8 +105,8 @@ In this order:
 2. **x402 wallet, optional:** `TOOLSNAP_WALLET_KEY`, `~/.toolsnap/wallet.key`
    or, on macOS, the `toolsnap-agent-wallet` keychain entry (skip it with
    `TOOLSNAP_NO_KEYCHAIN=1`). The first of these that holds something
-   decides: if that is not a key, stderr says where it is, without showing it,
-   and no other is tried. Used only without an API key, only with the
+   decides: if it is mistyped, or the file cannot be read, stderr says where it
+   is, without showing it, and no other is tried. Used only without an API key, only with the
    default server (it is off when `TOOLSNAP_REMOTE` points elsewhere), and
    only when a tool asks to be paid. It signs only USDC on Base, valid for
    at most 600 s, and only to a payment address this version recognises
@@ -152,9 +152,11 @@ Limits, with the API key and with the wallet alike:
   not sent. A call already sent runs to its end and counts like any other: the
   server may charge it, although the client no longer gets its answer.
 - If the client closes the connection while macOS is asking you for the wallet's
-  keychain entry, the companion withdraws the question and signs nothing. The
-  other calls run to their end, so `printf ... | npx -y toolsnap` works, paid
-  calls included.
+  keychain entry, you have one more second to accept. After it the companion
+  withdraws the question, signs nothing, and the call gets the server's payment
+  notice. The other calls run to their end. A question that comes once the
+  connection is closed waits for you as always: `printf ... | npx -y toolsnap`
+  pays that way.
 - With an API key, each call also carries the most the server may charge for
   it (`_meta["toolsnap/max-charge"]`): exactly what the call reserved, so 0
   for a tool the list does not price. The server refuses a call that costs

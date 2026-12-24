@@ -181,7 +181,11 @@ async function main(): Promise<void> {
   const server = createServer({ send: (l) => process.stdout.write(l + "\n"), roots: args.roots, outDir: args.outDir, allowHidden: args.allowHidden, offline: args.offline, remote, payer });
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", (line) => void server.receive(line));
-  rl.on("close", () => void server.end().then(() => process.exit(0)));
+  rl.on("close", () => {
+    // Nobody may be reading either: an answer that cannot be written must not stop the calls still under way.
+    process.stdout.on("error", () => {});
+    void server.end().then(() => process.exit(0));
+  });
 }
 
 // The same file is the entry of pdf_ocr's worker thread (ocr/worker.ts): there, no server.

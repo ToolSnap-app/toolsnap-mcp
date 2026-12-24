@@ -24,6 +24,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { usdcToMicro } from "./prepaid.js";
 import { baseTransport, type BaseRpcEnv } from "./rpc.js";
+import { SANCTIONS_ORACLE, SANCTIONS_ORACLE_ABI, USDC_BLACKLIST_ABI, WALLET_REFUSED, WALLET_REFUSED_LOG } from "./screening.js";
 import { FAL_DYNAMIC_PRICERS } from "../fal/pricing.js";
 import { AI_DYNAMIC_PRICERS } from "../ai/pricing.js";
 
@@ -176,7 +177,18 @@ export interface X402PaymentPayload {
 /** Structured result from verifyPayment. */
 export interface VerifyResult {
   ok: boolean;
+  /** Why not, for the client. */
   reason?: string;
+  /** Why not, for our log, when it must say more. */
+  detail?: string;
+  /**
+   * With ok: the sanctions oracle answered, and the payer is not on it. If it is
+   * false, nobody has checked the payer, and our relayer must not collect: only
+   * CDP, which screens payers itself.
+   */
+  screened?: boolean;
+  /** The payer is on a list. */
+  declinedByScreening?: boolean;
   authorization?: Eip3009Authorization;
   /** The payer's signature as USDC takes it: v written as 27 or 28. */
   signature?: Hex;
@@ -563,6 +575,14 @@ export function rpcErrorText(err: unknown): string {
   return clip(text.replace(/\b(https?|wss?):\/\/[^\s"'<>]+/gi, "[url]"), 200);
 }
 
+/**
+ * What a refusal before the reservation can promise. It speaks of this attempt
+ * only: the same authorization may have paid in an earlier one that ended in
+ * doubt, and whoever refuses here has not looked, or read an RPC that is behind.
+ */
+export const THIS_ATTEMPT =
+  "Nothing ran and nothing was charged on this attempt. If you already sent this same authorization before, check whether that payment went through before paying again.";
+
 // ---------------------------------------------------------------------------
 // buildPaymentRequiredResponse
 // ---------------------------------------------------------------------------
@@ -582,7 +602,9 @@ export function buildPaymentRequiredResponse(
   config: PaymentConfig,
   requestId: string | number | null,
   reason?: string,
-  discovery?: { description: string; resource: Record<string, unknown>; extensions: Record<string, unknown> }
+  discovery?: { description: string; resource: Record<string, unknown>; extensions: Record<string, unknown> },
+  /** Screening turned the payment down: a deposit from that wallet is not suggested. */
+  declinedByScreening = false
 ): object {
   // Amount comes from the per-tool price carried in config.priceUSDC (set by the
   // dispatcher via getToolPrice), not a hardcoded flat rate.
@@ -613,8 +635,12 @@ export function buildPaymentRequiredResponse(
         },
       },
     ],
-    parallel_calls:
-      "Pay-per-call runs one paid call per wallet at a time (tools with a real per-call cost). For parallel calls, deposit once with account_deposit and spend from the prepaid balance.",
+    ...(declinedByScreening
+      ? {}
+      : {
+          parallel_calls:
+            "Pay-per-call runs one paid call per wallet at a time (tools with a real per-call cost). For parallel calls, deposit once with account_deposit and spend from the prepaid balance.",
+        }),
     fiat: {
       checkout: "https://mcp.toolsnap.app/checkout",
       how: "No crypto? Buy credits with a card and get an API key — send it as an Authorization: Bearer header, or embed it in the URL as /mcp/<key> if your client can't send custom headers.",
@@ -668,10 +694,11 @@ export function isPaymentRequiredResult(rpc: unknown): boolean {
  *  4. Assert value >= PRICE_MICRO_USDC.
  *  5. Assert now within [validAfter, validBefore].
  *  6. Anti-replay: check nonce not already in KV.
- *  7. On-chain checks, in one batched RPC request: USDC balanceOf(from) >=
- *     value, the nonce not yet used or canceled (authorizationState), and a
- *     simulation of the exact transferWithAuthorization that would settle it.
- *     A payment signed with validAfter = now waits a few seconds first.
+ *  7. On-chain checks, in one batched RPC request: the payer on no sanctions
+ *     list (screening.ts), USDC balanceOf(from) >= value, the nonce not yet
+ *     used or canceled (authorizationState), and a simulation of the exact
+ *     transferWithAuthorization that would settle it. A payment signed with
+ *     validAfter = now waits a few seconds first.
  *
  * The simulation speaks for this moment, not for when settlement arrives:
  * confirmAuthorizationPaid still decides whether a result goes out.
@@ -850,17 +877,19 @@ export async function verifyPayment(
     };
   }
 
-  // --- 7. Balance, on-chain nonce state and simulation: one batched RPC request ---
+  // --- 7. Sanctions lists, balance, on-chain nonce state and simulation: one batched RPC request ---
   // authorizationState(from, nonce) already true means the nonce was used (or
   // canceled) by ANOTHER authorization: EIP-3009 does not bind a nonce to a
   // recipient or amount, so the payer could have spent it on a transfer to
   // itself. Such an authorization can never pay us (review of PR #181, N1).
-  // The simulation covers what USDC checks and we cannot see from here: the
-  // blacklist, a pause, and the signature of an account with code (EIP-7702),
-  // which USDC asks that code about instead of recovering the signer.
+  // The simulation covers what USDC checks and we cannot see from here: a pause
+  // and the signature of an account with code (EIP-7702), which USDC asks that
+  // code about instead of recovering the signer. That code runs only there: the
+  // payer cannot make the other reads fail.
   const waitMs = Number(settleableAt) * 1000 - Date.now();
   if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
 
+  let screened: boolean;
   try {
     const publicClient = createPublicClient({
       chain: base,
@@ -868,18 +897,15 @@ export async function verifyPayment(
       ccipRead: false, // a revert must never make this server fetch a URL
     });
 
-    const [balance, nonceUsed, simulationError] = await Promise.all([
-      publicClient.readContract({
-        address: USDC_ADDRESS,
-        abi: EIP3009_ABI,
-        functionName: "balanceOf",
-        args: [getAddress(from) as Address],
-      }),
-      publicClient.readContract({
-        address: USDC_ADDRESS,
-        abi: EIP3009_ABI,
-        functionName: "authorizationState",
-        args: [getAddress(from) as Address, nonce as Hex],
+    const account = getAddress(from);
+    const [[sanctioned, blacklisted, balance, nonceUsed], simulationError] = await Promise.all([
+      publicClient.multicall({
+        contracts: [
+          { address: SANCTIONS_ORACLE, abi: SANCTIONS_ORACLE_ABI, functionName: "isSanctioned", args: [account] },
+          { address: USDC_ADDRESS, abi: USDC_BLACKLIST_ABI, functionName: "isBlacklisted", args: [account] },
+          { address: USDC_ADDRESS, abi: EIP3009_ABI, functionName: "balanceOf", args: [account] },
+          { address: USDC_ADDRESS, abi: EIP3009_ABI, functionName: "authorizationState", args: [account, nonce as Hex] },
+        ],
       }),
       publicClient
         .simulateContract({
@@ -892,17 +918,24 @@ export async function verifyPayment(
         .then(() => null, (err: unknown) => err),
     ]);
 
-    if (nonceUsed) {
+    if (sanctioned.result || blacklisted.result) {
+      const list = sanctioned.result ? "Chainalysis oracle" : "USDC blacklist";
+      return { ok: false, reason: `${WALLET_REFUSED} ${THIS_ATTEMPT}`, detail: `${WALLET_REFUSED_LOG}: ${list}`, payer: from, declinedByScreening: true };
+    }
+    if (balance.error || nonceUsed.error) throw balance.error ?? nonceUsed.error;
+    screened = sanctioned.status === "success";
+
+    if (nonceUsed.result) {
       return {
         ok: false,
         reason: "Authorization nonce already used or canceled on-chain. Sign a new authorization (new nonce).",
       };
     }
 
-    if ((balance as bigint) < valueBigInt) {
+    if (balance.result < valueBigInt) {
       return {
         ok: false,
-        reason: `Insufficient USDC balance: have ${balance}, need ${valueBigInt}`,
+        reason: `Insufficient USDC balance: have ${balance.result}, need ${valueBigInt}`,
       };
     }
 
@@ -912,13 +945,13 @@ export async function verifyPayment(
       if (!/^execution reverted/i.test(said)) throw simulationError;
       return {
         ok: false,
-        reason: `This payment cannot be settled on-chain: USDC would reject the transfer (${said}). Nothing ran and nothing was charged. An account with code (EIP-7702) can only pay if that code accepts its signature`,
+        reason: `This payment cannot be settled on-chain: USDC would reject the transfer (${said}). An account with code (EIP-7702) can only pay if that code accepts its signature. ${THIS_ATTEMPT}`,
       };
     }
   } catch (err) {
     return {
       ok: false,
-      reason: `On-chain payment check RPC error: ${rpcErrorText(err)}`,
+      reason: `On-chain payment check RPC error: ${rpcErrorText(err)}. Try again in a few minutes. ${THIS_ATTEMPT}`,
     };
   }
 
@@ -927,6 +960,7 @@ export async function verifyPayment(
     authorization,
     signature,
     payer: from,
+    screened,
   };
 }
 
@@ -972,6 +1006,10 @@ export interface SettlementFacts {
   txHash?: string | null;
   /** Another one it gave for the same payment, besides the one being looked up. It may still land. */
   alsoSent?: string | null;
+  /** The facilitator's screening turned the payment down: the payer, or our address. */
+  declinedByScreening?: boolean;
+  /** What it answered, when that was no verdict. For our log, not for the client. */
+  answered?: string;
 }
 
 export class SettlementError extends Error {

@@ -17,16 +17,16 @@ import { getToolPrice, USDC_ADDRESS, USDC_EIP712_NAME, USDC_EIP712_VERSION } fro
 import type { Env } from "../src/index.js";
 import { makeSqliteD1 } from "./_support/sqlite-d1.js";
 import { setChainPollDelaysForTest } from "../src/x402/onchain.js";
-import { answerStateRead, isStateRead } from "./_support/multicall.js";
+import { answerPayerRead, answerStateRead, isPayerRead, isStateRead, noLists, uint } from "./_support/multicall.js";
 
 // Settlement outcomes are now confirmed on-chain; poll without real waits.
 setChainPollDelaysForTest([0, 0]);
 
 let failures = 0;
-function assert(cond: boolean, msg: string): void {
+function assert(cond: boolean, msg: string, got = ""): void {
   if (cond) console.log(`  OK   ${msg}`);
   else {
-    console.error(`  FAIL ${msg}`);
+    console.error(`  FAIL ${msg}${got && ` (${got})`}`);
     failures++;
   }
 }
@@ -58,7 +58,10 @@ let rawTxSent = 0;
 const RELAYER_TX = "0x" + "cd".repeat(32);
 let relayerInput = "0x";
 
+let lists = noLists();
+
 function rpcResult(method: string, params?: any[]): unknown {
+  if (isPayerRead(method, params)) return answerPayerRead(params!, lists, (data) => rpcResult("eth_call", [{ data }]));
   // The block that answers is well after the settlement.
   if (isStateRead(method, params)) return answerStateRead(params!, { number: 2n, time: BigInt(Math.floor(Date.now() / 1000) + 5) }, (data) => rpcResult("eth_call", [{ data }]));
   switch (method) {
@@ -314,7 +317,8 @@ console.log("What a failed settlement says about the transfer");
     [500, no("insufficient_funds"), false, false, null],
     [200, no("invalid_exact_evm_payload_signature"), false, false, null],
     [500, no("settle_exact_failed_onchain"), false, false, null],
-    [403, no("kyt_risk_detected"), false, false, null],
+    [403, no("kyt_risk_detected"), false, undefined, null],
+    [400, no("invalid_exact_evm_payload_authorization_from_address_kyt"), false, undefined, null],
     [400, no("invalid_exact_evm_payload"), false, false, null],
     [400, no("invalid_exact_evm_token_version_mismatch"), false, false, null],
     [400, no("invalid_exact_evm_eip3009_not_supported"), false, false, null],
@@ -374,6 +378,14 @@ console.log("What a failed settlement says about the transfer");
     const r = await cdpSettle(makeEnv() as never, {} as never);
     assert(r.kind === "failed" && r.facts.txHash === TX && r.facts.alsoSent === OTHER, "pending, then a 502 without a verdict and with another transaction: both count", JSON.stringify(r));
   }
+  {
+    // Turned down at the second answer, with a transfer already on its way.
+    reset();
+    verifyReplies = [VALID];
+    settleReplies = [said("settlement_pending", TX), { status: 403, body: { errorType: "kyt_risk_detected" } }];
+    const all = JSON.stringify(await paidCall(makeEnv(), await signedPayload()));
+    assert(rawTxSent === 0 && all.includes(TX) && /Before paying again/.test(all) && !/not charged|kyt|risk/i.test(all), "pending, then a 403 about the payer: in doubt, with the transaction, and our relayer sends nothing", all.slice(0, 400));
+  }
   for (const second of [TX, OTHER]) {
     reset();
     settleReplies = [said("settlement_pending", TX), said("settlement_pending", second)];
@@ -406,6 +418,59 @@ console.log("CDP verify rejects");
   assert(/CDP verify: invalid_payer/.test(r.result.structuredContent.error), "-> carries CDP's reason");
   assert(dataCalls().length === 0, "tool NOT executed");
   assert(cdpCalls().filter((c) => c.url.endsWith("/settle")).length === 0 && rawTxSent === 0, "nothing settled");
+}
+
+console.log("A no from CDP is final; the relayer collects only when CDP did not judge the payment");
+{
+  const html = "<html>Forbidden</html>";
+  const NO = "refused", OUR_TURN = "relayer", DOUBT = "in doubt";
+  const NEUTRAL = /The payment processor does not take payments from this wallet to ToolSnap/;
+  const FROM_KYT = "invalid_exact_evm_payload_authorization_from_address_kyt";
+  const TO_KYT = "invalid_exact_evm_payload_authorization_to_address_kyt";
+  for (const [status, body, verify, settle] of [
+    [403, { errorType: "kyt_risk_detected", errorMessage: "Payer risk" }, NO, NO],
+    [500, { errorType: "kyt_risk_detected", errorMessage: "Payer risk" }, NO, DOUBT],
+    [403, { isValid: false, invalidReason: "kyt_risk_detected" }, NO, NO],
+    [403, { success: false, errorReason: "kyt_risk_detected" }, NO, NO],
+    [403, { isValid: true, errorType: "kyt_risk_detected" }, NO, NO],
+    [400, { isValid: false, invalidReason: FROM_KYT, invalidMessage: "Payer failed KYT", success: false, errorReason: FROM_KYT }, NO, NO],
+    [400, { isValid: false, invalidReason: TO_KYT, invalidMessage: "Recipient failed KYT", success: false, errorReason: TO_KYT }, NO, NO],
+    [403, { errorType: "request_blocked_by_location" }, NO, NO],
+    [403, { errorType: "forbidden" }, NO, NO],
+    [403, html, NO, NO],
+    [400, { errorType: "invalid_request" }, NO, NO],
+    [402, {}, NO, NO],
+    [404, html, NO, NO],
+    [409, { errorType: "operation_in_progress" }, NO, DOUBT],
+    [422, { errorType: "invalid_request" }, NO, NO],
+    [401, { errorType: "unauthorized" }, OUR_TURN, OUR_TURN],
+    [401, html, OUR_TURN, OUR_TURN],
+    [402, { errorType: "payment_method_required" }, OUR_TURN, OUR_TURN],
+    [408, { errorType: "timed_out" }, OUR_TURN, OUR_TURN],
+    [429, { errorType: "rate_limit_exceeded" }, OUR_TURN, OUR_TURN],
+    [500, { errorType: "internal_server_error" }, OUR_TURN, OUR_TURN],
+    [502, html, OUR_TURN, OUR_TURN],
+    [503, { errorType: "service_unavailable" }, OUR_TURN, OUR_TURN],
+  ] as const) {
+    const screening = /kyt/.test(JSON.stringify(body));
+    for (const [op, want] of [["verify", verify], ["settle", settle]] as const) {
+      reset();
+      verifyReplies = [op === "verify" ? { status, body } : VALID];
+      settleReplies = op === "settle" ? [{ status, body }] : [];
+      const r = await paidCall(makeEnv(), await signedPayload());
+      const label = `${op}, HTTP ${status} ${JSON.stringify(body).slice(0, 80)}`;
+      const all = JSON.stringify(r);
+      if (want === OUR_TURN) {
+        assert(rawTxSent === 1 && r.result?._meta?.["x402/payment-response"]?.success === true, `${label}: the relayer collects`, all.slice(0, 300));
+        continue;
+      }
+      assert(rawTxSent === 0 && r.result?.isError === true && !/"a"/.test(r.result.content[0].text), `${label}: refused, and the relayer does not collect`, `sent ${rawTxSent}; ${all.slice(0, 300)}`);
+      assert(dataCalls().length === (op === "verify" ? 0 : 1) && cdpCalls().filter((c) => c.url.endsWith("/settle")).length === (op === "verify" ? 0 : 1), `${label}: ${op === "verify" ? "nothing runs or settles" : "asked once"}`);
+      assert(want === DOUBT ? !/not charged/.test(all) && /Before paying again/.test(all) : /You were not charged|nothing was charged on this attempt\. If you already sent/.test(all), `${label}: ${want === DOUBT ? "CDP may have sent it, so in doubt" : "told that it was not charged"}`, all.slice(0, 400));
+      assert(!/kyt|risk|location|forbidden/i.test(all) && (want === DOUBT || NEUTRAL.test(all) === screening), `${label}: ${screening ? "a neutral reason, true if it is about us" : "it does not mention the wallet"}`, all.slice(0, 400));
+      if (op === "verify") assert(/account_deposit/.test(all) === !screening, `${label}: ${screening ? "a deposit is not suggested" : "a deposit is still suggested"}`, all.slice(0, 1500));
+    }
+  }
 }
 
 console.log("Terminal settle failure");

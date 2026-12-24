@@ -462,6 +462,7 @@ console.log("\nprepaid: the same signature after a failure that charged nothing"
   const r2 = await call(s, "prepaid", "video_generate", { prompt: "x" }, { "x402/prepaid-spend": spend });
   const r3 = await call(s, "prepaid", "video_generate", { prompt: "x" }, { "x402/prepaid-spend": spend });
   assert(r1.error?.data?.charged === false && payment(r2)?.success === true && /replay/.test(text(r3)) && ledgerOf(s.d1, WALLET).length === 1, "it still works once, and only once");
+  assert(/Nothing ran and nothing was debited on this attempt\. If you already sent this same authorization before, that call may have been charged to your balance: check it with account_balance before spending again\./.test(text(r3)) && !/Sign a fresh one/.test(text(r3)), "sent again: told to check the balance before spending again", text(r3));
 }
 
 console.log("\ntwo copies of one authorization, both unknown");

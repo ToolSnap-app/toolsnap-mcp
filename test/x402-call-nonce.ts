@@ -873,7 +873,8 @@ console.log("A4d. The transfer is simulated before anything runs");
 {
   const rows = (h: Harness) => h.d1.sqlite.prepare("SELECT nonce FROM x402_call_nonces").all().length;
   const newAccount = () => privateKeyToAccount(generatePrivateKey());
-  const refuses = async (settler: "relayer" | "cdp", label: string, setup: (payer: string) => void, reason: RegExp) => {
+  // httpStatus: 503 when the payment could not be checked, not turned down.
+  const refuses = async (settler: "relayer" | "cdp", label: string, setup: (payer: string) => void, reason: RegExp, httpStatus = 402) => {
     const rejected = (r: Record<string, any>) => isPaymentRequired(r) && reason.test(JSON.stringify(r.result.structuredContent));
     const start = async (value: bigint) => {
       reset();
@@ -897,7 +898,7 @@ console.log("A4d. The transfer is simulated before anything runs");
       h.env,
       ctx
     );
-    assert(rejected(viaTool) && viaHttp.status === 402 && dataFetches === 0, `${settler}, ${label}: nor through use_tool or the HTTP door`, `status ${viaHttp.status}, ran ${dataFetches}`);
+    assert(rejected(viaTool) && viaHttp.status === httpStatus && dataFetches === 0, `${settler}, ${label}: nor through use_tool or the HTTP door`, `status ${viaHttp.status}, ran ${dataFetches}`);
 
     ({ h, p } = await start(500_000n));
     let relayerAsked = false;
@@ -914,8 +915,8 @@ console.log("A4d. The transfer is simulated before anything runs");
     await refuses(settler, "payee on USDC's blacklist", () => chain.blacklisted.add(PAY_TO.toLowerCase()), /cannot be settled.*blacklisted/);
     await refuses(settler, "account whose code takes 5M gas", (a) => chain.delegated.set(a, "accepts, for 5M gas"), /cannot be settled.*invalid signature/);
     // Not a revert: the node could not answer. Fail closed, and do not blame the payment.
-    await refuses(settler, "simulation without an answer", () => { simulationRpcError = { code: -32000, message: "header not found" }; }, /RPC error: header not found/);
-    await refuses(settler, "node with an internal error", () => { simulationRpcError = { code: -32603, message: "internal error" }; }, /RPC error: internal error/);
+    await refuses(settler, "simulation without an answer", () => { simulationRpcError = { code: -32000, message: "header not found" }; }, /RPC error: header not found/, 503);
+    await refuses(settler, "node with an internal error", () => { simulationRpcError = { code: -32603, message: "internal error" }; }, /RPC error: internal error/, 503);
 
     const pays = async (label: string, setup: (payer: string) => void, validSince = 600) => {
       reset();
@@ -1836,6 +1837,7 @@ console.log("K. Wallets we neither charge nor serve");
     rpcDown = true;
     const { r } = await pay(what, makeHarness({ settler }));
     assert(/RPC error.*Try again in a few minutes/.test(reason(r)) && thisAttemptOnly(r) && falCalls === 0 && rawTxSent === 0 && cdpSettleCalls === 0, `${what}, ${settler}, no RPC: refused, not charged, try again later`, reason(r));
+    assert(what === "call" ? isPaymentRequired(r) : r.error?.code === 402, `${what}, ${settler}, no RPC: over MCP, a payment-required answer as before`, JSON.stringify(r).slice(0, 200));
   }
 
   // Only the read of the payer fails, whole, and the simulation says yes:
@@ -1955,9 +1957,9 @@ console.log("K2. CDP turns our own address down: every payer is refused, and we 
 
 console.log("N5. The HTTP door says how the payment ended");
 {
-  const door = async (h: Harness, args: Record<string, unknown> = QUERY_ARGS) => {
+  const door = async (h: Harness, args: Record<string, unknown> = QUERY_ARGS, payload?: Record<string, any>) => {
     const res = await handleX402HttpTool(
-      new Request(`https://mcp.toolsnap.app/x402/tools/${TOOL}`, { method: "POST", headers: { "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(await signedPayload(QUERY_PRICE))).toString("base64"), "content-type": "application/json" }, body: JSON.stringify(args) }),
+      new Request(`https://mcp.toolsnap.app/x402/tools/${TOOL}`, { method: "POST", headers: { "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(payload ?? await signedPayload(QUERY_PRICE))).toString("base64"), "content-type": "application/json" }, body: JSON.stringify(args) }),
       h.env,
       ctx
     );
@@ -1996,6 +1998,30 @@ console.log("N5. The HTTP door says how the payment ended");
   down.d1.failWith = "D1_ERROR: D1 DB reached its daily read limit: SQLITE_ERROR (code 7500)";
   d = await door(down);
   assert(d.status === 503 && d.payment === null && !d.challenge && /database problem.*Retry in a few minutes/.test(d.error) && thisAttemptOnly(d), "D1 down: 503, try later, not charged", JSON.stringify(d));
+  // The chain cannot be read: no verdict on the payment, so 503 and no new challenge.
+  for (const [fault, label] of [
+    [() => { rpcDown = true; }, "no RPC"],
+    [() => { rpcFault = (_rpc, m, params) => (isPayerRead(m, params) ? { code: -32005, message: "rate limit exceeded" } : undefined); }, "the payer cannot be read"],
+  ] as const) {
+    reset();
+    fault();
+    d = await door(makeHarness());
+    assert(d.status === 503 && d.payment === null && !d.challenge && /^On-chain payment check RPC error.*Try again in a few minutes/.test(d.error) && thisAttemptOnly(d) && falCalls === 0 && cdpSettleCalls === 0 && rawTxSent === 0, `${label}: 503, try later, not charged, and no other payment is asked for`, JSON.stringify(d));
+  }
+  // A payment that is turned down is still asked for again, with a 402.
+  for (const [refuse, label] of [
+    [(from: string) => { chain.broke.add(from.toLowerCase()); }, "no balance"],
+    [(from: string) => { chain.blacklisted.add(from.toLowerCase()); }, "a listed wallet"],
+    [(from: string, nonce: string) => { selfTransfer(from, nonce); }, "a spent nonce"],
+    [() => { cdpReply = { op: "verify", status: 200, body: { isValid: false, invalidReason: "insufficient_funds" } }; }, "CDP says no"],
+    [(_from: string, _nonce: string, p: Record<string, any>) => { p.payload.authorization.validBefore = String(Number(p.payload.authorization.validBefore) - 1); }, "a bad signature"],
+  ] as const) {
+    reset();
+    const p = await signedPayload(QUERY_PRICE);
+    refuse(p.payload.authorization.from, p.payload.authorization.nonce, p);
+    d = await door(makeHarness(), QUERY_ARGS, p);
+    assert(d.status === 402 && d.challenge && d.payment === null && falCalls === 0 && dataFetches === 0, `${label}: 402 and a new challenge, as before`, JSON.stringify(d));
+  }
   // The tool failed: nothing was settled, so there is no payment to report.
   reset();
   d = await door(makeHarness(), { ...QUERY_ARGS, url: BAD_DATA_URL });

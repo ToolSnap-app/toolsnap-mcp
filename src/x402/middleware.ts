@@ -189,6 +189,8 @@ export interface VerifyResult {
   screened?: boolean;
   /** The payer is on a list. */
   declinedByScreening?: boolean;
+  /** With !ok: the chain could not be read, so this is no verdict on the payment. */
+  retryLater?: boolean;
   authorization?: Eip3009Authorization;
   /** The payer's signature as USDC takes it: v written as 27 or 28. */
   signature?: Hex;
@@ -610,7 +612,9 @@ export function buildPaymentRequiredResponse(
   reason?: string,
   discovery?: { description: string; resource: Record<string, unknown>; extensions: Record<string, unknown> },
   /** Screening turned the payment down: a deposit from that wallet is not suggested. */
-  declinedByScreening = false
+  declinedByScreening = false,
+  /** The payment could not be checked (VerifyResult.retryLater): marked, for the HTTP door. */
+  retryLater = false
 ): object {
   // Amount comes from the per-tool price carried in config.priceUSDC (set by the
   // dispatcher via getToolPrice), not a hardcoded flat rate.
@@ -675,6 +679,7 @@ export function buildPaymentRequiredResponse(
         { type: "text", text: JSON.stringify(paymentRequired) },
         { type: "text", text: message },
       ],
+      ...(retryLater ? { _meta: { [RETRY_LATER_META_KEY]: true } } : {}),
     },
   };
 }
@@ -958,6 +963,7 @@ export async function verifyPayment(
     return {
       ok: false,
       reason: `On-chain payment check RPC error: ${rpcErrorText(err)}. Try again in a few minutes. ${THIS_ATTEMPT}`,
+      retryLater: true,
     };
   }
 

@@ -1358,7 +1358,7 @@ export async function dispatch(
               content: [
                 {
                   type: "text",
-                  text: "Prepaid spend authorization already used (replay). Sign a fresh one with a new nonce.",
+                  text: "Prepaid spend authorization already used (replay). Nothing ran and nothing was debited on this attempt. If you already sent this same authorization before, that call may have been charged to your balance: check it with account_balance before spending again. A new spend needs a new nonce.",
                 },
               ],
               isError: true,
@@ -1538,7 +1538,8 @@ export async function dispatch(
             id,
             verifyResult.reason,
             mcpDiscoveryFields(toolName, price.payPerCallStr),
-            verifyResult.declinedByScreening
+            verifyResult.declinedByScreening,
+            verifyResult.retryLater
           ) as JsonRpcResponse;
         }
 

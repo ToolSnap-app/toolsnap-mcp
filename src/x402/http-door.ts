@@ -169,6 +169,12 @@ export async function handleX402HttpTool(
     };
   } | null;
 
+  // We could not serve just now: nothing wrong with the request. Looked at
+  // before the challenge, which would ask for another payment.
+  if (r?.result?._meta?.[RETRY_LATER_META_KEY]) {
+    return jsonOut({ error: r.result.structuredContent?.error ?? r.result.content?.[0]?.text }, 503);
+  }
+
   if (isPaymentRequiredResult(r)) {
     // Re-issue the challenge in HTTP form, at the amount the gate asked for.
     const pr = r!.result!.structuredContent!;
@@ -191,8 +197,6 @@ export async function handleX402HttpTool(
     // PAYMENT-REQUIRED: the payment may be in doubt (settlement_pending,
     // settlement_unconfirmed), and answering a challenge would be paying again.
     if (settlement) return jsonOut({ error: text }, 402, settlementHeader);
-    // We could not serve just now: nothing wrong with the request.
-    if (r.result._meta?.[RETRY_LATER_META_KEY]) return jsonOut({ error: text }, 503);
     // Pricing or tool failure: the MCP gate never settles on these.
     return jsonOut({ error: text }, 422);
   }

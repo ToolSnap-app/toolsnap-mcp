@@ -325,7 +325,7 @@ console.log("\n[4c] paid per call by the wallet, and the answer to the payment i
     const c = companion(srv.url, "x402");
     const r = await c.call("paid_tool");
     const sent = srv.calls().slice(before).filter((x) => x.meta?.["x402/payment"]).length;
-    check(WARNS.test(r.text) === warns && /0x[0-9a-fA-F]{40}/.test(r.text.split("transfers of")[1] ?? "") === warns && sent === 1 && c.payer.spentMicro === 10_000n, `${what}: ${warns ? "warns" : "no warning"}, ${sent} payment sent, ${c.payer.spentMicro} counted`);
+    check(WARNS.test(r.text) === warns && /transfers of 0x[0-9a-fA-F]{40} on Base: it can still appear there for up to 10 minutes\./.test(r.text) === warns && sent === 1 && c.payer.spentMicro === 10_000n, `${what}: ${warns ? "warns" : "no warning"}, ${sent} payment sent, ${c.payer.spentMicro} counted`);
   }
   await srv.close();
 }

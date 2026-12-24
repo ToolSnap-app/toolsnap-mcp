@@ -378,7 +378,7 @@ export class Payer {
     if (!w || !payment) return resp; // no wallet, or cancelled while it opened: the server's notice, untouched
     this.cfg.log(`paying ${microToUsdc(amount)} USDC for ${tool} (session total ${microToUsdc(this.spentMicro)})`);
     // Calling again signs another payment, so an answer that is lost or cannot tell says that this one may have been charged.
-    const signed = `A payment of ${microToUsdc(amount)} USDC was signed for this call and ToolSnap may have charged it. Before you call it again, which signs another payment, look at the USDC transfers of ${w.address}. Its ${staysCounted(amount)}`;
+    const signed = `A payment of ${microToUsdc(amount)} USDC was signed for this call and ToolSnap may have charged it. Before you call it again, which signs another payment, look at the USDC transfers of ${w.address} on Base: it can still appear there for up to ${PAY_MAX_VALID_SECONDS / 60} minutes. Its ${staysCounted(amount)}`;
     let answer: RpcResponse;
     try {
       answer = await send({ "x402/payment": payment });

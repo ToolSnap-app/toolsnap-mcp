@@ -373,8 +373,10 @@ async function rpcResult(method: string, params: any[]): Promise<unknown> {
 // ---------------------------------------------------------------------------
 // Network mock
 // ---------------------------------------------------------------------------
-type SettleMode = "chain" | "invalid_payload" | "fail" | "fail_200" | "timed_out_after_submit" | "pending_then_nonce_used" | "pending_then_invalid_payload" | "pending_then_502" | "cdp_502_after_submit" | "pending_forever" | "first_reverted" | "pending_mined" | "failed_onchain" | "502_with_hash" | "unreachable" | "unauthorized";
+type SettleMode = "chain" | "invalid_payload" | "fail" | "fail_200" | "timed_out_after_submit" | "pending_then_nonce_used" | "pending_then_invalid_payload" | "pending_then_502" | "cdp_502_after_submit" | "pending_forever" | "two_sent" | "two_pending" | "pending_mined" | "failed_onchain" | "502_with_hash" | "unreachable" | "unauthorized";
 let settleMode: SettleMode = "chain";
+/** two_sent and two_pending: which of CDP's two transactions reverts. The other is never mined. */
+let revertedSend = 1;
 /** CDP's code for it. Its error reference says "invalid_payload" for the same. */
 const NONCE_USED = "invalid_exact_evm_nonce_already_used";
 let dataFetches = 0;
@@ -475,11 +477,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const cdpTx = txHashOf(`cdp:${a.nonce}:${cdpSettleCalls}`);
     if (settleMode === "unreachable") throw new TypeError("fetch failed");
     if (settleMode === "unauthorized") return json({ errorType: "unauthorized", errorMessage: "bad jwt" }, 401);
-    if (settleMode === "first_reverted") { // the first reverts, the payer is out of USDC; the second is in flight
-      if (cdpSettleCalls > 1) return json({ success: false, errorReason: "settle_exact_node_failure", transaction: cdpTx, network: "eip155:8453" }, 400);
+    if (settleMode === "two_sent" || settleMode === "two_pending") { // a second transaction, and the payer is out of USDC
       chain.broke.add(a.from.toLowerCase());
-      chain.txs.set(cdpTx, { to: USDC_ADDRESS, input: twaInput(auth, CDP_SUFFIX), status: "0x0", logs: [] });
-      return json({ success: false, errorReason: "settlement_pending", transaction: cdpTx, network: "eip155:8453" }, 500);
+      if (cdpSettleCalls === revertedSend) chain.txs.set(cdpTx, { to: USDC_ADDRESS, input: twaInput(auth, CDP_SUFFIX), status: "0x0", logs: [] });
+      const failed = settleMode === "two_sent" && cdpSettleCalls > 1;
+      return json({ success: false, errorReason: failed ? "settle_exact_node_failure" : "settlement_pending", transaction: cdpTx, network: "eip155:8453" }, failed ? 400 : 500);
     }
     const input = rawInput(auth, body.paymentPayload.payload.signature);
     const bad = input ? await twaRevert(input, blockTime()) : "FiatTokenV2: invalid signature";
@@ -1540,12 +1542,21 @@ console.log("N4. What the settler said counts, and an RPC that is behind cannot 
     const out = await pay(IMAGE, harness(IMAGE));
     assert(rawTxSent === 1 && inDoubt(IMAGE, out) && meta(out.r)?.errorReason === "settlement_unconfirmed" && meta(out.r)?.transaction === "" && unresolvedPages()[0].includes(`CDP gave ${out.tx}`) && unresolvedPages()[0].includes(`nonce spent by ${out.tx}`), "CDP failed with its hash and ours cannot land: the client gets the nonce, the page both hashes", `${JSON.stringify(meta(out.r))} ${unresolvedPages()[0]}`);
   }
-  // CDP's first transaction reverted and its second may still land.
-  {
-    reset("first_reverted");
-    const out = await pay(IMAGE, harness(IMAGE));
-    const [first] = [...chain.txs.keys()].slice(-1);
-    assert(cdpSettleCalls === 2 && inDoubt(IMAGE, out) && /^0x[0-9a-f]{64}$/.test(meta(out.r)?.transaction) && meta(out.r)?.transaction !== first, "CDP's first reverts and another is in flight: in doubt, with that one", `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+  // CDP gave two transactions. One reverted for lack of balance; the other can
+  // still land, so an empty balance does not mean "not charged".
+  for (const [mode, reverts, look, label] of [
+    ["two_sent", 1, null, "the first of CDP's two transactions reverts"],
+    ["two_sent", 2, 1, "the second reverts, and the first is still pending"],
+    ["two_pending", 2, null, "the second reverts after two answers of pending"],
+  ] as const) {
+    reset(mode);
+    revertedSend = reverts;
+    const p = await signedPayload(IMAGE_PRICE);
+    const sent = (n: number) => txHashOf(`cdp:${p.payload.authorization.nonce}:${n}`);
+    const out = await pay(IMAGE, harness(IMAGE), p);
+    const told = meta(out.r);
+    assert(cdpSettleCalls === 2 && inDoubt(IMAGE, out) && told?.transaction === (look ? sent(look) : "") && told?.errorReason === (look ? "settlement_pending" : "settlement_unconfirmed"), `${label}: in doubt, and the client gets ${look ? "that hash" : "the nonce"}`, `${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
+    assert([1, 2].every((n) => unresolvedPages()[0]?.includes(sent(n))), "and the page names both", unresolvedPages()[0]);
   }
   // Only the first RPC is behind, for everything: the others are asked too.
   for (const [mode, what, end, label] of [
@@ -1610,31 +1621,25 @@ console.log("N4. What the settler said counts, and an RPC that is behind cannot 
     assert(reads === 3 && inDoubt(IMAGE, out), "the last read is older than one that showed the balance back: in doubt and paged", `${reads} reads, ${unresolvedPages().length} pages; ${text(out.r).slice(0, 250)}`);
   }
 
-  // CDP is silent and the payer has no USDC left, as recent blocks show. A bad
-  // last read does not undo that; one that finds the nonce spent does.
-  for (const [bad, doubt, label] of [
-    ["behind", false, "comes from an old block"],
-    ["fails", false, "fails"],
-    ["spent", true, "finds the nonce spent, by a transaction not visible yet"],
-    ["spent, no logs", true, "finds the nonce spent, and the logs fail"],
-  ] as const) {
+  // CDP is silent and the first read says why USDC would refuse the transfer.
+  // Expired is for good. An empty balance is not: the payer tops up, CDP's lands
+  // and no later read is any good.
+  for (const [expired, bad] of [[true, "fail"], [true, "come from an old block"], [false, "fail"], [false, "come from an old block"]] as const) {
     reset("unreachable");
     relayerTx = "revert";
+    if (expired) stateBlock.ahead = 1_000;
     const p = await signedPayload(IMAGE_PRICE);
-    const FAILS = { code: -32005, message: "rate limit exceeded" };
-    const reads = new Set<number>(); // the RPCs that start each attempt
-    rpcFault = (rpc, m, params) => {
-      if (m === "eth_getLogs") return bad === "spent, no logs" ? FAILS : "behind";
-      if (!isStateRead(m, params)) return undefined;
-      if (reads.add(rpc).size < 3) return undefined;
-      if (bad === "fails") return FAILS;
-      if (bad === "behind") return "behind";
-      chain.broke.clear();
-      if (!spent(p.payload.authorization.from, p.payload.authorization.nonce)) mineTwa(txHashOf(`late:${p.payload.authorization.nonce}`), authOf(p), CDP_SUFFIX);
-      return undefined;
+    let reads = 0;
+    rpcFault = (_rpc, m, params) => {
+      if (!isStateRead(m, params) || ++reads === 1) return undefined;
+      if (reads === 2 && !expired) {
+        chain.broke.clear();
+        mineTwa(txHashOf(`late:${p.payload.authorization.nonce}`), authOf(p), CDP_SUFFIX);
+      }
+      return bad === "fail" ? { code: -32005, message: "rate limit exceeded" } : "behind";
     };
     const out = await pay(IMAGE, harness(IMAGE), p);
-    assert(reads.size === 3 && (doubt ? inDoubt : notCharged)(IMAGE, out), `no balance in two recent blocks, and the last read ${label}: ${doubt ? "in doubt and paged" : "not charged, nobody paged"}`, `${reads.size} RPCs, ${unresolvedPages().length} pages; ${text(out.r).slice(0, 300)}`);
+    assert(expired ? reads === 1 && notCharged(IMAGE, out) : out.tx !== undefined && inDoubt(IMAGE, out), `the first read says ${expired ? "expired" : "no balance"}, and later ones ${bad}: ${expired ? "not charged, nobody paged" : "in doubt and paged"}`, `${reads} reads, ${unresolvedPages().length} pages; ${text(out.r).slice(0, 300)}`);
   }
 
   // An RPC's URL may carry its key, and a network error may quote it.

@@ -609,7 +609,7 @@ async function settleX402(
     if (s.kind === "settled") {
       const nonceRecorded = await recordSettledNonce(env, authorization.nonce, s.txHash);
       const detail = `settler=cdp${s.pending ? " pending" : ""}${s.bazaar ? ` bazaar=${s.bazaar}` : ""}`;
-      return { txHash: s.txHash, nonceRecorded, pending: s.pending, detail };
+      return { txHash: s.txHash, nonceRecorded, pending: s.pending, detail, facts: s.facts };
     }
     if (s.kind === "failed") throw new SettlementError(s.reason, s.facts);
     console.warn(`CDP settle unavailable, settling via relayer: ${s.reason}`);
@@ -1769,8 +1769,8 @@ export async function dispatch(
           }
           /** The transaction to look at, if we or CDP sent one. */
           const sentTx = settlement?.txHash ?? facts.txHash ?? null;
-          /** The one CDP gave, if we sent ours after it. Not looked up: only for the page. */
-          const cdpTx = facts.txHash && facts.txHash !== sentTx ? facts.txHash : null;
+          /** Another that CDP gave, before ours or besides that one. Not looked up: only for the page. */
+          const cdpTx = facts.alsoSent ?? (facts.txHash !== sentTx ? facts.txHash : null);
 
           let paidTx: string | null = null;
           let pending = false;

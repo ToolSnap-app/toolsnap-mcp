@@ -356,17 +356,23 @@ console.log("What a failed settlement says about the transfer");
 }
 
 {
-  // The one that was pending can still land if the second did not go through.
+  // The one that was pending can still land, whatever became of the second.
   const OTHER = "0x" + "0d".repeat(32);
   const said = (errorReason: string, transaction: string) => ({ status: 400, body: { success: false, errorReason, transaction, network: "eip155:8453" } });
-  for (const [reason, look, label] of [
-    ["settle_exact_failed_onchain", TX, "failed: the pending one is the one to look at"],
-    ["settle_exact_node_failure", OTHER, "in doubt: that one is"],
+  for (const [reason, alsoSent, label] of [
+    ["settle_exact_failed_onchain", null, "that failed: only the pending one counts"],
+    ["settle_exact_node_failure", OTHER, "in doubt: both count"],
   ] as const) {
     reset();
     settleReplies = [said("settlement_pending", TX), said(reason, OTHER)];
     const r = await cdpSettle(makeEnv() as never, {} as never);
-    assert(r.kind === "failed" && r.facts.txHash === look, `pending, then another transaction ${label}`, JSON.stringify(r));
+    assert(r.kind === "failed" && r.facts.txHash === TX && r.facts.alsoSent === alsoSent, `pending, then another transaction ${label}`, JSON.stringify(r));
+  }
+  for (const second of [TX, OTHER]) {
+    reset();
+    settleReplies = [said("settlement_pending", TX), said("settlement_pending", second)];
+    const r = await cdpSettle(makeEnv() as never, {} as never);
+    assert(r.kind === "settled" && r.pending && r.txHash === second && r.facts?.alsoSent === (second === TX ? undefined : TX), `pending twice, with ${second === TX ? "the same transaction" : "two: the first is not forgotten"}`, JSON.stringify(r));
   }
 }
 

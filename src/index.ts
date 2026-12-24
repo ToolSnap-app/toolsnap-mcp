@@ -22,6 +22,7 @@ import { writeEvent } from "./analytics/logger.js";
 import { handleRestTool } from "./rest-tools.js";
 import { CORS_HEADERS, withCors, jsonResponse } from "./http.js";
 import { handleFileUpload } from "./upload.js";
+import { serveStoredFile } from "./files.js";
 import { handleX402HttpTool } from "./x402/http-door.js";
 import { buildWellKnownX402, buildOpenApi, HTTP_TOOL_PREFIX } from "./x402/discovery.js";
 import { chargeReport, isD1Unavailable, d1UnavailableResponse, d1UnavailableRpc } from "./d1-errors.js";
@@ -1127,8 +1128,7 @@ const handler = {
       if (!key) return jsonResponse({ error: "Missing file key" }, 400);
       const obj = await env.SCREENSHOTS_BUCKET.get(key);
       if (!obj) return jsonResponse({ error: "File not found" }, 404);
-      const ct = obj.httpMetadata?.contentType ?? "application/octet-stream";
-      return new Response(obj.body, { status: 200, headers: { "Content-Type": ct, ...CORS_HEADERS } });
+      return serveStoredFile(obj);
     }
 
     // Fase 21.1 — no API route matched. For GET requests, fall back to the

@@ -22,8 +22,17 @@ function randomNonce(): `0x${string}` {
   return `0x${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** The account of a key. The library's error for one out of range says its value: it goes no further than here. */
+function accountOf(privateKey: string) {
+  try {
+    return privateKeyToAccount(privateKey as `0x${string}`);
+  } catch {
+    throw new Error("The wallet key is not a valid private key.");
+  }
+}
+
 export function createWallet(privateKey: string) {
-  const account = privateKeyToAccount(privateKey as `0x${string}`);
+  const account = accountOf(privateKey);
   return {
     address: account.address,
 

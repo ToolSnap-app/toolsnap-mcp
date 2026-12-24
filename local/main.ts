@@ -164,7 +164,7 @@ async function main(): Promise<void> {
       allowedPayTo,
       prepaid: process.env.TOOLSNAP_PREPAID === "1",
       autoDepositMicro,
-      walletKey: () => resolveWalletKey(process.env),
+      walletKey: (left) => resolveWalletKey(process.env, left),
       walletModule: path.join(path.dirname(fileURLToPath(import.meta.url)), "wallet.mjs"),
       listPrices: async () => parsePriceList(await r.callTool("pricing", {})),
       enforcesMaxCharge: (maxAgeMs) => r.enforcesMaxCharge(maxAgeMs),
@@ -181,7 +181,7 @@ async function main(): Promise<void> {
   const server = createServer({ send: (l) => process.stdout.write(l + "\n"), roots: args.roots, outDir: args.outDir, allowHidden: args.allowHidden, offline: args.offline, remote, payer });
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", (line) => void server.receive(line));
-  rl.on("close", () => void server.idle().then(() => process.exit(0)));
+  rl.on("close", () => void server.end().then(() => process.exit(0)));
 }
 
 // The same file is the entry of pdf_ocr's worker thread (ocr/worker.ts): there, no server.

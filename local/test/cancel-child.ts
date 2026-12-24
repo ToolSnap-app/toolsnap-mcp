@@ -23,14 +23,14 @@ const payer = new Payer({
   allowedPayTo: [TEST_PAY_TO],
   prepaid: rail === "prepaid",
   autoDepositMicro: 0n,
-  walletKey: () => resolveWalletKey(process.env),
+  walletKey: (left) => resolveWalletKey(process.env, left),
   walletModule,
   listPrices: async () => ({ paid: new Map([["paid_tool", 10_000n]]), free: new Set() }),
   enforcesMaxCharge: async () => false,
   depositCall: depositVia(remote),
-  log: () => {},
+  log: (m) => process.stderr.write(`[payer] ${m}\n`),
 });
 const server = createServer({ send: (l) => process.stdout.write(l + "\n"), offline: false, remote, payer, roots: [root] });
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => void server.receive(line));
-rl.on("close", () => void server.idle().then(() => (writeSync(2, `SPENT ${payer.spentMicro}\n`), process.exit(0))));
+rl.on("close", () => void server.end().then(() => (writeSync(2, `SPENT ${payer.spentMicro}\n`), process.exit(0))));

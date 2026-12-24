@@ -2,12 +2,13 @@
 // review of PR #191): until something is signed or sent, a cancelled call
 // signs nothing, sends nothing and leaves the limits as they were. What was
 // signed stays counted, and a call already sent with its payment runs to its
-// end. Nor does a call count anything when the wallet fails before it signs.
+// end. Nor does a call count anything when the wallet fails before it signs, or
+// when the client leaves while the keychain waits for the person.
 // No network and no money: a fake server, and a fake wallet or a throwaway
 // key. Each wait is a gate that the test opens, so nothing depends on timing,
 // except in [10], where the moments are random on purpose.
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { check, done, here, initialized, onlineEnv, repo, startClient, tmpDir } from "./_support.js";
@@ -278,8 +279,12 @@ for (const [what, rail, tool, o] of [
   await s.close();
 }
 /** The companion as another process (cancel-child.ts), against a server that asks every call to pay. */
-async function overStdio(rail: string, walletModule: string, env: Record<string, string>) {
-  const fake = await startFake((b): FakeAnswer => {
+async function overStdio(rail: string, walletModule: string, env: Record<string, string>, slow?: Gate) {
+  const fake = await startFake(async (b): Promise<FakeAnswer> => {
+    if (b?.params?.name === "free_tool") {
+      await slow?.wait();
+      return rpcResult(b.id, { content: [{ type: "text", text: "ran" }] });
+    }
     if (b?.params?.name !== "paid_tool") return basics(b) ?? {};
     if (b.params._meta) return rpcResult(b.id, { content: [{ type: "text", text: "ran" }], _meta: { "x402/payment-response": { success: true, charged_usdc: microToUsdc(PRICE) } } });
     return rpcResult(b.id, { isError: true, content: [{ type: "text", text: "Payment required" }], structuredContent: { x402Version: 2, resource: { url: "mcp://tool/paid_tool" }, accepts: [ACCEPT] } });
@@ -311,7 +316,7 @@ echo "$@" >> "$ASKED"
 [ -n "$DENIED" ] && { echo "SecKeychainSearchCopyNext: denied" >&2; exit 128; }
 i=0
 while [ ! -e "$ALLOWED" ] && [ $i -lt 600 ]; do /bin/sleep 0.05; i=$((i+1)); done
-echo ${key}
+echo "\${KEY:-${key}}"
 `,
     { mode: 0o755 },
   );
@@ -335,25 +340,51 @@ echo ${key}
     check((await readFile(asked, "utf8")) === "find-generic-password -s toolsnap-agent-wallet -a default -w\n", `${rail}: the keychain is asked once for both`);
     void given;
   }
-  {
-    // The client gives up and leaves: the companion ends, and takes the question with it.
-    const asked = path.join(bin, "asked-left");
-    const s = await overStdio("x402", realWallet, { PATH: bin, TOOLSNAP_NO_KEYCHAIN: "0", ASKED: asked, ALLOWED: path.join(bin, "never") });
-    void s.pay(); // request 2
-    while (!existsSync(asked)) await new Promise((r) => setTimeout(r, 10));
-    const pid = Number(await readFile(`${asked}.pid`, "utf8"));
-    const alive = () => {
-      try {
-        return process.kill(pid, 0);
-      } catch {
-        return false;
+  for (const rail of ["x402", "prepaid"] as const) {
+    for (const cancels of [true, false]) {
+      // The client leaves, after it cancels the call or without a word: the companion ends, and takes the question with it.
+      const what = `${rail}, the client ${cancels ? "cancels and leaves" : "leaves without cancelling"} while the keychain asks the person`;
+      const asked = path.join(bin, `asked-left-${rail}-${cancels}`);
+      const slow = gate();
+      const s = await overStdio(rail, realWallet, { PATH: bin, TOOLSNAP_NO_KEYCHAIN: "0", ASKED: asked, ALLOWED: path.join(bin, "never") }, slow);
+      const paying = s.pay(); // request 2
+      const free = s.c.tool("free_tool", {}).catch(() => null);
+      await slow.arrived;
+      while (!existsSync(asked)) await new Promise((r) => setTimeout(r, 10));
+      const pid = Number(await readFile(`${asked}.pid`, "utf8"));
+      const alive = () => {
+        try {
+          return process.kill(pid, 0);
+        } catch {
+          return false;
+        }
+      };
+      const before = alive();
+      if (cancels) s.c.notify("notifications/cancelled", { requestId: 2 });
+      const ending = s.end();
+      if (!cancels) check((await within(15_000, paying))?.text === "Payment required", `${what}: the call that waits for it gives up, with the server's notice`);
+      slow.open();
+      const ended = await within(15_000, ending);
+      for (let i = 0; i < 500 && alive(); i++) await new Promise((r) => setTimeout(r, 10));
+      check(before && ended?.signed === 0 && ended.spent === "0" && !alive(), `${what}: the companion ends without waiting for them, and the keychain stops asking (${ended?.signed} sent signed, ${ended?.spent} counted)`);
+      check((await within(1_000, free))?.text === "ran", `${what}: a call that does not wait for the wallet runs to its end`);
+    }
+    // printf ... | toolsnap: the input ends right after the call, and whoever wrote it waits for the answer. On the
+    // prepaid rail the wallet is needed at once, so the keychain is asked just before the end; on the other, after it.
+    for (const person of rail === "x402" ? [false, true] : [false]) {
+      const [asked, allowed] = ["asked", "allowed"].map((f) => path.join(bin, `${f}-pipe-${rail}-${person}`));
+      if (!person) await writeFile(allowed, "");
+      const s = await overStdio(rail, realWallet, { PATH: bin, TOOLSNAP_NO_KEYCHAIN: "0", ASKED: asked, ALLOWED: allowed });
+      const paying = s.pay();
+      const ending = s.end();
+      if (person) {
+        while (!existsSync(asked)) await new Promise((r) => setTimeout(r, 10));
+        await new Promise((r) => setTimeout(r, 1_500)); // longer than a question already under way gets when the input ends
+        await writeFile(allowed, "");
       }
-    };
-    const before = alive();
-    s.c.notify("notifications/cancelled", { requestId: 2 });
-    const ended = await within(15_000, s.end());
-    for (let i = 0; i < 500 && alive(); i++) await new Promise((r) => setTimeout(r, 10));
-    check(before && ended?.signed === 0 && ended.spent === "0" && !alive(), `cancelled, and the client leaves: the companion ends without waiting for the person, and the keychain stops asking (${ended?.spent} counted)`);
+      const { signed, spent } = await ending;
+      check((await within(1_000, paying))?.text === "ran" && signed === 1 && spent === String(PRICE), `${rail}, from a pipe, a keychain that ${person ? "asks the person" : "answers at once"}: the call is paid and answered (${signed} sent signed, ${spent} counted)`);
+    }
   }
   const s = await overStdio("x402", realWallet, { PATH: bin, TOOLSNAP_NO_KEYCHAIN: "0", ASKED: path.join(bin, "asked-denied"), DENIED: "1" });
   const r = await s.pay();
@@ -594,6 +625,38 @@ for (const rail of ["x402", "prepaid"] as const) {
   check(s.st.deposits === 1 && s.st.ran === 0 && s.payer.spentMicro === DEPOSIT, `it fails after the automatic deposit: only the deposit counts (${s.payer.spentMicro})`);
   check(/^the wallet failed\. An automatic deposit of 0\.5 USDC \(non-refundable\) was made/.test(said), `and the answer says that it was made (${said})`);
   await s.close();
+}
+
+for (const [what, bad] of [["all zeros", "0".repeat(64)], ["all f", "f".repeat(64)]] as const) {
+  // 32 bytes, but outside the curve's range: the library's error says the number.
+  const s = await overStdio("x402", realWallet, { TOOLSNAP_WALLET_KEY: bad });
+  const r = await s.pay();
+  const { signed, spent } = await s.end();
+  check(r?.isError && r.text === "The wallet key is not a valid private key." && signed === 0 && spent === "0", `a key that is ${what}: the answer says that it is not valid, and nothing else (${r?.text})`);
+  check(!/[0-9]{20}|got/.test(s.c.stderr.join("")), `a key that is ${what}: nor does stderr say its value`);
+}
+{
+  // Mistyped (a digit is missing), in the file or in the keychain: said on stderr, without the key. No other wallet pays instead.
+  const bin = await tmpDir();
+  const typo = "5".repeat(63);
+  const asked = path.join(bin, "asked");
+  await writeFile(path.join(bin, "security"), `#!/bin/sh\necho asked >> "$ASKED"\necho "$KEY"\n`, { mode: 0o755 });
+  for (const where of process.platform === "win32" ? ["file"] : ["file", "keychain"]) {
+    const home = await tmpDir();
+    const inFile = where === "file";
+    if (inFile) {
+      await mkdir(path.join(home, ".toolsnap"));
+      await writeFile(path.join(home, ".toolsnap", "wallet.key"), `${typo}\n`, { mode: 0o600 });
+    }
+    const s = await overStdio("x402", realWallet, { PATH: bin, HOME: home, USERPROFILE: home, TOOLSNAP_NO_KEYCHAIN: "0", ASKED: asked, KEY: inFile ? key : typo });
+    const r = await s.pay();
+    const { signed, spent } = await s.end();
+    const err = s.c.stderr.join("");
+    check(r?.text === "Payment required" && signed === 0 && spent === "0", `a mistyped key in the ${where}: the server's notice, and nothing is paid (${signed} sent signed, ${spent} counted)`);
+    check(/The wallet key in .+ is not a 32-byte 0x hex string/.test(err) && err.includes(inFile ? path.join(home, ".toolsnap", "wallet.key") : "the macOS keychain"), `a mistyped key in the ${where}: stderr says where it is`);
+    check(!(err + s.c.stdout.join("")).includes(typo.slice(0, 16)), `a mistyped key in the ${where}: it is not printed`);
+    if (inFile) check(!existsSync(asked), "a mistyped key in the file: the keychain, which may hold another wallet, is not asked");
+  }
 }
 
 console.log("\n[10] many calls at once, cancelled at any moment");

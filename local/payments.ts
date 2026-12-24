@@ -44,8 +44,8 @@ export interface PaymentConfig {
   prepaid: boolean;
   /** TOOLSNAP_AUTO_DEPOSIT_USDC in micro-USDC; 0 = never deposit. */
   autoDepositMicro: bigint;
-  /** Returns the wallet key, or null. Called at most once, never with an API key. */
-  walletKey(): Promise<string | null>;
+  /** Returns the wallet key, or null. Called at most once, never with an API key. `left` is aborted when the client closes its input. */
+  walletKey(left: AbortSignal): Promise<string | null>;
   /** Where dist/wallet.mjs lives. */
   walletModule: string;
   /** The server's price list: balance price (micro-USDC) of each paid tool, and the free tools. */
@@ -171,6 +171,7 @@ export const depositVia = (remote: Remote): DepositCall => (payment, signal, onS
 
 export class Payer {
   private wallet: Promise<Wallet | null> | null = null;
+  private left = new AbortController();
   private prices: Promise<PriceList | null> | null = null;
   /** The one automatic deposit of the run. "unconfirmed": signed, and ToolSnap did not say that it was credited. */
   private autoDeposit: "none" | "under way" | "unconfirmed" | "made" = "none";
@@ -184,6 +185,15 @@ export class Payer {
   spentMicro = 0n;
 
   constructor(private cfg: PaymentConfig) {}
+
+  /**
+   * The client closed its input. The calls that wait for a person to give the
+   * wallet's key give up, and answer as if there were no wallet: they would pay
+   * for an answer that nobody may be there to read. Every other call goes on.
+   */
+  inputClosed(): void {
+    this.left.abort();
+  }
 
   /** Null when a charge of `price` fits both caps; otherwise the reason, with how to raise the cap. */
   private overCap(price: bigint, tool: string, why: "known" | "unknown" | "dynamic" = "known"): string | null {
@@ -233,7 +243,7 @@ export class Payer {
       this.wallet = (async () => {
         let key: string | null;
         try {
-          key = await this.cfg.walletKey();
+          key = await this.cfg.walletKey(this.left.signal);
         } catch (err) {
           this.cfg.log(err instanceof Error ? err.message : String(err));
           return null;

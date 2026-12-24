@@ -474,7 +474,13 @@ export function createServer(opts: ServerOptions) {
       inflight.add(p);
       return p;
     },
-    idle: async () => {
+    /**
+     * The client closed its input: settles when every call has ended. They run
+     * to their end (`printf ... | toolsnap` depends on it), except those that
+     * wait for a person to give the wallet's key (Payer.inputClosed).
+     */
+    end: async () => {
+      opts.payer?.inputClosed();
       while (inflight.size) await Promise.all([...inflight]);
       await queue;
       await lock;

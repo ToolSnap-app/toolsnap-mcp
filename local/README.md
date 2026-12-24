@@ -155,7 +155,9 @@ Limits, with the API key and with the wallet alike:
 - If the client closes the connection while macOS is asking you for the wallet's
   keychain entry, you have one more second to accept. After it the companion
   withdraws the question and does not ask again, signs nothing, and the call gets
-  the server's payment notice. The other calls run to their end. If the first
+  the server's payment notice. macOS may leave its window open, and it keeps the
+  keyboard until you answer it: press Deny. Nobody reads that answer any more, so
+  nothing is paid either way. The other calls run to their end. If the first
   question only comes once the connection is closed, it waits for you as always:
   `printf ... | npx -y toolsnap` pays that way. If an answer cannot be written because nobody reads them any
   more, the calls not sent yet are cancelled.

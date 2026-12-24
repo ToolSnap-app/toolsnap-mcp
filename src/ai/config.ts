@@ -36,7 +36,12 @@ export function isHiddenTool(name: string, env: unknown): boolean {
 
 /** Generative model (decision 9) and the Jev judge. */
 export const HAIKU_MODEL = "claude-haiku-5-5";
-export const JEV_MODEL = "jev-latest";
+/**
+ * Pinned on purpose: "jev-latest" can move without notice, and JEV_THRESHOLD
+ * was calibrated on measured scores. Before changing it, compare both versions
+ * with test/ai-eval/set2/compare-jev.ts.
+ */
+export const JEV_MODEL = "jev-1.16.0";
 export const JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 export const ANTHROPIC_BASE = "https://api.anthropic.com";
 export const ANTHROPIC_VERSION = "2023-06-01";

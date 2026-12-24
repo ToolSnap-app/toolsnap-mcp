@@ -318,6 +318,10 @@ console.log("What a failed settlement says about the transfer");
     [400, no("invalid_exact_evm_payload"), false, false, null],
     [400, no("invalid_exact_evm_token_version_mismatch"), false, false, null],
     [400, no("invalid_exact_evm_eip3009_not_supported"), false, false, null],
+    [400, no("invalid_exact_evm_network_mismatch"), false, false, null],
+    [400, no("invalid_exact_evm_recipient_mismatch"), false, false, null],
+    [400, no("invalid_exact_evm_token_name_mismatch"), false, false, null],
+    [400, no("invalid_exact_evm_transfer_event_mismatch"), true, false, null], // x402's own facilitator, of a mined one
     [400, no("invalid_exact_evm_failed_to_check_nonce"), true, false, null],
     [400, no("invalid_exact_evm_failed_to_execute_transfer"), true, false, null],
     [400, no("settle_exact_failed_onchain_unconfirmed"), true, false, null], // not in the list as such
@@ -353,12 +357,29 @@ console.log("What a failed settlement says about the transfer");
 
 {
   // The one that was pending can still land, whatever became of the second.
-  reset();
   const OTHER = "0x" + "0d".repeat(32);
   const said = (errorReason: string, transaction: string) => ({ status: 400, body: { success: false, errorReason, transaction, network: "eip155:8453" } });
-  settleReplies = [said("settlement_pending", TX), said("settle_exact_failed_onchain", OTHER)];
-  const r = await cdpSettle(makeEnv() as never, {} as never);
-  assert(r.kind === "failed" && r.facts.txHash === TX, "pending, then another transaction failed: the pending one is the one to look at", JSON.stringify(r));
+  for (const [reason, alsoSent, label] of [
+    ["settle_exact_failed_onchain", null, "that failed: only the pending one counts"],
+    ["settle_exact_node_failure", OTHER, "in doubt: both count"],
+  ] as const) {
+    reset();
+    settleReplies = [said("settlement_pending", TX), said(reason, OTHER)];
+    const r = await cdpSettle(makeEnv() as never, {} as never);
+    assert(r.kind === "failed" && r.facts.txHash === TX && r.facts.alsoSent === alsoSent, `pending, then another transaction ${label}`, JSON.stringify(r));
+  }
+  {
+    reset();
+    settleReplies = [said("settlement_pending", TX), { status: 502, body: { errorReason: "settle_exact_node_failure", transaction: OTHER } }];
+    const r = await cdpSettle(makeEnv() as never, {} as never);
+    assert(r.kind === "failed" && r.facts.txHash === TX && r.facts.alsoSent === OTHER, "pending, then a 502 without a verdict and with another transaction: both count", JSON.stringify(r));
+  }
+  for (const second of [TX, OTHER]) {
+    reset();
+    settleReplies = [said("settlement_pending", TX), said("settlement_pending", second)];
+    const r = await cdpSettle(makeEnv() as never, {} as never);
+    assert(r.kind === "settled" && r.pending && r.txHash === second && r.facts?.alsoSent === (second === TX ? undefined : TX), `pending twice, with ${second === TX ? "the same transaction" : "two: the first is not forgotten"}`, JSON.stringify(r));
+  }
 }
 
 console.log("CDP gives the transaction of another payment");

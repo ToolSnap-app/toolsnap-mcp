@@ -609,14 +609,14 @@ async function settleX402(
     if (s.kind === "settled") {
       const nonceRecorded = await recordSettledNonce(env, authorization.nonce, s.txHash);
       const detail = `settler=cdp${s.pending ? " pending" : ""}${s.bazaar ? ` bazaar=${s.bazaar}` : ""}`;
-      return { txHash: s.txHash, nonceRecorded, pending: s.pending, detail };
+      return { txHash: s.txHash, nonceRecorded, pending: s.pending, detail, facts: s.facts };
     }
     if (s.kind === "failed") throw new SettlementError(s.reason, s.facts);
     console.warn(`CDP settle unavailable, settling via relayer: ${s.reason}`);
     try {
       const r = await settlePayment(authorization, signature, env);
       // CDP may have sent it too, or still be at it: ours can lose to it.
-      return { ...r, pending: false, detail: "settler=relayer (cdp settle unavailable)", facts: s.facts };
+      return { ...r, pending: false, detail: "settler=relayer (cdp settle unavailable)", facts: { ...s.facts, alsoSent: s.facts.txHash } };
     } catch (err) {
       throw new SettlementError(rpcErrorText(err), { ...s.facts, ...settlementFacts(err) });
     }
@@ -1769,8 +1769,8 @@ export async function dispatch(
           }
           /** The transaction to look at, if we or CDP sent one. */
           const sentTx = settlement?.txHash ?? facts.txHash ?? null;
-          /** The one CDP gave, if we sent ours after it. */
-          const cdpTx = facts.txHash && facts.txHash !== sentTx ? facts.txHash : null;
+          /** Another that CDP gave, before ours or besides that one. Not looked up: only for the page. */
+          const cdpGave = facts.alsoSent ? `CDP gave ${facts.alsoSent}; ` : "";
 
           let paidTx: string | null = null;
           let pending = false;
@@ -1803,7 +1803,7 @@ export async function dispatch(
                 amountMicro: auth.value,
                 nonce: auth.nonce,
                 txHash: settlement.txHash,
-                reason: `pending: ${check.reason}`,
+                reason: `pending: ${cdpGave}${check.reason}`,
                 delivered: true,
               });
             } else {
@@ -1813,7 +1813,7 @@ export async function dispatch(
                 // not mined, perhaps one we were not told about, or the chain
                 // could not be read. Withheld, and a human looks it up.
                 maybePaid = true;
-                if (check.status === "unresolved" && check.txRuledOut) lookAt = cdpTx;
+                if (check.status === "unresolved" && check.txRuledOut) lookAt = null;
                 alertPaymentUnresolved(env, ctx, {
                   kind: "pay_per_call",
                   tool: toolName,
@@ -1821,7 +1821,7 @@ export async function dispatch(
                   amountMicro: auth.value,
                   nonce: auth.nonce,
                   txHash: sentTx,
-                  reason: `${check.status}: ${cdpTx ? `CDP gave ${cdpTx}; ` : ""}${unpaidReason}`,
+                  reason: `${check.status}: ${cdpGave}${unpaidReason}`,
                 });
               }
             }

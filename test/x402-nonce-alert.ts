@@ -16,6 +16,7 @@
  *
  * Run: npx tsx test/x402-nonce-alert.ts
  */
+import { rpcErrorText } from "../src/x402/middleware.js";
 import { alertNonceNotRecorded, alertPaymentUnresolved, resetNonceAlertThrottle, resetPaymentAlertThrottle } from "../src/x402/nonce-alert.js";
 
 let passed = 0;
@@ -132,6 +133,27 @@ async function run(): Promise<void> {
     await Promise.all(pending);
     assert(`payment unresolved (${delivered ? "delivered" : "withheld"}, ${reason.split(":").at(-1)?.trim()}): names the tool, sent once`, sent.length === 1 && sent[0].includes("image_generate"), `sent ${sent.length} times: ${sent[0]?.split("\n")[0]}`);
   }
+
+  // 7. A long reason is cut, but never through a hash.
+  const [first, second, third] = ["1a", "2b", "3c"].map((b) => `0x${b.repeat(32)}`);
+  for (const [reason, whole] of [
+    [`unresolved: CDP gave ${first}; ${"x".repeat(150)} nonce spent by ${second}, transaction not visible yet`, [first, second]],
+    [`unresolved: CDP gave ${first}; ${"x".repeat(240)} nonce spent by ${third}, transaction not visible yet`, [first]],
+    [`${"x".repeat(333)} ${second}, transaction not visible yet`, [second]],
+  ] as const) {
+    resetPaymentAlertThrottle();
+    sent.length = 0;
+    const { ctx, pending } = makeCtx();
+    alertPaymentUnresolved(env, ctx, { ...info, kind: "pay_per_call", tool: "image_generate", amountMicro: "20000", reason }, T0);
+    await Promise.all(pending);
+    const line = sent[0]?.split("\n").find((l) => l.startsWith("motivo:")) ?? "";
+    const hashes: string[] = line.match(/0x[0-9a-f]*/g) ?? [];
+    assert(`reason of ${reason.length} characters: ${whole.length} hash(es), none cut`, hashes.join() === whole.join() && line.length < 420, line);
+  }
+
+  // The same for what a client is told of a settler's error.
+  const told = rpcErrorText(new Error(`CDP settle: settle_exact_node_failure: ${"x".repeat(120)} ${first} not confirmed`));
+  assert("a settler's error is cut without half a hash", told.endsWith("x ") && told.length < 200, told);
 
   globalThis.fetch = realFetch;
   console.log(`\n  ${passed} passed, ${failed} failed\n`);

@@ -11,6 +11,7 @@
  * because the usual KV-backed throttle is exactly what is broken here.
  */
 import { sendTelegram, type TelegramEnv } from "../alerts/telegram.js";
+import { clip } from "./middleware.js";
 
 const ALERT_MIN_INTERVAL_MS = 60 * 60 * 1000;
 let lastAlertAt = 0;
@@ -117,7 +118,7 @@ export function alertPaymentUnresolved(
     `tx: \`${info.txHash ?? "(ninguna enviada por nosotros)"}\``,
     `nonce: \`${info.nonce}\``,
     // As code: settlers' error codes (insufficient_funds) carry underscores too.
-    `motivo: \`${info.reason.slice(0, 200).replaceAll("`", "'")}\``,
+    `motivo: \`${clip(info.reason, 400).replaceAll("`", "'")}\``,
     info.kind === "deposit"
       ? "Mirar en Basescan la transacción con AuthorizationUsed(payer, nonce): si lleva un Transfer del payer a nuestra dirección por el importe, abonar a mano (el nonce está reservado: no se abonará dos veces). Consulta de conciliación en la PR #181."
       : `Mirar en Basescan la transacción con AuthorizationUsed(payer, nonce): ${info.delivered ? "si no nos pagó, el cliente recibió el resultado gratis" : "si nos pagó, el cliente pagó sin recibir el resultado"}. Avisos de este tipo, como mucho uno cada 10 min.`,

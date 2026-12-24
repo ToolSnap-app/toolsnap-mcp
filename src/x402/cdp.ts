@@ -243,7 +243,7 @@ export async function cdpVerify(env: CdpEnv, req: CdpRequest): Promise<CdpVerify
 }
 
 export type CdpSettleResult =
-  | { kind: "settled"; txHash: string; pending: boolean; bazaar?: string }
+  | { kind: "settled"; txHash: string; pending: boolean; bazaar?: string; facts?: SettlementFacts }
   | { kind: "failed"; reason: string; facts: SettlementFacts }
   | { kind: "unavailable"; reason: string; facts: SettlementFacts };
 
@@ -260,7 +260,7 @@ const RULED_OUT_CODE = new RegExp(
   "^(insufficient_funds|amount_too_low|self_send_not_allowed|kyt_risk_detected|request_blocked_by_location" +
     "|preflight_validation_failed|unsupported_payload_type|settle_exact_failed_onchain" +
     "|invalid_(amount|scheme|network|x402_version|payment_requirements|bazaar_extension)" +
-    "|invalid_exact_evm_(payload\\w*|signature\\w*|\\w+_mismatch|insufficient_(balance|funds)|transaction_simulation_failed" +
+    "|invalid_exact_evm_(payload\\w*|signature\\w*|(network|recipient|token_name|token_version)_mismatch|insufficient_(balance|funds)|transaction_simulation_failed" +
     "|scheme|unsupported_scheme|authorization_value|required_amount|missing_eip712_domain|eip3009_not_supported|failed_to_parse_signature))$"
 );
 
@@ -277,6 +277,8 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
   let r = await postCdp(env, "settle", req);
   /** The first transaction CDP gave: the answer after a "pending" may leave it out, or be about another. */
   let sentTx: string | null = null;
+  /** That other, if it may land too. */
+  let alsoSent: string | null = null;
   for (let attempt = 0; ; attempt++) {
     // The first answer said pending: a tx is in flight, so what follows is not
     // "unavailable" (that would trigger the relayer fallback).
@@ -285,7 +287,10 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
       return { kind: noVerdict, reason: r.reason, facts: { maybeSent: mayHaveSent(r.status), txHash: sentTx } };
     }
     const d = r.data;
-    if (typeof d.transaction === "string" && /^0x[0-9a-f]{64}$/i.test(d.transaction)) sentTx ??= d.transaction;
+    if (typeof d.transaction === "string" && /^0x[0-9a-f]{64}$/i.test(d.transaction)) {
+      sentTx ??= d.transaction;
+      if (d.transaction !== sentTx && mayHaveSent(r.status, d.errorReason)) alsoSent = d.transaction;
+    }
     if (d.success === true && typeof d.transaction === "string" && d.transaction) {
       return { kind: "settled", txHash: d.transaction, pending: false, bazaar: bazaarStatus(r) };
     }
@@ -294,20 +299,21 @@ export async function cdpSettle(env: CdpEnv, req: CdpRequest): Promise<CdpSettle
         r = await postCdp(env, "settle", req); // identical body, once
         continue;
       }
-      return { kind: "settled", txHash: d.transaction, pending: true, bazaar: bazaarStatus(r) };
+      const facts = alsoSent ? { maybeSent: true, alsoSent: sentTx } : undefined;
+      return { kind: "settled", txHash: d.transaction, pending: true, bazaar: bazaarStatus(r), facts };
     }
     if (typeof d.success !== "boolean") {
       return {
         kind: noVerdict,
         reason: `CDP settle HTTP ${r.status}: ${JSON.stringify(d).slice(0, 200)}`,
-        facts: { maybeSent: mayHaveSent(r.status, d.errorReason), txHash: sentTx },
+        facts: { maybeSent: mayHaveSent(r.status, d.errorReason), txHash: sentTx, alsoSent },
       };
     }
     const reason = [d.errorReason, d.errorMessage].filter(Boolean).join(": ") || "settlement failed";
     return {
       kind: "failed",
       reason: `CDP settle: ${reason}`,
-      facts: { nonceSpent: NONCE_SPENT_CODE.test(String(d.errorReason)) || NONCE_SPENT_REASON.test(reason), maybeSent: mayHaveSent(r.status, d.errorReason), txHash: sentTx },
+      facts: { nonceSpent: NONCE_SPENT_CODE.test(String(d.errorReason)) || NONCE_SPENT_REASON.test(reason), maybeSent: mayHaveSent(r.status, d.errorReason), txHash: sentTx, alsoSent },
     };
   }
 }

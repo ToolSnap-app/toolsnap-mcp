@@ -547,13 +547,20 @@ function transferCall(authorization: Eip3009Authorization, { v, r, s }: { v: 27 
   } as const;
 }
 
+/** Cut to `max` characters, without the hash that does not fit: half of one is of no use. */
+export function clip(text: string, max: number): string {
+  const cut = text.slice(0, max);
+  return /^[0-9a-f]/i.test(text.slice(max)) ? cut.replace(/0x[0-9a-f]*$/i, "") : cut;
+}
+
 /**
  * What went wrong in an RPC call, short enough for a client: viem's full
- * message carries the RPC URL and the whole calldata, signature included.
+ * message carries the RPC URL and the whole calldata, signature included. Nor
+ * the URL that a network error quotes: it may carry a key.
  */
 export function rpcErrorText(err: unknown): string {
   const text = err instanceof BaseError ? err.details || err.shortMessage : err instanceof Error ? err.message : String(err);
-  return text.slice(0, 200);
+  return clip(text.replace(/\b(https?|wss?):\/\/[^\s"'<>]+/gi, "[url]"), 200);
 }
 
 // ---------------------------------------------------------------------------
@@ -963,6 +970,8 @@ export interface SettlementFacts {
   maybeSent?: boolean;
   /** A transaction the facilitator says it sent. */
   txHash?: string | null;
+  /** Another one it gave for the same payment, besides the one being looked up. It may still land. */
+  alsoSent?: string | null;
 }
 
 export class SettlementError extends Error {

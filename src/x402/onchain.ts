@@ -35,7 +35,8 @@
  *  - unpaid:     the nonce was canceled, was spent by a transaction that is not
  *                this exact call to us, or is not used in a block late enough
  *                to show it, and either nobody else can have sent the transfer
- *                or USDC would refuse it now (balance gone, expired).
+ *                or USDC would refuse it: expired, which is for good, or the
+ *                balance gone in the last read, since it can be topped up.
  *  - pending:    a transaction we know of is not mined yet, nonce still unused.
  *  - unresolved: the nonce is spent but the transaction is not visible yet (a
  *                lagging load-balanced RPC), ours included, the facilitator may
@@ -261,12 +262,13 @@ export async function confirmAuthorizationPaid(env: PaidCheckEnv, req: PaidCheck
           // An older block than one already read says nothing new.
           const outdated = block < newest;
           if (!outdated) newest = block;
-          const refused = outdated ? null : balance < want.value ? "the payer's USDC balance does not cover it" : time >= want.validBefore ? "it has expired" : null;
           if (req.txHash && !notOurs && revertedIn === null) last = { status: "pending", reason: `transaction ${req.txHash} not mined yet` };
           else if (!lateEnough) last = { status: "unresolved", reason: `${unused} as of block ${block}, too early to tell` };
           else if (!req.maybeSent && !notOurs) return { status: "unpaid", reason: unused };
+          else if (time >= want.validBefore) return { status: "unpaid", reason: `${unused}, and it has expired` };
           // The facilitator may still get it through: keep looking to the end.
-          else if (refused) last = { status: "unpaid", reason: `${unused}, and ${refused}` };
+          // Nobody looks up the second transaction it gave, if any: never a no.
+          else if (!outdated && !req.alsoSent && balance < want.value) last = { status: "unpaid", reason: `${unused}, and the payer's USDC balance does not cover it` };
           else last = { status: "unresolved", reason: `${unused} yet, but the facilitator may have sent it` };
           continue;
         }

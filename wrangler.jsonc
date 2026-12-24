@@ -164,10 +164,12 @@
     // Jev). The site build reads this same value (site/scripts/generate-data.mts),
     // so /pricing and /tools show them only when the Worker serves them.
     // AI_FIND_JUDGE: passage judge of doc_find and doc_ask, "jev" or "haiku";
-    // "haiku" until TypeSafe confirms doc_find fits its terms (MCA 3.3).
+    // "jev" since TypeSafe answered (2026-12) that this seems an acceptable
+    // use as our own application, subject to its MCA and AUP.
+    // To go back, set "haiku": it needs no TYPESAFE_API_KEY.
     // AI_DAILY_BUDGET_USD: daily COGS circuit breaker (src/ai/daily-budget.ts).
     "AI_TOOLS_ENABLED": "true",
-    "AI_FIND_JUDGE": "haiku",
+    "AI_FIND_JUDGE": "jev",
     "AI_DAILY_BUDGET_USD": "5",
     // Accion A14 — vigilancia de despliegues (src/alerts/deploy-watch.ts). Corre
     // en el cron de 5 minutos; necesita ademas el secret VIGIA_CF_TOKEN.

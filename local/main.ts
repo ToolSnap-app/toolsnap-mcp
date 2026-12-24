@@ -180,12 +180,21 @@ async function main(): Promise<void> {
 
   const server = createServer({ send: (l) => process.stdout.write(l + "\n"), roots: args.roots, outDir: args.outDir, allowHidden: args.allowHidden, offline: args.offline, remote, payer });
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  rl.on("line", (line) => void server.receive(line));
-  rl.on("close", () => {
-    // Nobody may be reading either: an answer that cannot be written must not stop the calls still under way.
-    process.stdout.on("error", () => {});
-    void server.end().then(() => process.exit(0));
+  // An answer that cannot be written: the client is gone. The calls not sent yet are cancelled, so nothing more is
+  // paid, what is under way runs to its end, and the companion ends.
+  let lost = false;
+  process.stdout.on("error", (err) => {
+    if (lost) return;
+    lost = true;
+    warn(`an answer could not be written (${err.message}): the calls not sent yet are cancelled`);
+    server.cancelAll();
+    rl.close();
   });
+  process.stderr.on("error", () => {}); // a log that nobody reads stops nothing
+  rl.on("line", (line) => {
+    if (!lost) void server.receive(line);
+  });
+  rl.on("close", () => void server.end().then(() => process.exit(lost ? 1 : 0)));
 }
 
 // The same file is the entry of pdf_ocr's worker thread (ocr/worker.ts): there, no server.

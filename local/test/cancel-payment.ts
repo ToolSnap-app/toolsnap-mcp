@@ -731,13 +731,9 @@ console.log("\n[11] the built companion, over stdio");
   await c.close();
   await fake.close();
 }
-if (process.platform !== "win32") {
+{
   // With the wallet, as main.ts connects it. It pays only the default server, so every request to it goes to a fake one, and any other fails.
-  const bin = await tmpDir();
-  const asked = path.join(bin, "asked");
-  await writeFile(path.join(bin, "security"), `#!/bin/sh\necho asked >> "$ASKED"\nexec /bin/sleep 30\n`, { mode: 0o755 });
-  for (const reads of [true, false]) {
-    await rm(asked, { force: true });
+  const built = async (env: Record<string, string>, asksToPay?: Gate) => {
     const slow = gate();
     const fake = await startFake(async (b): Promise<FakeAnswer> => {
       if (b?.params?.name === "fetch_extract") {
@@ -745,35 +741,74 @@ if (process.platform !== "win32") {
         return rpcResult(b.id, { content: [{ type: "text", text: "ran" }] });
       }
       if (b?.params?.name !== "paid_tool") return basics(b) ?? {};
+      await asksToPay?.wait();
       return rpcResult(b.id, { isError: true, content: [{ type: "text", text: "Payment required" }], structuredContent: { x402Version: 2, resource: { url: "mcp://tool/paid_tool" }, accepts: [ACCEPT] } });
     });
-    const preload = path.join(bin, "preload.mjs");
+    const preload = path.join(await tmpDir(), "preload.mjs");
     await writeFile(
       preload,
-      `Object.defineProperty(process, "platform", { value: "darwin" });
+      `if (process.platform !== "win32") Object.defineProperty(process, "platform", { value: "darwin" });
       const real = fetch;
       globalThis.fetch = async (url, init) => {
         if (String(url) !== "https://mcp.toolsnap.app/mcp") throw new Error("not in this test: " + url);
         return real(${JSON.stringify(fake.url)}, init);
       };`,
     );
-    const c = startClient(["--root", dir], { nodeArgs: ["--import", pathToFileURL(preload).href], env: onlineEnv(await tmpDir(), { PATH: bin, TOOLSNAP_NO_KEYCHAIN: "0", TOOLSNAP_PAY_TO: TEST_PAY_TO, ASKED: asked }) });
+    const c = startClient(["--root", dir], { nodeArgs: ["--import", pathToFileURL(preload).href], env: onlineEnv(await tmpDir(), { TOOLSNAP_PAY_TO: TEST_PAY_TO, ...env }) });
     await initialized(c);
     const paying = c.tool("paid_tool", {}).catch(() => null);
     const other = c.tool("fetch_extract", { url: "https://example.com" }).catch(() => null);
     await slow.arrived;
-    while (!existsSync(asked)) await new Promise((r) => setTimeout(r, 10));
-    if (!reads) c.child.stdout.destroy();
-    const closed = c.close();
-    for (let i = 0; i < 1_000 && !c.stderr.join("").includes("The client left while the keychain was asking"); i++) await new Promise((r) => setTimeout(r, 10));
-    await new Promise((r) => setTimeout(r, 200)); // the notice of the paid call is written, or fails to be
-    slow.open();
-    const ended = await within(15_000, closed.then(() => true));
-    const signed = fake.calls().filter((x) => x.meta).length;
-    check(ended && c.child.exitCode === 0 && signed === 0, `the client leaves while the keychain asks the person${reads ? "" : ", and nobody reads the answers"}: nothing is signed (${signed}), and the companion ends well (exit code ${c.child.exitCode})`);
-    if (reads) check((await paying)?.text === "Payment required" && (await other)?.text === "ran", "the paid call gets the server's notice, and the other one its answer");
-    if (!ended) c.child.kill();
-    await fake.close();
+    return { c, slow, paying, other, signed: () => fake.calls().filter((x) => x.meta).length, close: fake.close };
+  };
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  if (process.platform !== "win32") {
+    const bin = await tmpDir();
+    const asked = path.join(bin, "asked");
+    await writeFile(path.join(bin, "security"), `#!/bin/sh\necho $$ > "$ASKED.new"\n/bin/mv "$ASKED.new" "$ASKED"\nexec /bin/sleep 30\n`, { mode: 0o755 });
+    for (const closes of ["stdin", "stdin and stdout", "everything"] as const) {
+      await rm(asked, { force: true });
+      const s = await built({ PATH: bin, TOOLSNAP_NO_KEYCHAIN: "0", ASKED: asked });
+      while (!existsSync(asked)) await pause(10);
+      const pid = Number(await readFile(asked, "utf8"));
+      const asking = () => {
+        try {
+          return process.kill(pid, 0);
+        } catch {
+          return false;
+        }
+      };
+      if (closes !== "stdin") s.c.child.stdout.destroy();
+      if (closes === "everything") s.c.child.stderr.destroy();
+      const closed = s.c.close();
+      for (let i = 0; i < 1_000 && asking(); i++) await pause(10);
+      await pause(200); // the notice of the paid call is written, or fails to be
+      const waits = s.c.child.exitCode === null;
+      s.slow.open();
+      const ended = await within(15_000, closed.then(() => true));
+      check(!asking() && waits && ended && s.signed() === 0, `the client closes ${closes} while the keychain asks the person: it stops asking, nothing is signed (${s.signed()}), and the companion ends once the other call does`);
+      if (closes === "stdin") check(s.c.child.exitCode === 0 && (await s.paying)?.text === "Payment required" && (await s.other)?.text === "ran", "the paid call gets the server's notice, and the other one its answer");
+      if (!ended) s.c.child.kill();
+      await s.close();
+    }
+  }
+  for (const stdin of ["open", "closed"] as const) {
+    // An answer that nobody reads shows that the client is gone: what the server asks for after it is not paid.
+    const asksToPay = gate();
+    const s = await built({ TOOLSNAP_WALLET_KEY: key }, asksToPay);
+    await asksToPay.arrived;
+    s.c.child.stdout.destroy();
+    const exit = new Promise<true>((r) => s.c.child.once("exit", () => r(true)));
+    if (stdin === "closed") s.c.child.stdin.end();
+    s.slow.open();
+    for (let i = 0; i < 1_000 && !/could not be written|EPIPE/.test(s.c.stderr.join("")); i++) await pause(10);
+    const waits = s.c.child.exitCode === null;
+    asksToPay.open();
+    const ended = await within(15_000, exit);
+    check(waits && ended && s.c.child.exitCode === 1 && s.signed() === 0, `nobody reads the answers (stdin ${stdin}) when the server asks to be paid: nothing is signed (${s.signed()}), and the companion ends, saying that one was lost (exit code ${s.c.child.exitCode})`);
+    if (!ended) s.c.child.kill();
+    await s.close();
   }
 }
 done();

@@ -474,6 +474,10 @@ export function createServer(opts: ServerOptions) {
       inflight.add(p);
       return p;
     },
+    /** Nobody reads the answers any more: as if the client had cancelled every call. */
+    cancelAll(): void {
+      for (const c of calls.values()) c.abort.abort();
+    },
     /**
      * The client closed its input: settles when every call has ended. They run
      * to their end (`printf ... | toolsnap` depends on it), except those that

@@ -23,6 +23,8 @@ export const OUTPUT_EXTENSIONS = [".md", ".txt", ".csv", ".tsv", ".json", ".json
 const INSTRUCTION_NAMES = new Set(["claude.md", "claude.local.md", "agents.md", "agent.md", "gemini.md", "skill.md", "readme.md"]);
 /** One path component: ASCII only, no leading dot, at most 100 characters. */
 const COMPONENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
+/** All of output_path; no system takes a much longer path. */
+const MAX_TARGET = 1000;
 /** Windows device names (CON, NUL.txt…) open a device, not a file. */
 const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
 
@@ -36,6 +38,7 @@ export function outputComponents(target: string, extensions: readonly string[] =
   if (path.posix.isAbsolute(target) || path.win32.isAbsolute(target) || /^[A-Za-z]:/.test(target) || target.startsWith("~")) {
     throw new Error(`output_path may not be absolute. ${usage}`);
   }
+  if (target.length > MAX_TARGET) throw new Error(`output_path is too long: ${MAX_TARGET} characters at most.`);
   const segs = target.split(/[\\/]/);
   for (const s of segs) {
     if (s === "" || s === "." || s === "..") throw new Error(`output_path may not contain empty, "." or ".." parts. ${usage}`);
@@ -108,6 +111,7 @@ async function outputFolder(guard: RootsGuard, outDir: string | undefined): Prom
     parts = rel.split(path.sep).filter(Boolean);
   }
   if (hiddenViolation(parts.join(path.sep))) throw new Error("The output folder may not be hidden.");
+  await guard.refuseForbidden(path.join(root.real, ...parts));
   return walkFolders(root.real, parts, "output folder", true);
 }
 
@@ -126,13 +130,16 @@ const quotaError = (quota: WriteQuota) =>
 async function destination(guard: RootsGuard, outDir: string | undefined, target: string, segs: string[], overwrite: boolean) {
   const folder = await outputFolder(guard, outDir);
   // Subfolders of output_path: same walk, inside the output folder only.
-  const parent = await walkFolders(folder, segs.slice(0, -1), "output subfolder", true);
+  const subfolders = segs.slice(0, -1);
+  if (subfolders.length) await guard.refuseForbidden(path.join(folder, ...subfolders));
+  const parent = await walkFolders(folder, subfolders, "output subfolder", true);
   const dest = path.join(parent, segs[segs.length - 1]);
   const existing = await lstat(dest).catch(() => null);
   if (existing) {
     if (existing.isSymbolicLink()) throw new Error("output_path is a symbolic link; refusing to write through it.");
     if (!existing.isFile()) throw new Error("output_path exists and is not a regular file.");
     if (!overwrite) throw new Error(`output_path already exists: ${target}. Pass overwrite: true to replace it.`);
+    await guard.refuseForbidden(dest);
   }
   return { parent, dest, existing };
 }

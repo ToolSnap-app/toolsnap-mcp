@@ -60,14 +60,32 @@ export const CLIENT_NAME = "toolsnap-local";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
-/** https only, except a loopback host (for tests and `wrangler dev`). */
+/** An API key anywhere in a URL (path, query, fragment, user), or what the server takes for one, also written with %XX, once or several times. */
+function carriesApiKey(url: string): boolean {
+  let s = url;
+  for (let before = ""; s !== before; ) {
+    before = s;
+    s = s.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  }
+  return /sk_(live|test)_|\/mcp\/sk_/i.test(s);
+}
+
+/**
+ * https only, except a loopback host (for tests and `wrangler dev`). The API
+ * key goes in its own variable or file, not in the URL. No message shows the
+ * value.
+ */
 export function checkRemoteUrl(raw: string): { ok: true; url: string } | { ok: false; error: string } {
-  let u: URL;
+  let u: URL | null = null;
   try {
     u = new URL(raw);
   } catch {
-    return { ok: false, error: `TOOLSNAP_REMOTE is not a URL: ${raw}` };
+    /* said below */
   }
+  if (carriesApiKey(u?.href ?? raw)) {
+    return { ok: false, error: `TOOLSNAP_REMOTE must not carry an API key. Put the key in TOOLSNAP_API_KEY or in ~/.config/toolsnap/api-key, and leave only the address in TOOLSNAP_REMOTE (${DEFAULT_REMOTE}).` };
+  }
+  if (!u) return { ok: false, error: `TOOLSNAP_REMOTE is not a URL. It is an address such as ${DEFAULT_REMOTE}.` };
   if (u.username || u.password) return { ok: false, error: "TOOLSNAP_REMOTE must not carry a user or password." };
   if (u.protocol === "https:") return { ok: true, url: u.href };
   if (u.protocol === "http:" && LOOPBACK.has(u.hostname)) return { ok: true, url: u.href };

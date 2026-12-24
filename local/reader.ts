@@ -2,7 +2,8 @@
 // (roots). Every path is checked lexically first (no UNC or device paths),
 // then resolved with realpath BEFORE the root check, so `..` and symbolic
 // links that point outside a root are refused. Only regular files are opened.
-// Hidden files and key files are not readable unless --allow-hidden is given.
+// Hidden files and key files are not readable unless --allow-hidden is given;
+// ToolSnap's credentials and /proc, /sys and /dev never are (places.ts).
 // Read-only.
 //
 // Known limit: between the checks and the open() a file can be swapped for a
@@ -15,6 +16,7 @@ import { Readable } from "node:stream";
 import os from "node:os";
 import path from "node:path";
 import type { LocalReader } from "../src/tools/input.js";
+import { depthOf, FORBIDDEN, forbidden, forbiddenEntry, forbiddenText, holdsHome, idOf, linksTo, neverUsed, sameCase, strayLink, within } from "./places.js";
 
 export const NO_ROOTS_MESSAGE =
   "No folder is shared with the ToolSnap companion, so nothing can be read or written. " +
@@ -62,32 +64,6 @@ export function hiddenViolation(relPath: string): boolean {
   return SENSITIVE_NAME.test(segs[segs.length - 1] ?? "");
 }
 
-/**
- * ToolSnap's own credential folders (~/.toolsnap: wallet key; ~/.config/toolsnap:
- * API key). Never read, whatever the options (--allow-hidden included), and
- * never a root. Both the path as written and its realpath are returned.
- */
-export async function credentialDirs(home = os.homedir()): Promise<string[]> {
-  const out = new Set<string>();
-  const realHome = await realpath(home).catch(() => home);
-  for (const h of new Set([home, realHome])) {
-    for (const d of [path.join(h, ".toolsnap"), path.join(h, ".config", "toolsnap")]) {
-      out.add(d);
-      const real = await realpath(d).catch(() => null);
-      if (real) out.add(real);
-    }
-  }
-  return [...out];
-}
-
-const CREDENTIALS = "ToolSnap's credential files (~/.toolsnap, ~/.config/toolsnap) are never read by the companion, with any option.";
-
-/** True when `p` (absolute) is one of the credential folders or inside one. */
-export function inCredentials(p: string, dirs: string[]): boolean {
-  const norm = (x: string) => (process.platform === "win32" || process.platform === "darwin" ? x.toLowerCase() : x);
-  return dirs.some((d) => RootsGuard.within(norm(p), norm(d)));
-}
-
 /** A root the client announced: its URI as sent, and the local path when it is a file: URI. */
 export interface AnnouncedRoot {
   uri: string;
@@ -98,15 +74,38 @@ export interface AnnouncedRoot {
 export interface GuardOptions {
   cwd?: string;
   allowHidden?: boolean;
+  /** Notices for the person (stderr), each one once. */
+  log?: (message: string) => void;
+}
+
+interface Root {
+  raw: string;
+  real: string;
 }
 
 export class RootsGuard {
   private announced: AnnouncedRoot[] = [];
   readonly cwd: string;
   readonly allowHidden: boolean;
-  constructor(private explicit: string[], opts: GuardOptions = {}) {
+  /** Where each root led when it was first used, which is where it has to lead until a restart. */
+  private readonly pinned = new Map<string, { real: string; id: string | null }>();
+  /** The roots refused the last time they were looked at, for the errors about a path inside one. */
+  private refused: { raw?: string; why: string }[] = [];
+  private readonly said = new Set<string>();
+  constructor(
+    private explicit: string[],
+    private opts: GuardOptions = {},
+  ) {
     this.cwd = opts.cwd ?? process.cwd();
     this.allowHidden = opts.allowHidden === true;
+  }
+
+  /** On one line, whatever the names of the folders are. */
+  private say(text: string): void {
+    const message = text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "?");
+    if (this.said.has(message)) return;
+    this.said.add(message);
+    this.opts.log?.(message);
   }
 
   /** Roots the MCP client announced. Ignored whenever --root was given. */
@@ -125,18 +124,50 @@ export class RootsGuard {
     return checkLocalPath(this.expand(p), path, this.cwd);
   }
 
-  private async resolveRoot(r: string): Promise<{ raw: string; real: string } | string> {
+  /** A root and where it leads, or why it is not used. `label` names it in the notices. */
+  private async resolveRoot(r: string, label: string, shared: boolean): Promise<Root | { raw?: string; why: string }> {
     let raw: string;
     try {
       raw = this.lexical(r);
     } catch (e) {
-      return (e as Error).message;
+      return { why: (e as Error).message };
     }
+    let real: string;
     try {
-      return { raw, real: await realpath(raw) };
+      real = await realpath(raw);
     } catch {
-      return "does not exist"; // a root that does not exist grants nothing
+      return { raw, why: "does not exist" }; // a root that does not exist grants nothing
     }
+    const before = this.pinned.get(raw);
+    if (before === undefined) {
+      const why = await this.unusable(raw, real, label, shared);
+      if (why) return { raw, why };
+      this.pinned.set(raw, { real, id: await idOf(real) });
+    } else if (before.real !== real && !(sameCase(before.real) === sameCase(real) && before.id !== null && before.id === (await idOf(real)))) {
+      return { raw, why: `led to ${before.real} when the companion first used it and now leads to ${real}; restart the companion to use it there` };
+    }
+    return { raw, real };
+  }
+
+  /** Why a folder may not be a root, or null. Looked at once per root: after that it has to stay where it is. */
+  private async unusable(raw: string, real: string, label: string, shared: boolean): Promise<string | null> {
+    const never = await neverUsed();
+    const place = (await forbidden(real, never)) ?? (await forbidden(raw, never));
+    if (place) return place === "credentials" ? "holds ToolSnap's credentials" : "one of the system's own folders: /proc, /sys, /dev";
+    const home = await realpath(os.homedir()).catch(() => os.homedir());
+    if (shared) {
+      if (depthOf(real) <= 1) return "too close to the top of the disk: / or a drive root, or one level below";
+      if (await holdsHome(real, home)) return "contains your home folder";
+    }
+    const links = await linksTo(raw).catch(() => null);
+    if (!links) return "its links cannot be followed";
+    const stray = await strayLink(links, real, home, this.allowHidden ? null : hiddenViolation);
+    if (stray) {
+      return `the repository ${stray.repository} has a link there, ${stray.link}, that leads ${stray.out ? "out of it" : "to a hidden folder"}: ${real}. If that is the folder you want, share it by that path: --root ${real}`;
+    }
+    // The person's own link: said once, except for the system's at the top of the disk (/tmp on macOS).
+    if (links.some((l) => depthOf(l) > 1)) this.say(`${label} is reached through a link: the folder in use is ${real}`);
+    return null;
   }
 
   /**
@@ -145,44 +176,34 @@ export class RootsGuard {
    * one level or less below / or a drive root. Never the working directory.
    * Throws when there are none, naming each refused root and why.
    */
-  async roots(): Promise<{ raw: string; real: string }[]> {
-    const out: { raw: string; real: string }[] = [];
-    const refused: string[] = [];
-    const creds = await credentialDirs();
-    if (this.explicit.length) {
-      for (const r of this.explicit) {
-        const x = await this.resolveRoot(r);
-        if (typeof x === "string") refused.push(`--root ${r} (${x})`);
-        else if (inCredentials(x.real, creds) || inCredentials(x.raw, creds)) refused.push(`--root ${r} (holds ToolSnap's credentials)`);
-        else out.push(x);
-      }
-    } else {
-      const home = await realpath(os.homedir()).catch(() => os.homedir());
-      for (const a of this.announced) {
-        if (!a.path) {
-          refused.push(`${a.uri} (${a.reason ?? "not a local file: URI"})`);
-          continue;
-        }
-        const x = await this.resolveRoot(a.path);
-        if (typeof x === "string") {
-          refused.push(`${a.uri} (${x})`);
-          continue;
-        }
-        const depth = path.relative(path.parse(x.real).root, x.real).split(path.sep).filter(Boolean).length;
-        if (inCredentials(x.real, creds) || inCredentials(x.raw, creds)) refused.push(`${a.uri} (holds ToolSnap's credentials)`);
-        else if (depth <= 1) refused.push(`${a.uri} (too close to the top of the disk: / or a drive root, or one level below)`);
-        else if (RootsGuard.within(home, x.real)) refused.push(`${a.uri} (contains your home folder)`);
-        else out.push(x);
+  async roots(): Promise<Root[]> {
+    const out: Root[] = [];
+    const refused: { raw?: string; why: string }[] = [];
+    const shared = this.explicit.length === 0;
+    const asked = shared ? this.announced : this.explicit.map((r) => ({ uri: `--root ${r}`, path: r, reason: undefined }));
+    for (const a of asked) {
+      const x = a.path ? await this.resolveRoot(a.path, a.uri, shared) : { why: a.reason ?? "not a local file: URI" };
+      if ("real" in x) out.push(x);
+      else {
+        refused.push({ ...x, why: `${a.uri} (${x.why})` });
+        this.say(`shared folder not used: ${a.uri} (${x.why})`);
       }
     }
+    this.refused = refused;
     if (out.length === 0) {
       if (refused.length === 0) throw new Error(NO_ROOTS_MESSAGE);
       throw new Error(
-        `The shared folders were refused: ${refused.join("; ")}. ` +
+        `The shared folders were refused: ${refused.map((x) => x.why).join("; ")}. ` +
           'Give the companion the folder to work in with --root <folder> in the server command (for example "args": ["--offline", "--root", "/path/to/project"]).',
       );
     }
     return out;
+  }
+
+  /** The error for a path in no root: when it is in a refused one, why that one was refused. */
+  private outside(p: string, abs: string): Error {
+    const inRefused = this.refused.find((r) => r.raw !== undefined && within(abs, r.raw));
+    return inRefused ? new Error(`Path in a shared folder that was refused: ${inRefused.why}.`) : outside(p);
   }
 
   /**
@@ -191,7 +212,7 @@ export class RootsGuard {
    * with one root, against it; with several, against the first in which the
    * file exists, and if none has it the error lists them.
    */
-  private async locate(p: string, roots: { raw: string; real: string }[]): Promise<{ abs: string; real?: string }> {
+  private async locate(p: string, roots: Root[]): Promise<{ abs: string; real?: string }> {
     const expanded = this.expand(p);
     if (/^[A-Za-z]:(?![\\/])/.test(expanded)) {
       throw new Error(`Drive-relative paths such as ${p} are not allowed. Use a full path or one relative to the shared folder.`);
@@ -213,8 +234,13 @@ export class RootsGuard {
 
   /** True when `real` (already a realpath) is a root or inside one. */
   static within(real: string, root: string): boolean {
-    const rel = path.relative(root, real);
-    return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
+    return within(real, root);
+  }
+
+  /** Throws when `p` (absolute; it may not exist yet) is in a folder that is never used. */
+  async refuseForbidden(p: string): Promise<void> {
+    const place = await forbidden(p, await neverUsed());
+    if (place) throw new Error(`Refusing to use ${p}: ${FORBIDDEN[place]}`);
   }
 
   /** realpath of an existing path, which must be inside a root and not hidden. */
@@ -228,14 +254,15 @@ export class RootsGuard {
         real = await realpath(abs);
       } catch {
         // Do not reveal whether something exists outside the roots.
-        if (!roots.some((r) => RootsGuard.within(abs, r.raw) || RootsGuard.within(abs, r.real))) throw outside(p);
+        if (!roots.some((r) => RootsGuard.within(abs, r.raw) || RootsGuard.within(abs, r.real))) throw this.outside(p, abs);
         throw new Error(`File not found: ${p}`);
       }
     }
     const root = roots.find((r) => RootsGuard.within(real, r.real));
-    if (!root) throw outside(p);
-    const creds = await credentialDirs();
-    if (inCredentials(real, creds) || inCredentials(abs, creds)) throw new Error(`Refusing to read ${p}: ${CREDENTIALS}`);
+    if (!root) throw this.outside(p, abs);
+    const never = await neverUsed();
+    const place = (await forbidden(real, never, root.real)) ?? forbiddenText(abs, never);
+    if (place) throw new Error(`Refusing to read ${p}: ${FORBIDDEN[place]}`);
     if (!this.allowHidden) {
       const deny =
         hiddenViolation(path.relative(root.real, real)) ||
@@ -309,11 +336,11 @@ export function makeReader(guard: RootsGuard): LocalReader {
       if (!st.isDirectory()) throw notRegular(p);
       const files: { path: string; bytes: number }[] = [];
       const skipped: string[] = [];
-      const creds = await credentialDirs();
+      const never = await neverUsed();
       let truncated = false; // stop: too many files or entries
       let tooDeep = false; // keep going, but say part was not searched
       let visited = 0;
-      const walk = async (dir: string, depth: number): Promise<void> => {
+      const walk = async (dir: string, depth: number, dev: bigint | undefined): Promise<void> => {
         let entries;
         try {
           entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
@@ -329,29 +356,29 @@ export function makeReader(guard: RootsGuard): LocalReader {
           }
           if (!guard.allowHidden && hiddenViolation(e.name)) continue;
           const full = path.join(dir, e.name);
-          if (inCredentials(full, creds)) continue;
           // Symbolic links are not followed while walking: a link could lead out of the roots.
           if (e.isDirectory()) {
+            const st = await stat(full, { bigint: true }).catch(() => null);
+            if (st ? await forbiddenEntry(full, st, dev, never) : forbiddenText(full, never)) continue;
             if (depth >= MAX_DEPTH) {
               tooDeep = true;
               continue;
             }
-            await walk(full, depth + 1);
+            await walk(full, depth + 1, st?.dev);
           } else if (e.isFile()) {
             if (accept && !accept(full)) continue;
+            const st = await stat(full, { bigint: true }).catch(() => null);
+            if (st && (await forbiddenEntry(full, st, dev, never))) continue;
             if (files.length >= maxFiles) {
               truncated = true;
               return;
             }
-            try {
-              files.push({ path: full, bytes: (await stat(full)).size });
-            } catch {
-              skipped.push(`${full} (unreadable)`);
-            }
+            if (st) files.push({ path: full, bytes: Number(st.size) });
+            else skipped.push(`${full} (unreadable)`);
           }
         }
       };
-      await walk(real, 0);
+      await walk(real, 0, (await stat(real, { bigint: true })).dev);
       return { files, truncated: truncated || tooDeep, isDir: true, skipped };
     },
   };

@@ -8,7 +8,7 @@ import { ocrCli } from "./ocr/engine.js";
 import { createInterface } from "node:readline";
 import { realpath } from "node:fs/promises";
 import os from "node:os";
-import { credentialDirs, inCredentials } from "./reader.js";
+import { forbidden, neverUsed } from "./places.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkRemoteUrl, DEFAULT_REMOTE, Remote } from "./remote.js";
@@ -33,7 +33,10 @@ Usage: toolsnap [--offline] [--root <folder>]... [--out-dir <folder>] [--allow-h
                    given, the folders your MCP client shares are ignored.
                    Without it, only the client's folders (not a folder that
                    holds your home, nor / or a folder right below it); with
-                   neither, every tool answers with an error.
+                   neither, every tool answers with an error. A link inside
+                   a repository is followed only if it stays inside it; your
+                   own links work. /proc, /sys, /dev and ToolSnap's own
+                   credential folders are never read, with any option.
   --out-dir <folder>
                    Where output_path writes (inside a --root or shared
                    folder). Default: toolsnap-out/ in the first one.
@@ -58,7 +61,8 @@ Environment:
                           key or the wallet.
   TOOLSNAP_MAX_SESSION_USDC
                           Most a session may spend in total (default 1.00).
-  TOOLSNAP_REMOTE         Server URL (default ${DEFAULT_REMOTE}).
+  TOOLSNAP_REMOTE         Server URL (default ${DEFAULT_REMOTE}),
+                          without the API key: online, it does not start with one in it.
 `;
 
 function parse(argv: string[]): { offline: boolean; roots: string[]; outDir?: string; allowHidden: boolean; help: boolean; version: boolean; error?: string } {
@@ -109,16 +113,19 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
-  // ToolSnap's credential folders are never a root or the output folder.
-  const creds = await credentialDirs();
+  // ToolSnap's credential folders and the system's own are never a root or the output folder.
+  const never = await neverUsed();
   for (const r of [...args.roots, ...(args.outDir ? [args.outDir] : [])]) {
     const abs = path.resolve(r.startsWith("~") ? path.join(os.homedir(), r.slice(1)) : r);
     const real = await realpath(abs).catch(() => abs);
-    if (inCredentials(abs, creds) || inCredentials(real, creds)) {
+    const place = (await forbidden(real, never)) ?? (await forbidden(abs, never));
+    if (place === "system") die(`${r} is one of the system's own folders (/proc, /sys, /dev), which the companion never reads or writes. Choose another folder.`);
+    if (place === "credentials") {
       die(`${r} holds ToolSnap's credentials (~/.toolsnap, ~/.config/toolsnap), which the companion never reads or writes. Choose another folder.`);
     }
   }
 
+  process.stderr.on("error", () => {}); // a log that nobody reads stops nothing
   const warn = (m: string) => process.stderr.write(`[toolsnap] ${m}\n`);
   // The tools that run here never reach the network, in either mode: a URL
   // goes to the server, which fetches it. Only the connection to the server
@@ -179,6 +186,8 @@ async function main(): Promise<void> {
   console.info = console.log;
 
   const server = createServer({ send: (l) => process.stdout.write(l + "\n"), roots: args.roots, outDir: args.outDir, allowHidden: args.allowHidden, offline: args.offline, remote, payer });
+  // Where each --root leads is settled now; what is wrong with one is said on stderr, and by each tool.
+  if (args.roots.length) await server.guard.roots().catch(() => {});
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   // An answer that cannot be written: the client is gone. The calls not sent yet are cancelled, so nothing more is
   // paid, what is under way runs to its end, and the companion ends.
@@ -191,7 +200,6 @@ async function main(): Promise<void> {
     rl.close();
   };
   process.stdout.on("error", lose);
-  process.stderr.on("error", () => {}); // a log that nobody reads stops nothing
   rl.on("line", (line) => {
     if (!lost) void server.receive(line);
   });

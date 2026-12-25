@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import { RECIPES } from "../../src/recipes.js";
+import { ADD_CREDIT_URL, CONNECTOR_RESOURCE, CONNECTOR_TOOLS, DAILY_CAP_MICRO, listConnectorTools, usd } from "../../src/mcp/connector.js";
+import { getToolPrice } from "../../src/x402/middleware.js";
 import { aiProviders, buildSiteData, envValue, workerVar } from "./site-data.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -46,6 +48,26 @@ writeFileSync(
       est_cost: r.est_cost,
       prompt: r.prompt,
     })),
+    null,
+    2
+  )
+);
+
+// The connector page (/connector): the tools, prices and limit that POST /mcp/connector serves.
+writeFileSync(
+  join(OUT_DIR, "connector.json"),
+  JSON.stringify(
+    {
+      url: CONNECTOR_RESOURCE,
+      addCreditUrl: ADD_CREDIT_URL,
+      dailyLimit: usd(DAILY_CAP_MICRO),
+      tools: listConnectorTools(buildEnv as never).map(({ name, title }) => ({
+        name,
+        title,
+        access: CONNECTOR_TOOLS[name].access,
+        price: CONNECTOR_TOOLS[name].access === "paid" ? usd(getToolPrice(name, buildEnv).prepaidMicro) : null,
+      })),
+    },
     null,
     2
   )

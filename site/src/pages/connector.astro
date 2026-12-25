@@ -1,0 +1,101 @@
+---
+// Documentation of POST /mcp/connector (src/mcp/connector.ts). Tools, prices
+// and the daily limit come from the server's code: see scripts/generate-data.mts.
+import DocsLayout from '../layouts/DocsLayout.astro';
+import DocSection from '../components/DocSection.astro';
+import CodeBlock from '../components/CodeBlock.astro';
+import connector from '../data/connector.json';
+import ai from '../data/ai.json';
+
+const free = connector.tools.filter((t) => t.access === 'free');
+const signedIn = connector.tools.filter((t) => t.access !== 'free');
+
+const toc = [
+  { id: 'connect', label: 'Connect' },
+  { id: 'examples', label: 'Examples' },
+  { id: 'free', label: 'Free tools' },
+  { id: 'account', label: 'Tools with an account' },
+  { id: 'credit', label: 'Credit and limits' },
+  { id: 'data', label: 'Your data' },
+  { id: 'problems', label: 'If something fails' },
+];
+---
+
+<DocsLayout
+  title="ToolSnap connector: web pages and documents | ToolSnap"
+  description="Set up the ToolSnap connector: read public web pages, feeds, PDF, CSV and JSON files by address. Tools, prices, limits, data handling and support."
+  heroTitle="ToolSnap connector"
+  lead="Read public web pages and documents from your assistant."
+  toc={toc}
+>
+  <DocSection num="01" title="Connect" id="connect">
+    <p>In Claude, open Settings, then Connectors, add a custom connector and paste this address:</p>
+    <CodeBlock lang="" code={connector.url} />
+    <p>The free tools work right away. The first time you use one that needs an account, Claude shows a button to sign in to ToolSnap.</p>
+  </DocSection>
+
+  <DocSection num="02" title="Examples" id="examples">
+    <ul>
+      <li>“Read https://example.com/pricing and list the plans in a table.”</li>
+      <li>“From this CSV address, show the ten rows with the highest amount.”</li>
+      <li>“Take a full-page screenshot of https://example.com.” This one needs an account with credit.</li>
+    </ul>
+  </DocSection>
+
+  <DocSection num="03" title="Free tools" id="free">
+    <p>No account and no charge.</p>
+    <table class="tools">
+      <tbody>
+        {free.map((t) => (<tr><td>{t.title}</td><td><code class="inline">{t.name}</code></td></tr>))}
+      </tbody>
+    </table>
+    <p>They take public http and https addresses. Pages behind a login and files on your computer are not supported.</p>
+  </DocSection>
+
+  <DocSection num="04" title="Tools with an account" id="account">
+    <table class="tools">
+      <thead><tr><th>Tool</th><th>Name</th><th>Per call</th></tr></thead>
+      <tbody>
+        {signedIn.map((t) => (<tr><td>{t.title}</td><td><code class="inline">{t.name}</code></td><td>{t.price ?? 'Free'}</td></tr>))}
+      </tbody>
+    </table>
+    {ai.enabled && <p>The two document tools use an AI model, which can be wrong. Check the quotes and pages they give.</p>}
+  </DocSection>
+
+  <DocSection num="05" title="Credit and limits" id="credit">
+    <ul>
+      <li>Paid calls use credit you buy beforehand on the <a href={connector.addCreditUrl}>ToolSnap portal</a>. The connector cannot buy credit or charge a card.</li>
+      <li>It spends {connector.dailyLimit} at most per account and day (UTC). After that, paid tools stop until the next day.</li>
+      <li>A call that fails is refunded.{ai.enabled && ' The document tools are charged once the AI model has been called, even if it declines or its answer is cut short, and also when no relevant passage is found.'}</li>
+      <li>Claude marks which tools are not read-only and can ask you before each use, depending on your settings.</li>
+      <li>You can disconnect the connector at any time from <a href="https://portal.toolsnap.app/apps">your connected apps</a>.</li>
+    </ul>
+  </DocSection>
+
+  <DocSection num="06" title="Your data" id="data">
+    <p>Pages and files are processed in memory and not stored. We keep the tool used, the time and the charge, not the addresses you ask for.</p>
+    <ul>
+      <li>Screenshots are stored for up to 24 hours. Anyone with the image address can open it.</li>
+      <li>Screenshots go through ScreenshotOne or Microlink, and keyword data comes from DataForSEO. They receive the page address or the keywords.</li>
+      {ai.enabled && <li>The document tools send text from the document and your question or fields to {ai.typesafe ? 'Anthropic, and the question tool also to TypeSafe' : 'Anthropic'}.</li>}
+    </ul>
+    <p>Details: <a href="/privacy">privacy policy</a> and <a href="/security">security and data handling</a>.</p>
+  </DocSection>
+
+  <DocSection num="07" title="If something fails" id="problems">
+    <ul>
+      <li><strong>The text comes back empty.</strong> The page probably needs JavaScript. <code class="inline">fetch_rendered</code> opens it in a browser.</li>
+      <li><strong>A PDF has no text.</strong> It is probably a scan, which these tools cannot read.</li>
+      <li><strong>Not enough credit.</strong> Add some on the <a href={connector.addCreditUrl}>portal</a>. Nothing was charged.</li>
+      <li><strong>It keeps asking you to sign in.</strong> Remove the connector, add it again and sign in once more.</li>
+    </ul>
+    <p>Help: <a href="mailto:support@toolsnap.app">support@toolsnap.app</a></p>
+  </DocSection>
+</DocsLayout>
+
+<style>
+  .tools { width: 100%; border-collapse: collapse; margin-block: 14px; }
+  .tools th, .tools td { text-align: left; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--border); color: var(--text); }
+  .tools th { color: var(--text-soft); font-weight: 600; }
+  .tools td:last-child, .tools th:last-child { padding-right: 0; }
+</style>

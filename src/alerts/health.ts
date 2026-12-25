@@ -1,3 +1,4 @@
+import { UNKNOWN_TOOL } from "../analytics/fields.js";
 import type { Env } from "../index.js";
 import { isD1Unavailable } from "../d1-errors.js";
 import { sendTelegram } from "./telegram.js";
@@ -149,7 +150,8 @@ function blindSweepers(rows: WindowRow[]): Set<string> {
     if (classifyToolError(row.detail) !== "caller") continue;
     const who = agentKey(row, "");
     const tools = toolsByAgent.get(who) ?? new Set<string>();
-    tools.add(row.tool_name);
+    // La etiqueta comun junta nombres distintos: aqui cuenta el que se pidio.
+    tools.add(row.tool_name === UNKNOWN_TOOL ? (row.detail ?? UNKNOWN_TOOL) : row.tool_name);
     toolsByAgent.set(who, tools);
   }
   const sweepers = new Set<string>();
@@ -336,6 +338,8 @@ export function findBrokenTools(rows: WindowRow[]): Array<{
     // Los escaneres de directorios llaman a proposito sin argumentos: incluirlos
     // haria que toda tool "de catalogo" pareciese rota permanentemente.
     if (isProbeClient(row.client_name, row.client)) continue;
+    // No es una tool: es la etiqueta de los nombres que no existen (fields.ts).
+    if (row.tool_name === UNKNOWN_TOOL) continue;
     const kind = row.payment_type === "tool_error" ? classifyToolError(row.detail) : null;
     // Fase 25.22 — los errores de argumentos de quien recorre el catalogo a
     // ciegas no dicen nada del esquema de esta tool (ver SWEEP_MIN_TOOLS).

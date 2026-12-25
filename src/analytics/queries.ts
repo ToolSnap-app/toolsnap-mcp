@@ -56,11 +56,11 @@ export const IS_PROBE_SQL = `(${PROBE_CLIENTS_SQL} OR ${[
 export const NON_PROBE_SQL = ` AND NOT COALESCE(${IS_PROBE_SQL}, 0)`;
 
 /** tool_name -> family ids, precomputed once from the catalog (a tool can belong to >1 family). */
-const TOOL_FAMILIES: Record<string, string[]> = (() => {
-  const map: Record<string, string[]> = {};
+const TOOL_FAMILIES: ReadonlyMap<string, string[]> = (() => {
+  const map = new Map<string, string[]>();
   for (const [familyId, family] of Object.entries(FAMILIES)) {
     for (const tool of family.tools) {
-      (map[tool] ??= []).push(familyId);
+      map.set(tool, [...(map.get(tool) ?? []), familyId]);
     }
   }
   return map;
@@ -1114,7 +1114,7 @@ async function computeDashboardData(
       agg = { client: row.client, familyCounts: {}, paid: false };
       sessions.set(row.session_id, agg);
     }
-    for (const familyId of TOOL_FAMILIES[row.tool] ?? []) {
+    for (const familyId of TOOL_FAMILIES.get(row.tool) ?? []) {
       agg.familyCounts[familyId] = (agg.familyCounts[familyId] ?? 0) + 1;
     }
     if (row.revenue > 0) agg.paid = true;

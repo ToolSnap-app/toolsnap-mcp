@@ -38,7 +38,7 @@
  * el primer depósito no se hace si hay alguno, ni el segundo si ya llega a 0,50.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -237,7 +237,9 @@ function arranca() {
   // de clave: lo descarta y no llega a abrir ~/.config/toolsnap/api-key.
   env.TOOLSNAP_API_KEY = "sin-api-key-en-esta-prueba";
   Object.assign(env, PRUEBA.env);
-  const hijo = spawn("npx", ["--min-release-age=0", "-y", PAQUETE], { cwd: mkdtempSync(path.join(tmpdir(), "toolsnap-prueba-")), env, stdio: ["pipe", "pipe", "pipe"] });
+  const carpeta = mkdtempSync(path.join(tmpdir(), "toolsnap-prueba-"));
+  process.on("exit", () => rmSync(carpeta, { recursive: true, force: true }));
+  const hijo = spawn("npx", ["--min-release-age=0", "-y", PAQUETE], { cwd: carpeta, env, stdio: ["pipe", "pipe", "pipe"] });
   const espera = new Map();
   const cierra = (motivo) => {
     for (const f of espera.values()) f({ caido: motivo });

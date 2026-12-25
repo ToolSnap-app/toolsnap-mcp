@@ -2,7 +2,6 @@
 // 300 MB of peak memory. Set CSV_MB to try other sizes.
 import { createWriteStream } from "node:fs";
 import { once } from "node:events";
-import { rm } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { check, done, here, tmpDir } from "./_support.js";
@@ -46,5 +45,4 @@ for (const [name, q] of cases) {
 const full = run({ limit: 5, select: "id" });
 const total = /"total_rows": ?(\d+)/.exec(full.preview);
 check(total && Number(total[1]) === id, `the query counted every row (${total?.[1]} of ${id})`);
-await rm(dir, { recursive: true, force: true });
 done();

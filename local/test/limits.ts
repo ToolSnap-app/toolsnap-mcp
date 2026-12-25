@@ -76,5 +76,4 @@ function run(root: string, tool: string, args: object, timeoutMs = 120_000) {
   check(!r.crashed && !r.isError && JSON.parse(r.text).columns[0].name === "a", "10 doc_outline on 2 M short rows works (no stack overflow)");
 }
 
-await rm(dir, { recursive: true, force: true });
 done();

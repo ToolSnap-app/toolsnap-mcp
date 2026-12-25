@@ -10,6 +10,7 @@
 import { webpageMetadataTool } from "../src/tools/webpage-metadata.js";
 import { sitemapParseTool } from "../src/tools/sitemap-parse.js";
 import { pageLinksTool } from "../src/tools/page-links.js";
+import { extractText } from "../src/tools/fetch-extract.js";
 
 let failed = 0;
 function eq(name: string, got: unknown, want: unknown): void {
@@ -49,7 +50,7 @@ console.log("── Default view ──");
     </head><body><svg><title>icon</title></svg></body></html>`);
   eq("an apostrophe does not cut the description", m.description, "Crop photos to Instagram's exact ratios");
   eq("nor an Open Graph value", m.og.title, "It's here");
-  eq("the title is the page's, decoded once", m.title, "Tom & Jerry’s – caf&eacute;");
+  eq("the title is the page's, decoded once", m.title, "Tom & Jerry’s – café");
   eq("> and double quotes inside a value", m.author, 'He said "hi" > bye');
   eq("name and property on the same tag", m.og.image, "https://site.example/a.png");
   eq("tags in comments and scripts are not read", m.robots, null);
@@ -113,6 +114,7 @@ for (const [name, html] of Object.entries({
   "unclosed quotes": `<meta content="`.repeat(34_000) + "'",
   "unclosed comments": "<!-".repeat(100_000) + "<!--".repeat(50_000),
   "loose <": "< ".repeat(250_000),
+  "nested <header>": `<main>${"<header>a".repeat(56_000)}`,
   "long run of spaces": `<meta name${" ".repeat(500_000)}>`,
 })) {
   const t0 = performance.now();
@@ -157,6 +159,13 @@ async function links(html: string): Promise<{ internal: { url: string; text: str
   eq("external and other links", [l.external[0].url, l.other], ["https://other.example/?x=1&y=2", ["mailto:a@site.example"]]);
   eq("the template of a link in a script is not a link, nor is a commented one", l.internal.some((x) => /\$|old/.test(x.url)), false);
 }
+
+console.log("── Text of fetch_extract ──");
+eq(
+  "entities by number and by name, decoded once",
+  extractText("<p>Instagram&#39;s caf&eacute;&nbsp;&#x2019; &amp;lt;b&amp;gt; &lt;i&gt;</p>"),
+  "Instagram's café \u2019 &lt;b&gt; <i>",
+);
 
 console.log(failed ? `\n${failed} failed` : "\nAll passed");
 if (failed) process.exit(1);

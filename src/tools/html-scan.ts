@@ -27,14 +27,24 @@ const ATTR = /([^\s"'>/=][^\s>/=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\
 const NAMED: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", hellip: "…",
   lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", laquo: "«", raquo: "»", middot: "·", bull: "•",
-  copy: "©", reg: "®", trade: "™",
+  copy: "©", reg: "®", trade: "™", iquest: "¿", iexcl: "¡", euro: "€", ordf: "ª", ordm: "º", deg: "°", szlig: "ß",
+};
+
+/** &eacute;, &Ntilde;, &uuml;...: the letter plus its mark, joined in one character. */
+const ACCENTED = /^([aeiouncy])(acute|grave|circ|tilde|uml|cedil|ring)$/i;
+const MARKS: Record<string, string> = {
+  acute: "\u0301", grave: "\u0300", circ: "\u0302", tilde: "\u0303", uml: "\u0308", cedil: "\u0327", ring: "\u030a",
 };
 
 /** Decodes each character reference once, so "&amp;lt;" gives "&lt;" and not "<". */
 export function decodeEntities(s: string): string {
   if (!s.includes("&")) return s;
   return s.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,6}));/gi, (whole, dec?: string, hex?: string, name?: string) => {
-    if (name) return NAMED[name.toLowerCase()] ?? whole;
+    if (name) {
+      const accented = ACCENTED.exec(name);
+      if (accented) return (accented[1] + MARKS[accented[2].toLowerCase()]).normalize("NFC");
+      return NAMED[name.toLowerCase()] ?? whole;
+    }
     const code = dec ? parseInt(dec, 10) : parseInt(hex!, 16);
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
   });

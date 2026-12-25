@@ -75,6 +75,8 @@ function readPage(html: string, resolvedUrl: string): { meta: MetaResult; page: 
 
   /** Open frame tags, outermost first: true when its text does not count as content. */
   const frames: boolean[] = [];
+  /** How many of them are true. */
+  let framed = 0;
   let contentDepth = 0;
   let frameWords = 0;
   /** Text of the h1 being read, or null outside one. */
@@ -123,8 +125,11 @@ function readPage(html: string, resolvedUrl: string): { meta: MetaResult; page: 
         if (alt === undefined) page.imagesWithoutAlt++;
         else if (h1 !== null) h1 += ` ${alt} `;
       } else if (CONTENT_TAGS.has(name)) contentDepth++;
-      else if (FRAME_TAGS.has(name)) frames.push(contentDepth === 0 || name === "nav" || name === "aside");
-      else if (/^h[1-6]$/.test(name)) {
+      else if (FRAME_TAGS.has(name)) {
+        const isFrame = contentDepth === 0 || name === "nav" || name === "aside";
+        frames.push(isFrame);
+        if (isFrame) framed++;
+      } else if (/^h[1-6]$/.test(name)) {
         closeH1();
         if (name === "h1") h1 = "";
         else page.headings[name] = (page.headings[name] ?? 0) + 1;
@@ -132,13 +137,14 @@ function readPage(html: string, resolvedUrl: string): { meta: MetaResult; page: 
     },
     close(name) {
       if (name === "h1") closeH1();
-      else if (FRAME_TAGS.has(name)) frames.pop();
-      else if (CONTENT_TAGS.has(name) && contentDepth > 0) contentDepth--;
+      else if (FRAME_TAGS.has(name)) {
+        if (frames.pop()) framed--;
+      } else if (CONTENT_TAGS.has(name) && contentDepth > 0) contentDepth--;
     },
     text(text) {
       if (h1 !== null) h1 += `${text} `;
       const n = countWords(text);
-      if (frames.includes(true)) frameWords += n;
+      if (framed > 0) frameWords += n;
       else page.words += n;
     },
     raw(name, attrs, content) {
@@ -157,7 +163,7 @@ function readPage(html: string, resolvedUrl: string): { meta: MetaResult; page: 
   });
   closeH1();
   // A <nav> or <header> that never closes would hide the whole page.
-  if (frames.includes(true)) page.words += frameWords;
+  if (framed > 0) page.words += frameWords;
 
   if (jsonLd.length > 0) meta.jsonLd = jsonLd;
   page.robots.unshift(...seen.robots);

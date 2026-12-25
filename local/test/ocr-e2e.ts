@@ -212,8 +212,8 @@ check(faxOut.pages[0].existing_text_chars >= 25, `the header's own text is repor
 const forced = JSON.parse((await c.tool("pdf_ocr", { path: "toolsnap-out/scans/scan-ocr.pdf", pages: "1", force_ocr: true })).text);
 check(forced.pages[0].status === "ocr" && String(forced.pages[0].text).includes("Alpha Industries"), `force_ocr reads a page that already has text (${forced.pages[0].status})`);
 
-// --- Text on the shade of a photocopy, and a book opened on the glass. Without the clean-up, the shaded
-// lines vanish with a confidence of 95 on the page; with one tilt for both pages of the book, lines lose their start.
+// --- Text on the shade of a photocopy, on an even grey and on a picture, and a book opened on the glass. Without the
+// clean-up, the shaded lines vanish with a confidence of 95 on the page; with one tilt for both pages of the book, lines lose their start.
 {
   const shaded = await PDFDocument.create();
   const sf = await shaded.embedFont(StandardFonts.TimesRoman);
@@ -241,8 +241,11 @@ check(forced.pages[0].status === "ocr" && String(forced.pages[0].text).includes(
   const add = async (g: { width: number; height: number; px: Uint8Array }, w: number, h: number) => void book.addPage([w, h]).drawImage(await book.embedPng(png(g.width, g.height, g.px)), { x: 0, y: 0, width: w, height: h });
   const [one, left, right] = shots, box = (y: number) => y > one.height * 0.2 && y < one.height * 0.6;
   await add({ ...one, px: photocopy(one.width, one.height, one.px, (_x, y) => (box(y) ? 0.25 : 0)) }, 612, 792);
-  // The same shade as an even grey: Tesseract still takes it for a picture, and the page has to say so.
+  // The same shade as an even grey, which Tesseract alone takes for a picture.
   await add({ ...one, px: one.px.map((v, i) => (box(Math.floor(i / one.width)) ? v * 0.75 : v)) }, 612, 792);
+  // On the texture of a picture the lines are still lost, and the page has to say so.
+  const texture = (x: number, y: number) => 0.65 + 0.2 * Math.sin(x / 11 + 3 * Math.sin(y / 17));
+  await add({ ...one, px: one.px.map((v, i) => (box(Math.floor(i / one.width)) ? v * texture(i % one.width, Math.floor(i / one.width)) : v)) }, 612, 792);
   const l = rotate(left, 1.5), r = rotate(right, -0.4), W2 = l.width + r.width, open = new Uint8Array(W2 * l.height);
   for (let y = 0; y < l.height; y++) (open.set(l.px.subarray(y * l.width, (y + 1) * l.width), y * W2), open.set(r.px.subarray(y * r.width, (y + 1) * r.width), y * W2 + l.width));
   // The shade of the fold, between the two pages.
@@ -251,12 +254,13 @@ check(forced.pages[0].status === "ocr" && String(forced.pages[0].text).includes(
   const s = JSON.parse((await c.tool("pdf_ocr", { path: "shaded.pdf", output_path: "scans/shaded.pdf" })).text);
   console.log(`shaded pages: ${s.pages.map((p: { status: string; seconds: number; confidence: number }) => `${p.status} ${p.confidence} ${p.seconds} s`).join(", ")}`);
   const lost = (t: string, from: number, n: number) => Array.from({ length: n }, (_, i) => line(from + i)).filter((x) => !t.replace(/\s+/g, " ").includes(x));
-  const [dots, even, spread] = s.pages;
+  const [dots, even, picture, spread] = s.pages;
   check(dots.status === "ocr" && lost(dots.text, 0, 36).length === 0 && !dots.note, `every line on a shade of dots is read (lost ${lost(dots.text ?? "", 0, 36).length} of 36; ${dots.note ?? "no note"})`);
-  check(lost(even.text ?? "", 0, 36).length > 10 && even.confidence > 85 && /no word was read in an area with print/.test(even.note ?? ""), `an area that was not read is pointed out, whatever the confidence (${even.confidence}; ${even.note})`);
+  check(even.status === "ocr" && lost(even.text, 0, 36).length === 0 && !even.note, `every line on an even grey is read (lost ${lost(even.text ?? "", 0, 36).length} of 36; ${even.note ?? "no note"})`);
+  check(lost(picture.text ?? "", 0, 36).length > 10 && picture.confidence > 85 && /no word was read in an area with print/.test(picture.note ?? ""), `an area that was not read is pointed out, whatever the confidence (${picture.confidence}; ${picture.note})`);
   check(lost(spread.text ?? "", 0, 72).length <= 1 && /^two pages on one sheet[^;]*$/.test(spread.note ?? ""), `both pages of an open book are read, each with its own tilt (lost ${lost(spread.text ?? "", 0, 72).length} of 72; ${spread.note})`);
   const d5 = await lib4.loadDocument(await readFile(s.searchable_pdf.path));
-  const copyText = d5.getPage(2).getText().replace(/\s+/g, " ");
+  const copyText = d5.getPage(3).getText().replace(/\s+/g, " ");
   d5.destroy();
   lib4.destroy();
   check([1, 70].every((i) => copyText.includes(line(i))), "the searchable copy of the open book has the text of both pages");

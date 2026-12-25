@@ -191,7 +191,7 @@ export const NOTES: Record<string, string> = {
   html_to_markdown:
     `Provide exactly one of url or html — not both. Do NOT use for JavaScript-rendered SPAs — use fetch_rendered instead. ${HEADERS_NOTE} ${UPLOAD_NOTE}`,
   fetch_metadata:
-    `Extracts title, meta description, Open Graph, Twitter Card, canonical URL, robots, author, keywords, JSON-LD, lang/charset. Do NOT use to extract page body text — use fetch_extract or html_to_markdown instead. ${HEADERS_NOTE}`,
+    `Extracts title, meta description, Open Graph, Twitter Card, canonical URL, robots, author, keywords, JSON-LD, lang/charset. For an audit pass seo:true: one compact record per page (about 600 characters) with title and description lengths, canonical ("self" when it points to the page), indexable (robots tags and X-Robots-Tag together), hreflang, missing Open Graph tags, JSON-LD types, H1 text, heading counts, word count (space-separated, so not meaningful for Chinese, Japanese or Thai), images without alt, repeated tags, and needs_js when the page looks empty until JavaScript runs. Do NOT use to extract page body text — use fetch_extract or html_to_markdown instead. ${HEADERS_NOTE}`,
   fetch_structured:
     `Reads JSON-LD, Open Graph, Twitter Cards, and Schema.org microdata — no LLM required, extraction is deterministic. Returns an empty object if the page has no matching semantic markup. ${HEADERS_NOTE}`,
   pdf_text_extract:
@@ -205,7 +205,7 @@ export const NOTES: Record<string, string> = {
   json_query_xl:
     `Paid sibling of json_query for URL-hosted JSON from 5 MB up to 25 MB. Same JSONPath-lite query language, URL-only (no inline json). $0.02/call or $0.01 prepaid; no first-call-free. A local file with no URL can be uploaded first via POST /upload, then queried by its returned url. ${HEADERS_NOTE}`,
   sitemap_parse:
-    "Handles both urlset and sitemapindex, plus image/news sitemap extensions. Use to enumerate all pages of a site or build a crawl queue.",
+    "Handles both urlset and sitemapindex, plus image/news sitemap extensions. Pass locOnly:true when you only need the page URLs: image sitemaps are long. Use to enumerate all pages of a site or build a crawl queue.",
   rss_parse: "Handles RSS 2.0 and Atom 1.0. Returns feed metadata plus title/link/pubDate/author/categories/enclosure per item.",
   screenshot_url:
     "Returns JSON with a public image URL (never raw bytes, so the image stays out of your context) — it is deleted after ~24h, so download it if you need to keep it. Worth it when you have no browser of your own (cloud agents, automations, chat clients) or want a clean capture without scripting the scroll: ads and cookie banners are blocked, and fullPage scrolls first so lazy images load. Takes no `headers`: pages behind a login and localhost are out of reach. No first-call-free: this tool has real per-call COGS (headless render).",

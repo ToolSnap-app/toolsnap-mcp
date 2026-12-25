@@ -62,7 +62,7 @@ export function extractText(html: string): string {
  * exists after JavaScript runs. fetch_extract does a plain fetch (no JS engine),
  * so for these pages it would return an almost-empty shell.
  */
-const SPA_MARKERS = [
+export const SPA_MARKERS = [
   /<div[^>]+id=["'](root|app|__next|__nuxt|app-root)["']/i,
   /__NEXT_DATA__/,
   /window\.__NUXT__/,

@@ -1,5 +1,7 @@
 import type { McpTool } from "../mcp/types.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, httpUrlArgError } from "./safe-fetch.js";
+import { decodeEntities, scanHtml } from "./html-scan.js";
+import { SPA_MARKERS } from "./fetch-extract.js";
 
 const FETCH_TIMEOUT_MS = 10_000;
 
@@ -17,27 +19,41 @@ interface MetaResult {
   charset: string | null;
   lang: string | null;
   httpEquiv: Record<string, string>;
+  /** Only when a tag that should be unique is repeated: every value, in page order. */
+  duplicates?: Record<string, string[]>;
 }
 
-function attr(tag: string, attrName: string): string | null {
-  const re = new RegExp(`${attrName}=["']([^"']*?)["']`, "i");
-  const m = re.exec(tag);
-  return m ? decodeEntities(m[1].trim()) : null;
+/** What only the seo view uses, collected in the same pass. */
+interface OnPage {
+  hreflang: string[];
+  h1: string[];
+  headings: Record<string, number>;
+  words: number;
+  images: number;
+  imagesWithoutAlt: number;
+  invalidJsonLd: number;
+  /** Values of robots meta tags, the ones addressed to Googlebot included. */
+  robots: string[];
 }
 
-function decodeEntities(s: string): string {
-  return s
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(parseInt(n, 10)));
+/** Repeating these is a mistake: search engines pick one, or combine them (robots). */
+const UNIQUE_TAGS = ["title", "description", "canonical", "robots"] as const;
+
+/** Text inside these is the site's frame, not the page's content (same list as fetch_extract)... */
+const FRAME_TAGS = new Set(["nav", "header", "footer", "aside"]);
+/** ...but a <header> or <footer> inside one of these belongs to the content: it often holds the h1 and the intro. */
+const CONTENT_TAGS = new Set(["main", "article"]);
+
+function countWords(text: string): number {
+  let n = 0;
+  for (const token of decodeEntities(text).split(/\s+/)) if (/[\p{L}\p{N}]/u.test(token)) n++;
+  return n;
 }
 
-function extractMeta(html: string, resolvedUrl: string): MetaResult {
-  const result: MetaResult = {
+const collapse = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+function readPage(html: string, resolvedUrl: string): { meta: MetaResult; page: OnPage } {
+  const meta: MetaResult = {
     url: resolvedUrl,
     title: null,
     description: null,
@@ -52,72 +68,185 @@ function extractMeta(html: string, resolvedUrl: string): MetaResult {
     lang: null,
     httpEquiv: {},
   };
+  const page: OnPage = { hreflang: [], h1: [], headings: {}, words: 0, images: 0, imagesWithoutAlt: 0, invalidJsonLd: 0, robots: [] };
+  const seen: Record<(typeof UNIQUE_TAGS)[number], string[]> = { title: [], description: [], canonical: [], robots: [] };
+  const jsonLd: unknown[] = [];
 
-  // <html lang="...">
-  const htmlTag = /<html([^>]*)>/i.exec(html);
-  if (htmlTag) result.lang = attr(htmlTag[1], "lang");
+  /** Open frame tags, outermost first: true when its text does not count as content. */
+  const frames: boolean[] = [];
+  let contentDepth = 0;
+  let frameWords = 0;
+  /** Text of the h1 being read, or null outside one. */
+  let h1: string | null = null;
+  const closeH1 = (): void => {
+    if (h1 !== null) page.h1.push(collapse(decodeEntities(h1)));
+    h1 = null;
+  };
 
-  // <title>
-  const titleM = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  if (titleM) result.title = decodeEntities(titleM[1].replace(/<[^>]+>/g, "").trim());
-
-  // <meta> tags
-  const metaRe = /<meta\s([^>]+?)\/?>(?:\s*<\/meta>)?/gi;
-  let m: RegExpExecArray | null;
-  while ((m = metaRe.exec(html)) !== null) {
-    const tag = m[1];
-
-    // charset
-    const charsetM = /charset=["']?([^"'\s>]+)/i.exec(tag);
-    if (charsetM) { result.charset = charsetM[1]; continue; }
-
-    const name = attr(tag, "name") ?? attr(tag, "property") ?? attr(tag, "http-equiv");
-    const content = attr(tag, "content");
-    if (!name || content === null) continue;
-    const lname = name.toLowerCase();
-
-    if (lname === "description") result.description = content;
-    else if (lname === "robots") result.robots = content;
-    else if (lname === "author") result.author = content;
-    else if (lname === "keywords") result.keywords = content;
-    else if (lname.startsWith("og:")) result.og[lname.slice(3)] = content;
-    else if (lname.startsWith("twitter:")) result.twitter[lname.slice(8)] = content;
-    else if (attr(tag, "http-equiv")) result.httpEquiv[lname] = content;
-  }
-
-  // <link rel="canonical">
-  const canonRe = /<link\s([^>]+?)\/?>(?:\s*<\/link>)?/gi;
-  while ((m = canonRe.exec(html)) !== null) {
-    const tag = m[1];
-    const rel = attr(tag, "rel");
-    if (rel?.toLowerCase() === "canonical") {
-      result.canonical = attr(tag, "href");
+  const readMeta = (attrs: Map<string, string>): void => {
+    const content = attrs.get("content")?.trim();
+    const httpEquiv = attrs.get("http-equiv")?.toLowerCase();
+    const charset = attrs.get("charset") ?? (httpEquiv === "content-type" ? /charset=([^\s;]+)/i.exec(content ?? "")?.[1] : undefined);
+    if (charset) {
+      meta.charset = charset;
+      return;
     }
-  }
+    if (content === undefined) return;
+    if (httpEquiv) meta.httpEquiv[httpEquiv] = content;
+    // Both, not one or the other: <meta name="image" property="og:image"> is common.
+    for (const name of new Set([attrs.get("name")?.trim().toLowerCase(), attrs.get("property")?.trim().toLowerCase()])) {
+      if (!name) continue;
+      if (name === "description") seen.description.push((meta.description = content));
+      else if (name === "robots") seen.robots.push((meta.robots = content));
+      else if (name === "googlebot") page.robots.push(`googlebot: ${content}`);
+      else if (name === "author") meta.author = content;
+      else if (name === "keywords") meta.keywords = content;
+      else if (name.startsWith("og:")) meta.og[name.slice(3)] = content;
+      else if (name.startsWith("twitter:")) meta.twitter[name.slice(8)] = content;
+    }
+  };
 
-  // JSON-LD
-  const ldRe = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
-  const ldBlocks: unknown[] = [];
-  while ((m = ldRe.exec(html)) !== null) {
+  scanHtml(html, {
+    open(name, attrs) {
+      if (name === "meta") readMeta(attrs);
+      else if (name === "html") meta.lang ??= attrs.get("lang")?.trim() ?? null;
+      else if (name === "link") {
+        const rel = (attrs.get("rel") ?? "").toLowerCase().split(/\s+/);
+        const href = attrs.get("href")?.trim();
+        if (href !== undefined && rel.includes("canonical")) seen.canonical.push((meta.canonical = href));
+        const hreflang = attrs.get("hreflang")?.trim();
+        if (hreflang && rel.includes("alternate") && !page.hreflang.includes(hreflang)) page.hreflang.push(hreflang);
+      } else if (name === "img") {
+        page.images++;
+        const alt = attrs.get("alt");
+        if (alt === undefined) page.imagesWithoutAlt++;
+        else if (h1 !== null) h1 += ` ${alt} `;
+      } else if (CONTENT_TAGS.has(name)) contentDepth++;
+      else if (FRAME_TAGS.has(name)) frames.push(contentDepth === 0 || name === "nav" || name === "aside");
+      else if (/^h[1-6]$/.test(name)) {
+        closeH1();
+        if (name === "h1") h1 = "";
+        else page.headings[name] = (page.headings[name] ?? 0) + 1;
+      }
+    },
+    close(name) {
+      if (name === "h1") closeH1();
+      else if (FRAME_TAGS.has(name)) frames.pop();
+      else if (CONTENT_TAGS.has(name) && contentDepth > 0) contentDepth--;
+    },
+    text(text) {
+      if (h1 !== null) h1 += `${text} `;
+      const n = countWords(text);
+      if (frames.includes(true)) frameWords += n;
+      else page.words += n;
+    },
+    raw(name, attrs, content) {
+      if (name === "title") {
+        const title = decodeEntities(content.replace(/<[^>]*>/g, "").trim());
+        meta.title ??= title;
+        seen.title.push(title);
+      } else if (name === "script" && /\bld\+json\b/i.test(attrs.get("type") ?? "")) {
+        try {
+          jsonLd.push(JSON.parse(content.trim()));
+        } catch {
+          page.invalidJsonLd++;
+        }
+      }
+    },
+  });
+  closeH1();
+  // A <nav> or <header> that never closes would hide the whole page.
+  if (frames.includes(true)) page.words += frameWords;
+
+  if (jsonLd.length > 0) meta.jsonLd = jsonLd;
+  page.robots.unshift(...seen.robots);
+  for (const tag of UNIQUE_TAGS) if (seen[tag].length > 1) (meta.duplicates ??= {})[tag] = seen[tag];
+  return { meta, page };
+}
+
+/** @type of each JSON-LD block and of the nodes of its @graph; nested nodes are left out. */
+function jsonLdTypes(blocks: unknown[]): string[] {
+  const types = new Set<string>();
+  const add = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    const type = (node as Record<string, unknown>)["@type"];
+    for (const t of Array.isArray(type) ? type : [type]) if (typeof t === "string") types.add(t);
+  };
+  for (const block of blocks.flat()) {
+    add(block);
+    const graph = (block as Record<string, unknown> | null)?.["@graph"];
+    if (Array.isArray(graph)) graph.forEach(add);
+  }
+  return [...types].slice(0, 15);
+}
+
+/** Search engines add up every robots rule they find, so one noindex is enough. */
+function isNoindex(rules: string[]): boolean {
+  return rules
+    .flatMap((r) => r.toLowerCase().replace(/:\s*/g, ":").split(/[\s,]+/))
+    .some((rule) => /(^|:)noindex$/.test(rule) || rule === "none" || rule === "googlebot:none");
+}
+
+/** The seo view: one compact line per page, so that an audit can read dozens of them. */
+function seoRecord(
+  html: string,
+  requestedUrl: string,
+  response: { url: string; status: number; xRobotsTag: string | null; truncated: boolean }
+): Record<string, unknown> {
+  const { meta, page } = readPage(html, response.url);
+  const title = meta.title === null ? null : collapse(meta.title);
+  const description = meta.description === null ? null : collapse(meta.description);
+  const robots = [...page.robots, ...(response.xRobotsTag ? [`x-robots-tag: ${response.xRobotsTag}`] : [])];
+
+  const absolute = (u: string): string => {
     try {
-      ldBlocks.push(JSON.parse(m[1].trim()));
+      return new URL(u, response.url).href;
     } catch {
-      // ignore malformed
+      return u;
     }
-  }
-  if (ldBlocks.length > 0) result.jsonLd = ldBlocks;
+  };
+  const requested = new URL(requestedUrl).href.replace(/#.*$/, "");
+  const canonical = meta.canonical === null ? null : absolute(meta.canonical);
+  const needsJs = page.words < 50 && SPA_MARKERS.some((re) => re.test(html));
 
-  return result;
+  return {
+    url: response.url,
+    ...(requested !== new URL(response.url).href ? { redirected_from: requested } : {}),
+    status: response.status,
+    title,
+    title_length: title === null ? 0 : [...title].length,
+    description,
+    description_length: description === null ? 0 : [...description].length,
+    canonical: canonical === new URL(response.url).href ? "self" : canonical,
+    indexable: !isNoindex([...page.robots, ...(response.xRobotsTag ? [response.xRobotsTag] : [])]),
+    robots,
+    lang: meta.lang,
+    ...(page.hreflang.length ? { hreflang: page.hreflang.slice(0, 30) } : {}),
+    og_missing: ["title", "description", "image", "url"].filter((k) => !meta.og[k]),
+    twitter_card: meta.twitter.card ?? null,
+    jsonld_types: jsonLdTypes(meta.jsonLd ?? []),
+    ...(page.invalidJsonLd ? { jsonld_invalid: page.invalidJsonLd } : {}),
+    h1: page.h1.slice(0, 5).map((t) => t.slice(0, 200)),
+    ...(page.h1.length > 5 ? { h1_count: page.h1.length } : {}),
+    headings: page.headings,
+    words: page.words,
+    images: page.images,
+    images_without_alt: page.imagesWithoutAlt,
+    ...(meta.duplicates ? { duplicates: meta.duplicates } : {}),
+    ...(needsJs ? { needs_js: true } : {}),
+    ...(response.truncated ? { truncated: true } : {}),
+  };
 }
 
 export const webpageMetadataTool: McpTool = {
   name: "fetch_metadata",
   description:
-    "Free, read-only. Fetch a public http(s) URL and return its <head> metadata as JSON: url (after redirects), title, description, canonical, robots, author, keywords, lang, charset, og{} and twitter{} (prefix stripped), httpEquiv{}, jsonLd[] (parsed blocks, malformed ones skipped). Absent fields are null or {}. Reads only the first 512 KB, follows up to 5 redirects, 10 s timeout; private and local hosts are rejected and non-2xx responses error with the HTTP status. Runs no JavaScript, so tags injected client-side are not seen. Not for body text: use fetch_extract (plain text) or fetch_html (raw HTML).",
+    "Free, read-only. Fetch a public http(s) URL and return its <head> metadata as JSON: final url, title, description, canonical, robots, author, keywords, lang, charset, og{}, twitter{}, httpEquiv{}, jsonLd[]; absent fields are null or {}, duplicates{} lists repeated tags. seo:true returns a compact on-page audit record instead: lengths, indexable, H1s, heading and word counts, images without alt, JSON-LD types. First 512 KB, 5 redirects, 10 s; private hosts and non-2xx error. No JavaScript. For body text use fetch_extract.",
   inputSchema: {
     type: "object",
     properties: {
       url: { type: "string", description: "Public http:// or https:// URL. Local and private hosts are rejected." },
+      seo: { type: "boolean", description: "Compact SEO record instead." },
       headers: {
         ...HEADERS_SCHEMA_PROPERTY,
         description: "Headers to forward for pages behind login: Authorization, Cookie, X-API-Key only. Dropped if a redirect leaves the original host.",
@@ -158,7 +287,15 @@ export const webpageMetadataTool: McpTool = {
       throw httpStatusError(response);
     }
 
-    // Only read up to 512 KB — metadata is always in <head>
+    const seo = args.seo === true || args.seo === "true";
+    const contentType = response.headers.get("content-type") ?? "";
+    if (seo && contentType && !/html|xml/i.test(contentType)) {
+      // A PDF or an image listed in a sitemap: "no title, no h1" would be a false finding.
+      response.body?.cancel().catch(() => {});
+      return JSON.stringify({ url: response.url || url, status: response.status, content_type: contentType, not_html: true });
+    }
+
+    // Only read up to 512 KB: metadata is in <head>, and few pages are longer.
     const reader = response.body?.getReader();
     if (!reader) throw new Error("No response body.");
     const chunks: Uint8Array[] = [];
@@ -176,7 +313,17 @@ export const webpageMetadataTool: McpTool = {
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
     const html = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 
-    const meta = extractMeta(html, response.url ?? url);
-    return JSON.stringify(meta, null, 2);
+    const finalUrl = response.url || url;
+    if (seo) {
+      return JSON.stringify(
+        seoRecord(html, url, {
+          url: finalUrl,
+          status: response.status,
+          xRobotsTag: response.headers.get("x-robots-tag"),
+          truncated: total >= LIMIT,
+        })
+      );
+    }
+    return JSON.stringify(readPage(html, finalUrl).meta, null, 2);
   },
 };

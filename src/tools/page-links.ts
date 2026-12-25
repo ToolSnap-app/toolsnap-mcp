@@ -32,8 +32,9 @@ function decodeEntities(s: string): string {
 }
 
 function attr(tag: string, name: string): string | null {
-  const m = new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, "i").exec(tag);
-  return m ? m[1] : null;
+  // Each quote closes with its own: href="/don't" is not "/don".
+  const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag);
+  return m ? m[1] ?? m[2] : null;
 }
 
 function extractLinks(html: string, base: string, maxLinks: number): LinksResult {

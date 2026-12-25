@@ -11,7 +11,7 @@
 
 import { AiToolError, MAX_PAGES_BYTES, MAX_PAGES_ENTRIES, MAX_TEXT_BYTES, MAX_URL_BYTES, PASSAGE_CHARS, TEXT_PAGE_CHARS } from "./config.js";
 import { httpUrlArgError, safeFetch, httpStatusError } from "../tools/safe-fetch.js";
-import { extractPDFPages } from "../tools/pdf-text-extract.js";
+import { extractPDFPages, NO_TEXT } from "../tools/pdf-text-extract.js";
 import { extractText } from "../tools/fetch-extract.js";
 import type { Budget } from "./budget.js";
 
@@ -173,7 +173,9 @@ export async function loadDocPages(src: DocSource, budget: Budget): Promise<DocP
     const total = pages.reduce((s, p) => s + utf8Bytes(p.text), 0);
     if (total > MAX_TEXT_BYTES) throw new AiToolError(`The document's text is over ${MAX_TEXT_BYTES / 1e6} MB; send the relevant pages with \`pages\`.`, "input");
   }
-  pages = pages.filter((p) => p.text.trim().length > 0);
+  // The PDF extractor returns NO_TEXT as the text of page 1 when it finds none. It is
+  // dropped whatever the input: companions already on npm send it in `pages`.
+  pages = pages.filter((p) => p.text.trim().length > 0 && p.text !== NO_TEXT);
   if (pages.length === 0) {
     throw new AiToolError("The document has no readable text (a scanned PDF needs OCR first).", "input");
   }

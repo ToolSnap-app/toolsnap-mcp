@@ -15,6 +15,7 @@
  * Run:  npx tsx test/ai-doc-tools.ts
  */
 import { generateKeyPairSync, webcrypto } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { getAddress, type Address, type Hex } from "viem";
 import { dispatch } from "../src/mcp/server.js";
@@ -50,6 +51,8 @@ const RPC_URL = "https://rpc.test.invalid/";
 const CDP = "https://api.cdp.coinbase.com/platform/v2/x402";
 const DOC_URL = "https://docs.example.com/terms.txt";
 const DOC_404 = "https://docs.example.com/missing.pdf";
+const DOC_SCAN = "https://docs.example.com/scan.pdf";
+const SCAN_PDF = readFileSync(new URL("./fixtures/pdf/no-text.pdf", import.meta.url));
 const JEV = "https://api.typesafe.ai/v1/systemone";
 const MSGS = "https://api.anthropic.com/v1/messages";
 const COUNT = "https://api.anthropic.com/v1/messages/count_tokens";
@@ -97,6 +100,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url === `${CDP}/verify`) return json({ isValid: true, payer: "0xabc" });
   if (url === `${CDP}/settle`) return json({ success: true, transaction: "0x" + "aa".repeat(32), network: "eip155:8453" });
   if (url === DOC_URL) return new Response(DOC_TEXT, { headers: { "content-type": "text/plain" } });
+  if (url === DOC_SCAN) return new Response(SCAN_PDF, { headers: { "content-type": "application/pdf" } });
   if (url === DOC_404) return new Response("not found", { status: 404, statusText: "Not Found" });
   if (url === JEV) {
     if (mode.jev === "429") return json({ error: "rate" }, 429);
@@ -410,6 +414,52 @@ for (const rail of ["api_key", "oauth", "prepaid"] as Rail[]) {
   reset();
   o = await paid(rail, "doc_find", FIND, makeEnv({ TYPESAFE_API_KEY: undefined }));
   assert(o.isError && !o.charged && /TYPESAFE_API_KEY/.test(text(o.r)), `${rail}: switch on without TYPESAFE_API_KEY -> clear error, not charged`);
+}
+
+// ===========================================================================
+console.log("A document without text (a scan) is an error, never charged");
+// ===========================================================================
+{
+  // Word for word what the companions already on npm send as page 1 of a scan:
+  // written out here so that rewording it in the extractor fails this test.
+  const NOTICE = "(No readable text found. The PDF may be scanned/image-based, AES-encrypted, or use unsupported encoding.)";
+  // The query shares words with the notice: read as a page, it would reach the providers.
+  const topic = "readable text of the scanned PDF";
+  const tools = [
+    ["doc_find", { about: topic }],
+    ["doc_ask", { question: topic }],
+    ["doc_extract", { schema: { total: "number" } }],
+  ] as const;
+  const inputs = [
+    ["url of a scanned PDF", { url: DOC_SCAN }, [DOC_SCAN]],
+    ["pages with only the notice", { pages: [{ page: 1, text: NOTICE }] }, []],
+    ["text with only the notice", { text: `${NOTICE}\n` }, []],
+  ] as const;
+  const day = new Date().toISOString().slice(0, 10);
+  for (const rail of ["api_key", "oauth", "prepaid"] as Rail[]) {
+    for (const [tool, args] of tools) {
+      for (const [label, input, requests] of inputs) {
+        aiSpend.clear();
+        aiFailures.clear();
+        reset({ claude: tool === "doc_extract" ? "extract" : "ok" });
+        const o = await paid(rail, tool, { ...input, ...args });
+        const said = text(o.r);
+        assert(o.isError && /no readable text/.test(said) && /OCR/.test(said) && !/pdf_ocr/.test(said), `${rail}: ${tool}, ${label} -> error that says it has no text, without naming pdf_ocr`);
+        assert(!o.charged && o.chargedMicro === 0, `${rail}: ${tool}, ${label} -> balance intact`);
+        assert(providerCalls().length === 0 && outbound().map((c) => c.url).join() === requests.join(), `${rail}: ${tool}, ${label} -> 0 provider calls (${providerCalls().length})`);
+        const payer = rail === "prepaid" ? WALLET : ACCT;
+        assert(aiSpend.get(day) === 0 && aiFailures.get(`${day}|${payer}`) === 0, `${rail}: ${tool}, ${label} -> no spend and no failure counted`);
+      }
+    }
+  }
+
+  // The notice on one page does not hide the pages that do have text.
+  reset();
+  const o = await paid("api_key", "doc_find", { about: "refund deadline", pages: [{ page: 1, text: NOTICE }, { page: 2, text: "Refund policy. A customer may request a refund within 30 days." }] });
+  const out = JSON.parse(text(o.r) || "{}");
+  assert(!o.isError && o.charged && out.results?.[0]?.page === 2 && out.looked_at?.pages === 1, "a real page next to the notice is still read, and charged");
+  aiSpend.clear();
+  aiFailures.clear();
 }
 
 // ===========================================================================

@@ -256,6 +256,23 @@
         "type": "ratelimit",
         "namespace_id": "1002",
         "simple": { "limit": 30, "period": 60 }
+      },
+      // POST /mcp/connector (src/mcp/connector.ts), per account or per IP.
+      // Looser than FREE_FETCH_RL because hosted clients reach us from a few
+      // shared addresses, so one IP is many people.
+      {
+        "name": "CONNECTOR_RL",
+        "type": "ratelimit",
+        "namespace_id": "1003",
+        "simple": { "limit": 600, "period": 60 }
+      },
+      // Its paid tools and account_balance, per account: each call reads the
+      // day's ledger rows.
+      {
+        "name": "CONNECTOR_ACCOUNT_RL",
+        "type": "ratelimit",
+        "namespace_id": "1004",
+        "simple": { "limit": 10, "period": 60 }
       }
     ]
   }

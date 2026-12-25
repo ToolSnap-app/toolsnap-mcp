@@ -1,4 +1,5 @@
 import { handleMcpRequest } from "./mcp/server.js";
+import { CONNECTOR_METADATA_PATH, CONNECTOR_PATH, connectorMetadata, handleConnector } from "./mcp/connector.js";
 import { tools, listTools } from "./tools/index.js";
 import { aiToolsEnabled, AI_TOOL_NAMES, aiJudge, resolveAiText, AI_SKILL_LOCAL, AI_SKILL_PRIVACY } from "./ai/config.js";
 
@@ -241,6 +242,12 @@ export interface Env {
   // setup, so callers must treat a missing binding as "not rate limited".
   ABUSE_RL?: { limit(opts: { key: string }): Promise<{ success: boolean }> };
 
+  // POST /mcp/connector (src/mcp/connector.ts): its own budget, per account or
+  // per IP. Optional for the same reason; FREE_FETCH_RL applies without it.
+  CONNECTOR_RL?: { limit(opts: { key: string }): Promise<{ success: boolean }> };
+  // The same door's paid tools and account_balance, per account.
+  CONNECTOR_ACCOUNT_RL?: { limit(opts: { key: string }): Promise<{ success: boolean }> };
+
   // Blog CMS GitHub OAuth (Decap at /admin) — see src/cms-auth.ts. Optional
   // so the Worker keeps running without them; the /admin/auth route fails
   // loudly when missing (set via: wrangler secret put GITHUB_CLIENT_ID /
@@ -423,6 +430,10 @@ const handler = {
     if (method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
+
+    // The connector-directory door: fewer tools, its own texts and rules.
+    // /mcp and /mcp/oauth below are independent of it.
+    if (url.pathname === CONNECTOR_PATH) return handleConnector(request, env, ctx);
 
     // MCP endpoint. Also accepts POST /mcp/<sk_...> for clients that can't
     // send custom headers (Fase 17 — fiat API key embedded in the URL), and
@@ -666,6 +677,8 @@ const handler = {
         headers: { "content-type": "text/markdown; charset=utf-8" },
       });
     }
+
+    if (method === "GET" && url.pathname === CONNECTOR_METADATA_PATH) return jsonResponse(connectorMetadata());
 
     // OAuth 2.1 protected-resource metadata (RFC 9728, Fase 26). Points an
     // OAuth-capable MCP client at the Authorization Server (portal.toolsnap.app,

@@ -65,7 +65,7 @@ export async function tmpDir(): Promise<string> {
   }
   const dir = mkdtempSync(path.join(os.tmpdir(), "toolsnap-local-"));
   dirs.push(dir);
-  return realpathSync(dir);
+  return realpathSync.native(dir); // .native also expands Windows short names (RUNNER~1), as the companion does
 }
 
 export interface Client {

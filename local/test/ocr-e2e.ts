@@ -11,13 +11,13 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { degrees, PDFDocument, StandardFonts } from "pdf-lib";
+import { degrees, PDFDocument, StandardFonts, type PDFPage } from "pdf-lib";
 import { PDFiumLibrary } from "@hyzyla/pdfium";
 import { BUNDLE, check, done, initialized, startClient, tmpDir } from "./_support.js";
 import { engineDir, engineStatus, loadEngine } from "../ocr/engine.js";
 import { startTesseract } from "../ocr/ocr.js";
 import { rotate } from "../ocr/image.js";
-import { addXrefBomb, greyScan, noisePng, png } from "./_ocr-fixtures.js";
+import { addXrefBomb, greyScan, noisePng, photocopy, png } from "./_ocr-fixtures.js";
 
 if (process.env.TOOLSNAP_OCR_E2E !== "1") {
   console.log("skipped: set TOOLSNAP_OCR_E2E=1 to run pdf_ocr with its real engine");
@@ -211,6 +211,56 @@ check(faxOut.pages[0].existing_text_chars >= 25, `the header's own text is repor
 // force_ocr reads a page that has its own full text layer.
 const forced = JSON.parse((await c.tool("pdf_ocr", { path: "toolsnap-out/scans/scan-ocr.pdf", pages: "1", force_ocr: true })).text);
 check(forced.pages[0].status === "ocr" && String(forced.pages[0].text).includes("Alpha Industries"), `force_ocr reads a page that already has text (${forced.pages[0].status})`);
+
+// --- Text on the shade of a photocopy, and a book opened on the glass. Without the clean-up, the shaded
+// lines vanish with a confidence of 95 on the page; with one tilt for both pages of the book, lines lose their start.
+{
+  const shaded = await PDFDocument.create();
+  const sf = await shaded.embedFont(StandardFonts.TimesRoman);
+  // Every line has words of its own and a number, so a lost or changed line is noticed.
+  const WORDS = "the tenant shall keep every room in good repair and give notice before any work begins while owners may visit once each season to check pipes roof windows and heating costs are shared by both sides unless a judge decides otherwise after hearing witnesses called from nearby towns".split(" ");
+  const line = (i: number) => {
+    const w = Array.from({ length: 13 }, (_, k) => WORDS[(i * 7 + k) % WORDS.length]);
+    w.splice(3 + (i % 6), 0, String(417 + i * 53));
+    return w.join(" ");
+  };
+  const text = (p: PDFPage, from: number, x: number, size: number) => {
+    for (let i = 0; i < 36; i++) p.drawText(line(from + i), { x, y: p.getHeight() - 60 - i * 18, size, font: sf });
+  };
+  text(shaded.addPage([612, 792]), 0, 60, 11);
+  for (const from of [0, 36]) text(shaded.addPage([540, 760]), from, 50, 10.5);
+  const lib4 = await PDFiumLibrary.init({ wasmBinary: await readFile(path.join(engineDir(env), "pdfium.wasm")) });
+  const d4 = await lib4.loadDocument(await shaded.save());
+  const shots = [];
+  for (const i of [0, 1, 2]) {
+    const r = await d4.getPage(i).render({ scale: 200 / 72, colorSpace: "Gray", render: async (o) => o.data });
+    shots.push({ width: r.width, height: r.height, px: new Uint8Array(r.data) });
+  }
+  d4.destroy();
+  const book = await PDFDocument.create();
+  const add = async (g: { width: number; height: number; px: Uint8Array }, w: number, h: number) => void book.addPage([w, h]).drawImage(await book.embedPng(png(g.width, g.height, g.px)), { x: 0, y: 0, width: w, height: h });
+  const [one, left, right] = shots, box = (y: number) => y > one.height * 0.2 && y < one.height * 0.6;
+  await add({ ...one, px: photocopy(one.width, one.height, one.px, (_x, y) => (box(y) ? 0.25 : 0)) }, 612, 792);
+  // The same shade as an even grey: Tesseract still takes it for a picture, and the page has to say so.
+  await add({ ...one, px: one.px.map((v, i) => (box(Math.floor(i / one.width)) ? v * 0.75 : v)) }, 612, 792);
+  const l = rotate(left, 1.5), r = rotate(right, -0.4), W2 = l.width + r.width, open = new Uint8Array(W2 * l.height);
+  for (let y = 0; y < l.height; y++) (open.set(l.px.subarray(y * l.width, (y + 1) * l.width), y * W2), open.set(r.px.subarray(y * r.width, (y + 1) * r.width), y * W2 + l.width));
+  // The shade of the fold, between the two pages.
+  await add({ width: W2, height: l.height, px: photocopy(W2, l.height, open, (x) => 0.6 * Math.exp(-Math.abs(x / W2 - 0.5) / 0.03) + 0.02) }, 1080, 760);
+  await writeFile(path.join(root, "shaded.pdf"), await book.save());
+  const s = JSON.parse((await c.tool("pdf_ocr", { path: "shaded.pdf", output_path: "scans/shaded.pdf" })).text);
+  console.log(`shaded pages: ${s.pages.map((p: { status: string; seconds: number; confidence: number }) => `${p.status} ${p.confidence} ${p.seconds} s`).join(", ")}`);
+  const lost = (t: string, from: number, n: number) => Array.from({ length: n }, (_, i) => line(from + i)).filter((x) => !t.replace(/\s+/g, " ").includes(x));
+  const [dots, even, spread] = s.pages;
+  check(dots.status === "ocr" && lost(dots.text, 0, 36).length === 0 && !dots.note, `every line on a shade of dots is read (lost ${lost(dots.text ?? "", 0, 36).length} of 36; ${dots.note ?? "no note"})`);
+  check(lost(even.text ?? "", 0, 36).length > 10 && even.confidence > 85 && /no word was read in an area with print/.test(even.note ?? ""), `an area that was not read is pointed out, whatever the confidence (${even.confidence}; ${even.note})`);
+  check(lost(spread.text ?? "", 0, 72).length <= 1 && /^two pages on one sheet[^;]*$/.test(spread.note ?? ""), `both pages of an open book are read, each with its own tilt (lost ${lost(spread.text ?? "", 0, 72).length} of 72; ${spread.note})`);
+  const d5 = await lib4.loadDocument(await readFile(s.searchable_pdf.path));
+  const copyText = d5.getPage(2).getText().replace(/\s+/g, " ");
+  d5.destroy();
+  lib4.destroy();
+  check([1, 70].every((i) => copyText.includes(line(i))), "the searchable copy of the open book has the text of both pages");
+}
 
 // --- A dense page scanned upside down, or sideways, is read within the page's limit (second review, N6).
 {

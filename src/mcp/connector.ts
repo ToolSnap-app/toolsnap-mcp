@@ -269,8 +269,8 @@ function argumentError(name: string, spec: ConnectorTool, args: unknown): string
     if (v === undefined || v === null || v === "") return `\`${key}\` is required.`;
   }
   if (spec.args.url) {
-    const url = String((args as Record<string, unknown>).url).trim();
-    if (!/^https?:\/\//i.test(url)) return "`url` must be a public address starting with http:// or https://. Local files are not supported.";
+    const { url } = args as Record<string, unknown>;
+    if (typeof url !== "string" || !/^https?:\/\//i.test(url.trim())) return "`url` must be a public address starting with http:// or https://. Local files are not supported.";
   }
   return null;
 }
@@ -567,7 +567,8 @@ export async function handleConnector(request: Request, env: Env, ctx: Execution
       case "tools/list":
         return reply(ok(rpc.id, { tools: listConnectorTools(env) }));
       case "tools/call": {
-        const name = String(((rpc.params ?? {}) as { name?: unknown }).name ?? "");
+        const sentName = ((rpc.params ?? {}) as { name?: unknown }).name;
+        const name = typeof sentName === "string" ? sentName : "";
         const spec = connectorTool(name, env);
         const anonPayer = account ? "" : await anonPayerId(env.ANALYTICS_HASH_SALT, ip);
         if (spec && spec.access !== "free" && !account) {

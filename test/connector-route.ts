@@ -228,6 +228,9 @@ await reset();
   assert(missing.body.result?.isError && text(missing) === "`url` is required.", "missing url");
   const local = await call("fetch_rendered", { url: "/Users/x/file.html" }, auth(TOKEN));
   assert(local.body.result?.isError && /Local files are not supported/.test(text(local)), "local path");
+  const odd = { toString: 1, valueOf: 1 };
+  assert((await call("fetch_extract", { url: odd })).body.result?.isError === true, "url must be text");
+  assert((await send(C, rpc("tools/call", { name: odd, arguments: {} }))).body.error?.code === -32602, "name must be text");
   assert((await call("fetch_extract", [])).body.result?.isError === true, "arguments must be an object");
   assert(outbound.length === 0 && ledger().length === 0 && balance() === 5_000_000, "nothing ran nor was charged");
 }

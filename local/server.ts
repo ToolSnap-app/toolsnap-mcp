@@ -15,7 +15,7 @@ import { htmlTableExtractTool } from "../src/tools/html-table-extract.js";
 import { docTools } from "../src/tools/doc-tools.js";
 import { pdfOcrTool, runPdfOcr } from "./ocr/tool.js";
 import { annotationsFor, titleFor } from "../src/tools/annotations.js";
-import { PATH_SCHEMA_PROPERTY, PATH_TOOLS, type InputEnv } from "../src/tools/input.js";
+import { PATH_SCHEMA_PROPERTY, PATH_TOOLS, scanHint, type InputEnv } from "../src/tools/input.js";
 import { RootsGuard, makeReader, type AnnouncedRoot } from "./reader.js";
 import { makeRegexRunner } from "./regex-runner.js";
 import { newQuota, checkOutput, writeOutput } from "./output.js";
@@ -256,8 +256,8 @@ export function createServer(opts: ServerOptions) {
           signal?.throwIfAborted();
           await waitRoots();
           await guard.roots();
-          const all = await documentPages(reader, from, env.limits as { localFileBytes: number; localPdfBytes: number });
-          return fitPages(d.tool, all, q);
+          const doc = await documentPages(reader, from, env.limits as { localFileBytes: number; localPdfBytes: number });
+          return fitPages(d.tool, doc, q, scanHint(env));
         });
       } catch (err) {
         return ok(text(err instanceof Error ? err.message : String(err), true));

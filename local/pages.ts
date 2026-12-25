@@ -9,8 +9,13 @@
 //   - At most 2 MB of text in total. Above that, the 60 best pages or chunks
 //     by BM25 for the call's question (`about` or `question`) are sent, with
 //     their original numbers. doc_extract has no question: it errors.
+//   - No text at all (a scanned PDF): it errors and nothing is sent. The
+//     server charges a call that finds nothing, so it would cost money for an
+//     answer about a document nobody read. PDF pages with no text among others
+//     that have it are left out, and the line that counts what was sent names
+//     them: not an error, since a blank page stays blank after OCR too.
 
-import { extractPDFPages } from "../src/tools/pdf-text-extract.js";
+import { extractPDFPages, NO_TEXT } from "../src/tools/pdf-text-extract.js";
 import type { InputLimits, LocalReader } from "../src/tools/input.js";
 
 export const PAGES_MAX_BYTES = 2_000_000;
@@ -22,14 +27,25 @@ export interface Page {
   text: string;
 }
 
+/** The text of a document, before anything is picked or sent. */
+export interface DocumentText {
+  /** Pages or chunks that have text; none when the document has no text. */
+  pages: Page[];
+  /** Numbers of the PDF pages with no text. */
+  empty: number[];
+  pdf: boolean;
+}
+
 export interface PagesResult {
   pages: Page[];
-  /** Pages or chunks in the whole document. */
+  /** Pages or chunks with text in the whole document. */
   total: number;
   /** UTF-8 bytes of the text sent. */
   bytes: number;
   /** True when only the best matches were sent. */
   filtered: boolean;
+  /** Which pages were left out for having no text, and what to do about it; "" when none was. */
+  gaps: string;
 }
 
 const TEXT_EXT = new Set([".md", ".markdown", ".txt", ".text", ".log", ".xml", ".yaml", ".yml", ".csv", ".tsv", ".json", ".rst"]);
@@ -37,24 +53,28 @@ const HTML_EXT = new Set([".html", ".htm"]);
 
 const bytesOf = (s: string) => Buffer.byteLength(s, "utf8");
 
-export async function documentPages(reader: LocalReader, path: string, limits: Pick<InputLimits, "localFileBytes" | "localPdfBytes">): Promise<Page[]> {
+export async function documentPages(reader: LocalReader, path: string, limits: Pick<InputLimits, "localFileBytes" | "localPdfBytes">): Promise<DocumentText> {
   const ext = (/\.[^./\\]+$/.exec(path)?.[0] ?? "").toLowerCase();
   if (ext === ".pdf") {
     const bytes = await reader.read(path, { maxBytes: limits.localPdfBytes });
     const buf = new ArrayBuffer(bytes.byteLength);
     new Uint8Array(buf).set(bytes);
     const { pages, paged } = await extractPDFPages(buf);
-    if (paged) return pages.map((text, i) => ({ page: i + 1, text }));
-    return chunk(pages.join("\n\n"));
+    if (paged) {
+      const all = pages.map((text, i) => ({ page: i + 1, text }));
+      return { pages: all.filter((p) => p.text.trim()), empty: all.filter((p) => !p.text.trim()).map((p) => p.page), pdf: true };
+    }
+    // NO_TEXT is a message for whoever reads the tool's answer, not text of the document.
+    return { pages: pages[0] === NO_TEXT ? [] : chunk(pages.join("\n\n")), empty: [], pdf: true };
   }
   if (!TEXT_EXT.has(ext) && !HTML_EXT.has(ext)) {
     throw new Error(`Unsupported file type for sending as text: ${path}. Supported: pdf, html, md, txt and other plain text.`);
   }
   const raw = new TextDecoder("utf-8", { fatal: false }).decode(await reader.read(path, { maxBytes: limits.localFileBytes }));
-  return chunk(HTML_EXT.has(ext) ? htmlToText(raw) : raw);
+  return { pages: chunk(HTML_EXT.has(ext) ? htmlToText(raw) : raw), empty: [], pdf: false };
 }
 
-/** Chunks of about CHUNK_CHARS, cut at a paragraph, line or space when there is one in the last third. */
+/** Chunks of about CHUNK_CHARS, cut at a paragraph, line or space when there is one in the last third. None for a blank text. */
 export function chunk(text: string): Page[] {
   const out: Page[] = [];
   let i = 0;
@@ -75,13 +95,39 @@ export function chunk(text: string): Page[] {
     if (piece) out.push({ page: out.length + 1, text: piece });
     i = end;
   }
-  return out.length ? out : [{ page: 1, text: "" }];
+  return out;
 }
 
-/** Applies the 2 MB cap: everything, or the best PAGES_TOP for `query`, in page order. */
-export function fitPages(tool: string, all: Page[], query: string | undefined): PagesResult {
+/** "2, 4-6": at most `max` numbers or ranges, then how many pages the list leaves out. */
+function pageList(pages: number[], max = 12): string {
+  const ranges: [number, number][] = [];
+  for (const p of pages) {
+    const last = ranges[ranges.length - 1];
+    if (last && last[1] === p - 1) last[1] = p;
+    else ranges.push([p, p]);
+  }
+  const shown = ranges.slice(0, max).map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`));
+  const rest = ranges.slice(max).reduce((n, [a, b]) => n + b - a + 1, 0);
+  return shown.join(", ") + (rest ? ` and ${rest} more` : "");
+}
+
+/**
+ * What to send of a document. Refuses one with no text; applies the 2 MB cap:
+ * everything, or the best PAGES_TOP for `query`, in page order. `ocrHint` says
+ * which tool of this host reads a scan (scanHint), "" when there is none.
+ */
+export function fitPages(tool: string, doc: DocumentText, query: string | undefined, ocrHint: string): PagesResult {
+  const all = doc.pages;
+  const ocr = doc.pdf && ocrHint ? ` ${ocrHint} To go on with ${tool}, also give it an output_path (a .pdf name), then call ${tool} with the copy it writes as path.` : "";
+  if (!all.length) {
+    throw new Error(`${tool}: ${doc.pdf ? "no text could be read in this PDF" : "this file has no text"}.${ocr} Nothing was sent.`);
+  }
+  const blank = doc.empty.length;
+  const gaps = blank
+    ? `${blank} of ${blank + all.length} pages ${blank === 1 ? "has no text and was" : "have no text and were"} not sent, so no answer covers ${blank === 1 ? "it" : "them"}: ${pageList(doc.empty)}. ${blank === 1 ? "It" : "They"} may just be blank.${ocr}`
+    : "";
   const total = all.reduce((n, p) => n + bytesOf(p.text), 0);
-  if (total <= PAGES_MAX_BYTES) return { pages: all, total: all.length, bytes: total, filtered: false };
+  if (total <= PAGES_MAX_BYTES) return { pages: all, total: all.length, bytes: total, filtered: false, gaps };
   const mb = (total / 1e6).toFixed(1);
   if (tool === "doc_extract") {
     throw new Error(
@@ -103,19 +149,20 @@ export function fitPages(tool: string, all: Page[], query: string | undefined): 
     bytes += b;
   }
   picked.sort((a, b) => a.page - b.page);
-  return { pages: picked, total: all.length, bytes, filtered: true };
+  return { pages: picked, total: all.length, bytes, filtered: true, gaps };
 }
 
 /**
  * The line that ends every answer for which local text was handed to the
  * network: also when the answer then failed, and saying so when the same
- * text went more than once (a payment retry, a lost session).
+ * text went more than once (a payment retry, a lost session). It also names the
+ * pages left out for having no text: "not in the document" is not true of them.
  */
 export function sentLine(r: PagesResult, times = 1): string {
   const n = r.pages.length;
   const what = r.filtered ? `${n} of ${r.total} passages` : `${n} passage${n === 1 ? "" : "s"}`;
   const again = times > 1 ? ` (sent ${times} times: the call was repeated)` : "";
-  return `Sent ${what} (${(r.bytes / 1000).toFixed(1)} kB of text) to ToolSnap${r.filtered ? ", picked on this machine for your question" : ""}${again}. File not uploaded.`;
+  return `Sent ${what} (${(r.bytes / 1000).toFixed(1)} kB of text) to ToolSnap${r.filtered ? ", picked on this machine for your question" : ""}${again}. File not uploaded.${r.gaps ? ` ${r.gaps}` : ""}`;
 }
 
 // ---------------------------------------------------------------------------

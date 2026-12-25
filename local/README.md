@@ -226,6 +226,12 @@ went more than once (a payment retry):
 
     Sent 14 passages (9.2 kB of text) to ToolSnap. File not uploaded.
 
+A document with no text, such as a scanned PDF, is refused here and nothing is
+sent: the server charges for a call that finds nothing. The error gives the way
+on: `pdf_ocr` with an `output_path`, then the same question with the copy as
+`path`. When only some pages of a PDF have no text, the others are sent, and
+the line says which ones were left out.
+
 If the server answers that this companion is too old, you see the version it
 needs and `npx -y toolsnap@latest`.
 

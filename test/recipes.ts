@@ -28,7 +28,9 @@ const PREAMBLE_TOOLS = new Set(["use_tool", "account_balance", "wallet_setup"]);
 /** Fields of the seo record, from the tool itself, on a page that has every optional one. */
 async function seoFields(): Promise<string[]> {
   const html = `<title>a</title><title>b</title>${"<h1>x</h1>".repeat(6)}<div id="root"></div><script type="application/ld+json">{</script><link rel="alternate" hreflang="en" href="/en">`;
-  globalThis.fetch = (async () => new Response(html, { headers: { "content-type": "text/html" } })) as typeof fetch;
+  // Answered from another address, as after a redirect.
+  globalThis.fetch = (async () =>
+    Object.defineProperty(new Response(html, { headers: { "content-type": "text/html" } }), "url", { value: "https://site.example/new" })) as typeof fetch;
   return Object.keys(JSON.parse((await webpageMetadataTool.run({ url: "https://site.example/", seo: true })) as string));
 }
 

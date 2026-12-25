@@ -23,6 +23,8 @@ interface SitemapResult {
   urls: SitemapUrl[];
   /** Only for sitemapindex — list of child sitemap URLs */
   sitemaps?: string[];
+  /** Why there is nothing in it, when the document is not a sitemap. */
+  note?: string;
 }
 
 /** Text of the first <tag>, plain (entities decoded) or in CDATA, as All in One SEO and other WordPress plugins write it. */
@@ -149,6 +151,12 @@ export const sitemapParseTool: McpTool = {
       result = parseSitemapIndex(xml);
     } else {
       result = parseUrlset(xml, maxUrls);
+      // "urlCount: 0" alone reads as "this site has no pages".
+      if (!/<urlset\b/i.test(xml)) {
+        result.note = /<(?:rss|feed)\b/i.test(xml)
+          ? "This is an RSS or Atom feed, not a sitemap: read it with rss_parse."
+          : "This document is not a sitemap: it has no <urlset> or <sitemapindex>.";
+      }
     }
 
     // A WordPress sitemap lists every image of every page: 16 pages took 18 KB.

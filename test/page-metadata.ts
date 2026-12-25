@@ -82,15 +82,20 @@ console.log("\n── seo view ──");
   eq("images without alt: empty alt is fine, noscript pixels are not images", [m.images, m.images_without_alt], [2, 1]);
   eq("JSON-LD types, @graph included, nested nodes not", m.jsonld_types, ["WebPage", "Person", "Artist"]);
   eq("Open Graph tags missing", m.og_missing, ["description", "image", "url"]);
-  eq("hreflang", m.hreflang, ["en", "es"]);
+  eq("hreflang: where each language points", m.hreflang, { en: "/en", es: "self" });
   eq("indexable, and nothing flagged that is not there", [m.indexable, "duplicates" in m, "needs_js" in m, "truncated" in m, "redirected_from" in m], [true, false, false, false, false]);
 }
 eq("one noindex among several robots tags wins", (await seo(`<meta name="robots" content="noindex"><meta name="robots" content="index">`)).indexable, false);
+{
+  const m = await seo(`<meta name="robots" content="noindex"><meta name="robots" content="index"><meta name="description" content="a"><meta name="description" content="b">`);
+  eq("repeated tags: robots are already listed in full", [m.robots, m.duplicates], [["noindex", "index"], { description: ["a", "b"] }]);
+}
 eq("X-Robots-Tag counts", (await seo("<title>x</title>", { "x-robots-tag": "googlebot: noindex" })).indexable, false);
 eq("max-image-preview:none is not none", (await seo(`<meta name="robots" content="index, max-image-preview: none">`)).indexable, true);
 eq("no h1 gives an empty list", (await seo("<body><h2>x</h2></body>")).h1, []);
 eq("an h1 with only a logo uses its alt", (await seo(`<h1><img src=l alt="Acme"></h1>`)).h1, ["Acme"]);
-eq("canonical to another page is shown", (await seo(`<link rel="canonical" href="https://site.example/other">`)).canonical, "https://site.example/other");
+eq("canonical to another page: its path", (await seo(`<link rel="canonical" href="https://site.example/other">`)).canonical, "/other");
+eq("canonical to another site: the full address", (await seo(`<link rel="canonical" href="https://other.example/page">`)).canonical, "https://other.example/page");
 eq("needs_js on an empty app shell", (await seo(`<body><div id="root"></div></body>`)).needs_js, true);
 eq("a <nav> that never closes does not hide the text", (await seo("<body><nav>a b<p>c d</body>")).words, 4);
 {
@@ -130,6 +135,9 @@ async function sitemap(xml: string, args: Record<string, unknown> = {}): Promise
   const set = await sitemap(xml);
   eq("CDATA in a urlset", [set.urls[0].loc, set.urls[0].lastmod, set.urls[0].images[0].loc], ["https://site.example/a?x=1&y=2", "2026-11-14", "https://site.example/i.png"]);
   eq("&amp; in a plain URL is decoded", set.urls[1].loc, "https://site.example/b?x=1&y=2");
+  eq("a feed is not an empty sitemap", (await sitemap(`<rss version="2.0"><channel></channel></rss>`)).note, "This is an RSS or Atom feed, not a sitemap: read it with rss_parse.");
+  eq("nor is a web page", (await sitemap("<!doctype html><p>Not found</p>")).note, "This document is not a sitemap: it has no <urlset> or <sitemapindex>.");
+  eq("an empty urlset has no note", "note" in (await sitemap("<urlset></urlset>")), false);
   eq("locOnly: only the URLs", await sitemap(xml, { locOnly: true }), { type: "urlset", urlCount: 2, truncated: false, urls: ["https://site.example/a?x=1&y=2", "https://site.example/b?x=1&y=2"] });
 }
 

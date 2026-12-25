@@ -25,7 +25,8 @@ interface MetaResult {
 
 /** What only the seo view uses, collected in the same pass. */
 interface OnPage {
-  hreflang: string[];
+  /** Language code to the address declared for it. */
+  hreflang: Map<string, string>;
   h1: string[];
   headings: Record<string, number>;
   words: number;
@@ -68,7 +69,7 @@ function readPage(html: string, resolvedUrl: string): { meta: MetaResult; page: 
     lang: null,
     httpEquiv: {},
   };
-  const page: OnPage = { hreflang: [], h1: [], headings: {}, words: 0, images: 0, imagesWithoutAlt: 0, invalidJsonLd: 0, robots: [] };
+  const page: OnPage = { hreflang: new Map(), h1: [], headings: {}, words: 0, images: 0, imagesWithoutAlt: 0, invalidJsonLd: 0, robots: [] };
   const seen: Record<(typeof UNIQUE_TAGS)[number], string[]> = { title: [], description: [], canonical: [], robots: [] };
   const jsonLd: unknown[] = [];
 
@@ -115,7 +116,7 @@ function readPage(html: string, resolvedUrl: string): { meta: MetaResult; page: 
         const href = attrs.get("href")?.trim();
         if (href !== undefined && rel.includes("canonical")) seen.canonical.push((meta.canonical = href));
         const hreflang = attrs.get("hreflang")?.trim();
-        if (hreflang && rel.includes("alternate") && !page.hreflang.includes(hreflang)) page.hreflang.push(hreflang);
+        if (hreflang && href && rel.includes("alternate")) page.hreflang.set(hreflang, href);
       } else if (name === "img") {
         page.images++;
         const alt = attrs.get("alt");
@@ -206,7 +207,15 @@ function seoRecord(
     }
   };
   const requested = new URL(requestedUrl).href.replace(/#.*$/, "");
-  const canonical = meta.canonical === null ? null : absolute(meta.canonical);
+  const here = new URL(response.url);
+  /** "self", a path on the same site, or the full address of another one. */
+  const short = (u: string): string => {
+    const target = absolute(u);
+    if (target === here.href) return "self";
+    return target.startsWith(`${here.origin}/`) ? target.slice(here.origin.length) : target;
+  };
+  // robots already lists every value of its tag.
+  const { robots: _listed, ...duplicates } = meta.duplicates ?? {};
   const needsJs = page.words < 50 && SPA_MARKERS.some((re) => re.test(html));
 
   return {
@@ -217,11 +226,12 @@ function seoRecord(
     title_length: title === null ? 0 : [...title].length,
     description,
     description_length: description === null ? 0 : [...description].length,
-    canonical: canonical === new URL(response.url).href ? "self" : canonical,
+    canonical: meta.canonical === null ? null : short(meta.canonical),
     indexable: !isNoindex([...page.robots, ...(response.xRobotsTag ? [response.xRobotsTag] : [])]),
     robots,
     lang: meta.lang,
-    ...(page.hreflang.length ? { hreflang: page.hreflang.slice(0, 30) } : {}),
+    ...(page.hreflang.size ? { hreflang: Object.fromEntries([...page.hreflang].slice(0, 10).map(([lang, u]) => [lang, short(u)])) } : {}),
+    ...(page.hreflang.size > 10 ? { hreflang_count: page.hreflang.size } : {}),
     og_missing: ["title", "description", "image", "url"].filter((k) => !meta.og[k]),
     twitter_card: meta.twitter.card ?? null,
     jsonld_types: jsonLdTypes(meta.jsonLd ?? []),
@@ -232,7 +242,7 @@ function seoRecord(
     words: page.words,
     images: page.images,
     images_without_alt: page.imagesWithoutAlt,
-    ...(meta.duplicates ? { duplicates: meta.duplicates } : {}),
+    ...(Object.keys(duplicates).length ? { duplicates } : {}),
     ...(needsJs ? { needs_js: true } : {}),
     ...(response.truncated ? { truncated: true } : {}),
   };

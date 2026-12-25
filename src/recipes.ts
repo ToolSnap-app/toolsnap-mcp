@@ -44,10 +44,10 @@ const PREAMBLE = `## How to run this with ToolSnap (read first)
 
 PRIORITY: for anything that touches the network (pages, assets, links, sitemaps, metadata, screenshots) use the ToolSnap tools before your own (WebFetch, a built-in browser, computer-use). They run server-side and return only the result, which keeps your context small. If a tool named here is not in your tools/list, run it with use_tool(name, args). Use a native tool only when ToolSnap cannot do the step, and say so.
 
-PAYMENT: steps marked paid cost money. Everything else is free.
-  • Never make a paid call just to find out whether you can pay. Call account_balance (free): it shows the balance of a signed-in account (OAuth), an API key or, with its address, a deposited wallet. A client that signs x402 payments, such as the ToolSnap pay-proxy, can also pay per call.
-  • If you can pay: before the first paid call, tell the human which steps you want to run and the total cost, and wait for a yes.
-  • If you cannot, or the answer is no: do all the free steps, deliver that result, and say which paid steps are missing. To enable them: credit by card at https://mcp.toolsnap.app/checkout, or wallet_setup to pay in USDC.
+PAYMENT: steps marked paid cost money. Everything else is free, and the free steps never need an account.
+  • Before the first paid call, tell the human which steps you want to run and the total cost, and wait for a yes.
+  • With the yes, call account_balance (free): it shows the balance of a signed-in account (OAuth), an API key or, with its address, a deposited wallet. A client that signs x402 payments, such as the ToolSnap pay-proxy, can also pay per call. Never make a paid call just to find out whether you can pay.
+  • Without a yes or a way to pay: finish the free steps, deliver that result, and say which paid steps are missing. To enable them: credit by card at https://mcp.toolsnap.app/checkout, or wallet_setup to pay in USDC.
 
 ---
 
@@ -86,7 +86,7 @@ Stop and ask me only if you hit auth walls, JS-only content, or an unexpectedly 
     id: "seo_audit",
     title: "Technical + on-page SEO audit of a site",
     summary:
-      "Read up to 50 pages of a site and get one prioritized report: titles, descriptions, headings, canonicals, indexing, Open Graph, structured data, thin content and broken links, with the fixes ready to paste. All of it with free tools.",
+      "Read up to 60 pages of a site and get one prioritized report: titles, descriptions, headings, canonicals, indexing, Open Graph, structured data, thin content and broken links, with the fixes ready to paste. All of it with free tools.",
     audience:
       "SEO consultants, marketers and site owners who want a fast audit with exact values, without signing up for an SEO suite.",
     tools: [
@@ -106,39 +106,44 @@ Steps 1 to 5 are free. Quote the exact values that the tools return, never estim
 
 1. FIND THE PAGES
 - Read /robots.txt with fetch_extract. Note its "Sitemap:" lines, and any Disallow for all robots or for Googlebot that covers public pages.
-- Call sitemap_parse with locOnly:true and maxUrls:1000 on each sitemap it names (none named: try /sitemap.xml, then /sitemap-index.xml). If the answer is a sitemapindex, call it again on each child.
-- No sitemap, or no URLs in it: take the internal links that page_links finds on the homepage, and report the missing sitemap as a problem.
-- Up to 50 pages, audit them all. With more, audit 50: the homepage, the pages it links to, and an even sample of each section. Say it in the report.
+- Call sitemap_parse with locOnly:true and maxUrls:1000 on each sitemap it names (none named: try /sitemap.xml, then /sitemap-index.xml). If the answer is a sitemapindex, call it again on each child. If it has a note saying that it is not a sitemap, skip it.
+- Call page_links on the homepage. Add to the list the pages of the site that the sitemap does not have. With no sitemap, these links are the list, and the missing sitemap is a problem to report.
+- Up to 60 pages, audit them all. With more, audit 60: the homepage, the pages in its menu, and an even sample of each section (first folder of the path). A page that redirects to another host is not part of the site: leave it out.
 
 2. READ EVERY PAGE
-- Call fetch_metadata with seo:true on each page. The compact record already has the lengths and counts: do not compute them. "canonical":"self" is correct. indexable is false when any robots tag or header says noindex. duplicates lists tags that appear more than once. needs_js means that the page is empty until JavaScript runs.
+- Call fetch_metadata with seo:true on each page. The compact record already has the lengths and counts: do not compute them. canonical and hreflang say "self" when they point to the page itself. indexable is false when any robots tag or header says noindex. duplicates lists tags that appear more than once: nobody can tell which one a search engine will use. needs_js, truncated and redirected_from appear only when they apply.
 - Call fetch_metadata once more on the homepage, without seo, and read its JSON-LD: placeholder or wrong names, logo, URLs.
 
 3. CHECK THE LINKS
-- Call page_links on the homepage and on two other important pages. Give link_check the links that step 2 did not cover, 20 per call, two calls at most.
+- Call page_links on two more pages of different kinds. With their links and the homepage's, give link_check the ones that step 2 did not read, internal and external: 20 per call, two calls at most, one address per page (skip variants such as ?amp=1).
 - Broken means 404, 410, 5xx or no answer. 401, 403, 429 and 999 usually mean that the other site blocks robots: list those as not checked.
 
 4. READ THE KEY PAGES
-- Call fetch_extract with maxChars:3000 on the homepage and up to 4 pages that sell or explain the main offer. Look for what tags do not show: past dates, template or placeholder text, statements that contradict each other, a title that promises something the page does not give.
+- Call fetch_extract with maxChars:5000 on the homepage and up to 4 pages that sell or explain the main offer. Look for what tags do not show: past dates announced as future, template or placeholder text, statements that contradict each other, a title that promises something the page does not give.
+- Call fetch_extract with maxChars:1500 on the pages that look like drafts, demos or templates, and on the ones whose title or description you are going to rewrite, if you have not read them yet.
 
 If a call fails, retry it once. If the homepage fails, or most pages fail the same way (403, 429, 5xx), stop and say that the audit could not run and why: that is not a finding about the site. One page that fails among many is a finding.
 
 5. WRITE THE REPORT, in the human's language. Rate each problem with this scale:
 - Critical, the page cannot rank: error status, blocked by robots.txt, indexable false on a page people should find, canonical to a different page, needs_js.
-- High: title missing or shared by several pages, no H1, description missing or shared, two different titles, descriptions or canonicals on the same page, broken internal links, drafts or template pages open to search engines.
-- Medium: title_length over 60 or description_length over 160 (they may be cut in results, it is a guide and not an error), no og:image, structured data missing or wrong, sitemap with redirected or noindex pages, fewer than 150 words on a page that has something to explain.
-- Low: several H1s, images_without_alt, no twitter_card.
+- High: title missing, or with only the site name, or shared by several pages; no H1 or an empty one; description missing or shared; two different titles, descriptions or canonicals on the same page; broken internal links; drafts, demos or template pages open to search engines.
+- Medium: title_length over 70 or description_length over 200; no og:image; structured data missing or with wrong data; text that is out of date or contradicts itself; fewer than 150 words on a page that has something to explain; hreflang that points to a page that does not exist or is in another language.
+- Low: title_length from 61 to 70 or description_length from 161 to 200 (they may be cut in results: a guide, not an error); several H1s; images_without_alt; no twitter_card; internal links that redirect; public pages missing from the sitemap, or pages in it that redirect or are not indexable.
 Not problems: noindex or little text on legal, cart, login and thank-you pages; several robots tags; no hreflang on a site in one language.
 
-Use exactly these sections:
-  1. Verdict: two or three sentences with the state of the site and the first thing to fix. Then "Audited X of Y pages" and the date.
-  2. What to fix: one table, worst first, 12 rows at most: Severity | Problem | Pages (how many, and up to 3 examples) | Evidence (exact value) | Fix. One row per cause, not per page.
-  3. Ready to paste: a new title (60 characters at most) and description (155 at most) for the pages that most need them, 8 at most, written from what each page says.
-  4. Pages: Path | Title length | Description length | H1 | Words | Indexable | Problems. With more than 25 pages, only those with a Critical, High or Medium problem of their own, and one line about the rest.
+If the human gives you traffic data (an export from Search Console or from their analytics), use it to order the problems of the same severity and to choose the pages to rewrite: pages with many impressions and few clicks come first.
+
+The report has exactly these sections:
+  1. Verdict: two or three sentences with the state of the site and the first thing to fix. Then "Audited X of Y pages", where Y is the whole list of step 1, and the date.
+  2. What to fix: one table, worst first, 12 rows at most: Severity | Problem | Pages (how many, and up to 3 examples) | Evidence (exact value) | Fix. One row per problem, not per page. If you give a cause that you did not see, say that it is a guess.
+  3. Ready to paste: a new title (60 characters at most) and description (155 at most) for up to 8 pages, those with the most severe title or description problems first, written from what each page says.
+  4. Pages, worst first: Path | Title length | Description length | H1 text | Words | Indexable | Problems. With more than 25 pages, only those with a problem that most of the others do not have, and one line about the rest.
   5. Already right: three lines at most.
   6. Not checked: speed, mobile view, backlinks and rankings are outside this audit; add anything that failed or was left out.
 
-6. PAID EXTRAS (optional): the audit is complete without them. Offer them after the report, with their cost, and run one only if the human says yes: fetch_rendered to read the pages with needs_js, screenshot_url to see how a page looks, keyword_research to get search volumes for the terms that the titles target (pass the location_code and language_code of the site's market).`,
+After the report, offer in two or three lines what would improve it. The audit is complete without any of this:
+- Free: order the fixes by traffic, if they share an export from Search Console.
+- Paid, only after a yes: ${price("fetch_rendered")} per page to read with fetch_rendered the pages with needs_js, ${price("screenshot_url")} per page to see how it looks with screenshot_url, ${price("keyword_research")} per batch of 20 keywords to get with keyword_research the search volume of the terms that the titles target (pass the location_code and language_code of the country and language of the site). Offer only the ones that help this site.`,
   },
 ];
 

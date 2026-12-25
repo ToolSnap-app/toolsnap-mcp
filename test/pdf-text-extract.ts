@@ -145,7 +145,8 @@ async function main() {
   console.log("\n[5] PDF without a text layer");
   {
     const r = await pdf({ data: b64(NO_TEXT) });
-    assert("no text → the usual message", r.ok && r.out.startsWith("(No readable text found."), JSON.stringify(r));
+    // Word for word: this server has no OCR tool to suggest (the local companion adds its own line, local/test/doc-tools.ts).
+    assert("no text → the usual message, naming no tool", r.ok && r.out === "(No readable text found. The PDF may be scanned/image-based, AES-encrypted, or use unsupported encoding.)", JSON.stringify(r));
     const rp = await pdf({ data: b64(NO_TEXT), pages: "1" });
     assert("no text with pages → page marked empty", rp.ok && rp.out === "[Page 1]\n(no text on this page)", JSON.stringify(rp));
   }

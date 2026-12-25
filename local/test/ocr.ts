@@ -7,10 +7,11 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { check, done, initialized, startClient, tmpDir } from "./_support.js";
 import { parsePages, MAX_PAGES_PER_CALL, ocrLimits, PAGE_SECONDS, CALL_SECONDS, LAYER_SECONDS, OPEN_SECONDS, pdfOcrTool, MAX_OUTPUT_PDF_BYTES, MAX_PDF_BYTES } from "../ocr/tool.js";
-import { busiestWindow, inkRatio, isWhite, median3, prepare, PRINT_CONTRAST, printRatio, quarterTurn, rotate, skewAngle, stretch, type Gray } from "../ocr/image.js";
+import { busiestWindow, clean, dotDensity, findSpread, inkRatio, isWhite, median3, prepare, PRINT_CONTRAST, printRatio, quarterTurn, rotate, SCREEN_DOTS, skewAngle, straightenSpread, stretch, type Gray } from "../ocr/image.js";
 import { BLANK_INK, hasWords, readingScore } from "../ocr/ocr.js";
-import { greyScan } from "./_ocr-fixtures.js";
+import { greyScan, photocopy } from "./_ocr-fixtures.js";
 import { displayToUser, toPageImage } from "../ocr/pdf.js";
+import { weakZones, zoneNotes } from "../ocr/zones.js";
 import { engineDir, installEngine, PACKAGES, removeEngine, untar, ENGINE_LAYOUT } from "../ocr/engine.js";
 
 // --- page ranges
@@ -87,6 +88,128 @@ stretch(grey);
 check(grey.px[0] === 0 && grey.px[3] === 255, "contrast stretch takes a grey photocopy to black and white");
 const q = quarterTurn({ width: 3, height: 2, px: Uint8Array.from([1, 2, 3, 4, 5, 6]) });
 check(q.width === 2 && q.height === 3 && q.px.join() === "4,1,5,2,6,3", "quarter turn clockwise");
+
+// Letters of 16 × 25 pixels in lines, about what 11-point print is at 300 dpi.
+const LETTERS = ["#..##..######..##..#", "######....##....####", "#...#...#...#...####", "#####..##..##..#####"];
+function isLetter(x: number, y: number, w: number, h: number): boolean {
+  const row = (y - 48) % 48, col = (x - 48) % 24;
+  if (x < 48 || y < 48 || x >= w - 48 || y >= h - 48 || row >= 25 || col >= 16 || (x - 48) % 168 >= 144) return false;
+  return LETTERS[(Math.floor(x / 24) * 7 + Math.floor(y / 48) * 3) % LETTERS.length][Math.floor(row / 5) * 4 + Math.floor(col / 4)] === "#";
+}
+const letterPage = (w: number, h: number, ink = 0, paper = 255): Gray => ({ width: w, height: h, px: Uint8Array.from({ length: w * h }, (_, i) => (isLetter(i % w, Math.floor(i / w), w, h) ? ink : paper)) });
+
+// --- a dot screen under the text is taken out, and only there
+{
+  const w = 1200, h = 960, letter = (x: number, y: number) => isLetter(x, y, w, h);
+  const page = (ink = 0, paper = 255) => letterPage(w, h, ink, paper);
+  const inBox = (x: number, y: number) => y >= 384 && y < 720;
+  const copied = (f: (g: Gray) => void, g: Gray): Gray => {
+    const c = { ...g, px: g.px.slice() };
+    f(c);
+    return c;
+  };
+  const same = (a: Gray, b: Gray, from = 0, to = h) => a.px.subarray(from * w, to * w).every((v, i) => v === b.px[from * w + i]);
+  const most = (g: Gray) => dotDensity(g).mean.reduce((m, v) => Math.max(m, v), 0);
+
+  const plain = page();
+  check(most(plain) < SCREEN_DOTS / 2, `letters are no dots (${most(plain).toFixed(0)} per tile, a screen has ${SCREEN_DOTS})`);
+  let share = -1;
+  const cleaned = copied((g) => (share = clean(g)), plain);
+  check(share === 0 && same(cleaned, copied(median3, plain)), "a page without a screen is left as the median leaves it, to the pixel");
+  const grey = { width: w, height: h, px: greyScan(w, h, (i) => (letter(i % w, Math.floor(i / w)) ? 200 : 0), { grain: 8 }) };
+  check(same(copied(clean, grey), copied(median3, grey)), "a grey scan with grain too");
+
+  // How much of the paper between the letters stays white, and how much of the letters black, inside the box.
+  const inside = (g: Gray) => {
+    let paper = 0, white = 0, ink = 0, black = 0;
+    for (let y = 400; y < 700; y++)
+      for (let x = 4; x < w - 4; x++) {
+        const at = [-4, 0, 4].flatMap((dy) => [-4, 0, 4].map((dx) => letter(x + dx, y + dy)));
+        if (!at.includes(true)) (paper++, (white += g.px[y * w + x] >= 192 ? 1 : 0));
+        else if (letter(x, y) && letter(x - 1, y) && letter(x + 1, y) && letter(x, y - 1) && letter(x, y + 1)) (ink++, (black += g.px[y * w + x] < 128 ? 1 : 0));
+      }
+    return { white: white / paper, black: black / ink };
+  };
+  const dots = (pitch: number, size: number) => (g: Gray): Gray => ({ ...g, px: g.px.map((v, i) => (inBox(i % w, Math.floor(i / w)) && i % w % pitch < size && Math.floor(i / w) % pitch < size ? 0 : v)) });
+  // A photocopy at 200 dpi, rendered at 300: bilinear, as PDFium does.
+  const sw = w / 1.5, sh = h / 1.5, small = Uint8Array.from({ length: sw * sh }, (_, i) => (letter(Math.floor((i % sw) * 1.5 + 0.75), Math.floor(Math.floor(i / sw) * 1.5 + 0.75)) ? 0 : 255));
+  const copy = photocopy(sw, sh, small, (x, y) => (inBox(x * 1.5, y * 1.5) ? 0.25 : 0));
+  const enlarged = Uint8Array.from({ length: w * h }, (_, i) => {
+    const x = Math.max(0, Math.min(sw - 1.001, ((i % w) + 0.5) / 1.5 - 0.5)), y = Math.max(0, Math.min(sh - 1.001, (Math.floor(i / w) + 0.5) / 1.5 - 0.5));
+    const k = Math.floor(y) * sw + Math.floor(x), fx = x % 1, fy = y % 1;
+    return Math.round((copy[k] * (1 - fx) + copy[k + 1] * fx) * (1 - fy) + (copy[k + sw] * (1 - fx) + copy[k + sw + 1] * fx) * fy);
+  });
+  for (const [name, screened] of [
+    ["a photocopy with a shade of 25 %", { ...plain, px: enlarged }],
+    ["dots of 3 pixels every 6", dots(6, 3)(plain)],
+  ] as const) {
+    const before = inside(copied(median3, screened)), g = copied((c) => (share = clean(c)), screened), after = inside(g);
+    const pc = (v: number) => `${(100 * v).toFixed(1)} %`;
+    check(most(screened) > SCREEN_DOTS, `${name}: a screen (${most(screened).toFixed(0)} dots per tile)`);
+    check(before.white < 0.97 && after.white > 0.995 && after.black > 0.97, `${name}: white paper ${pc(before.white)} → ${pc(after.white)}, black letters ${pc(before.black)} → ${pc(after.black)}`);
+    check(share > 0.3 && share <= 0.75 && same(g, copied(median3, screened), 0, 384 - 4 * 48) && same(g, copied(median3, screened), 720 + 4 * 48), `${name}: the page away from the box is as the median leaves it (${pc(share)} treated)`);
+  }
+  const night = { ...plain, px: photocopy(w, h, page(255, 255).px, (x, y) => (letter(x, y) ? 0 : 0.55)) };
+  check(most(night) > SCREEN_DOTS && same(copied(clean, night), copied(median3, night)), "light print on a dark screen is left alone");
+  const empty = { ...plain, px: photocopy(w, h, new Uint8Array(w * h).fill(255), () => 0.5) };
+  clean(empty);
+  check(empty.px.filter((v) => v >= 192).length > 0.99 * w * h, "a dark screen with no print on it turns white");
+}
+
+// --- two book pages on one sheet, each with its own tilt
+{
+  const half = linesPage(600, 800);
+  const sheet = (a: number, b: number): Gray => {
+    const l = rotate(half, a), r = rotate(half, b), px = new Uint8Array(1200 * 800);
+    for (let y = 0; y < 800; y++) (px.set(l.px.subarray(y * 600, (y + 1) * 600), y * 1200), px.set(r.px.subarray(y * 600, (y + 1) * 600), y * 1200 + 600));
+    return { width: 1200, height: 800, px };
+  };
+  const page = (g: Gray, x0: number): Gray => ({ width: 600, height: 800, px: Uint8Array.from({ length: 600 * 800 }, (_, i) => g.px[Math.floor(i / 600) * 1200 + x0 + (i % 600)]) });
+  const open = sheet(-1.5, 0.6), s = findSpread(open);
+  check(!!s && Math.abs(s.split - 600) <= 40 && Math.abs(s.skews[0] + 1.5) <= 0.2 && Math.abs(s.skews[1] - 0.6) <= 0.2, `a spread is found, with the tilt of each page (${JSON.stringify(s)})`);
+  if (s) {
+    const flat = straightenSpread(open, s), [l, r] = [skewAngle(page(flat, 0)), skewAngle(page(flat, 600))];
+    check(Math.abs(l) <= 0.2 && Math.abs(r) <= 0.2, `both pages come out level (${l}, ${r})`);
+    // A mark on each page of the sheet comes back to where it was, also when the sheet lay upside down.
+    for (const [mx, my] of [[150, 200], [1000, 640]]) {
+      const marked: Gray = { width: 1200, height: 800, px: new Uint8Array(1200 * 800).fill(255) };
+      for (let y = my - 2; y <= my + 2; y++) marked.px.fill(0, y * 1200 + mx - 2, y * 1200 + mx + 3);
+      for (const quarter of [0, 2]) {
+        const seen = quarter ? quarterTurn(quarterTurn(straightenSpread(marked, s))) : straightenSpread(marked, s);
+        let n = 0, sx = 0, sy = 0;
+        seen.px.forEach((v, i) => v < 128 && (n++, (sx += i % 1200), (sy += Math.floor(i / 1200))));
+        const [x, y] = toPageImage({ width: 1200, height: 800, skew: 0, quarter, spread: s }, sx / n, sy / n);
+        check(Math.hypot(x - mx, y - my) < 2, `a word on the ${mx < 600 ? "left" : "right"} page goes back to its place${quarter ? ", upside down too" : ""} (${x.toFixed(1)}, ${y.toFixed(1)})`);
+        const [vx, vy] = toPageImage({ width: 1200, height: 800, skew: 0, quarter, spread: s }, 1, 0, false, [sx / n, sy / n]);
+        const tilt = (Math.atan2(vy, vx) * 180) / Math.PI - (quarter ? 180 : 0), want = s.skews[mx < 600 ? 0 : 1];
+        check(Math.abs(((tilt + 540) % 360) - 180 - want) < 0.01, `and lies at the angle of its page (${want})`);
+      }
+    }
+  }
+  check(findSpread(sheet(0.5, 0.5)) === null, "two pages with the same tilt are read as one sheet");
+  check(findSpread(rotate(linesPage(1200, 800), 1)) === null, "a wide page with text across its middle is no spread");
+  check(findSpread(linesPage(600, 800)) === null, "nor is an upright page");
+}
+
+// --- the part of a page to check, when the page as a whole reads well
+{
+  const page = letterPage(1200, 1600);
+  const word = (x0: number, y0: number, confidence = 95) => ({ text: "word", confidence, bbox: { x0, y0, x1: x0 + 90, y1: y0 + 30 } });
+  const all = [];
+  for (let y = 46; y < 1540; y += 48) for (let x = 48; x < 1140; x += 100) all.push(word(x, y));
+  check(weakZones(page, all).length === 0, "a page read from end to end has nothing to point out");
+  const hole = weakZones(page, all.filter((w) => w.bbox.y0 < 500 || w.bbox.y0 > 1000));
+  check(hole.length === 1 && hole[0].kind === "unread" && hole[0].y[0] >= 28 && hole[0].y[0] <= 36 && hole[0].y[1] >= 58 && hole[0].y[1] <= 66, `lines nobody read are pointed out (${JSON.stringify(hole)})`);
+  check(weakZones(page, all.filter((w) => w.bbox.y0 < 500 || w.bbox.y0 > 560)).length === 0, "not a single line, which may be a rule or a signature");
+  const shaky = weakZones(page, all.map((w) => (w.bbox.x0 < 500 && w.bbox.y0 > 480 && w.bbox.y0 < 980 ? { ...w, confidence: 45 } : w)));
+  check(shaky.length === 1 && shaky[0].kind === "doubtful" && shaky[0].x[1] <= 45 && shaky[0].y[0] >= 28 && shaky[0].y[1] <= 64, `so is an area whose words read badly (${JSON.stringify(shaky)})`);
+  const frame: Gray = { width: 1200, height: 1600, px: new Uint8Array(1200 * 1600).fill(255) };
+  for (let y = 100; y < 1500; y++) for (const x of [100, 110, 1090, 1100]) frame.px.fill(0, y * 1200 + x, y * 1200 + x + 4);
+  check(weakZones(frame, []).length === 0, "a frame around the page is not text");
+  const fold: Gray = { width: 1200, height: 1600, px: frame.px.map((_, i) => (i % 1200 >= 530 && i % 1200 < 670 && i % 1200 % 8 < 4 ? 0 : 255)) };
+  check(weakZones(fold, []).length === 0, "nor is the shade in the fold of a book");
+  check(/\d+-\d+ % down/.test(zoneNotes(hole)[0] ?? "") && /missing here/.test(zoneNotes(hole)[0] ?? "") && /check it/.test(zoneNotes(shaky)[0]), "the notes say where, and what to do");
+}
 
 // --- the sample that tells which way up a page is: the part with most print, and never a dark picture
 {

@@ -149,6 +149,7 @@ export function createServer(opts: ServerOptions) {
     localReader: reader,
     limits: { localFileBytes: LOCAL_FILE_BYTES, localPdfBytes: LOCAL_PDF_BYTES },
     regexRunner: () => makeRegexRunner(regexPattern),
+    ocrTool: pdfOcrTool.name,
   };
   const byName = new Map(localTools().map((t) => [t.name, t]));
   const quota = newQuota();

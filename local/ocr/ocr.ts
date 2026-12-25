@@ -12,8 +12,9 @@ import vm from "node:vm";
 import path from "node:path";
 import type { PDFiumDocument } from "@hyzyla/pdfium";
 import type { LoadedEngine, Lang } from "./engine.js";
-import { busiestWindow, inkRatio, isWhite, median3, prepare, PRINT_CONTRAST, printRatio, quarterTurn, toGray, toPgm, type Gray } from "./image.js";
+import { busiestWindow, clean, findSpread, inkRatio, isWhite, prepare, PRINT_CONTRAST, printRatio, quarterTurn, straightenSpread, toGray, toPgm, type Gray } from "./image.js";
 import type { OcrPageLayer, OcrWord } from "./pdf.js";
+import { weakZones, zoneNotes, type ReadWord as TessWord } from "./zones.js";
 
 /** Pages are rendered at this resolution, unless the long side would pass MAX_SIDE_PX. */
 export const RENDER_DPI = 300;
@@ -24,7 +25,7 @@ export const MIN_PAGE_CONFIDENCE = 50;
 export const LOW_WORD_CONFIDENCE = 30;
 /**
  * Print is what stands out from the paper around it by PRINT_CONTRAST levels,
- * once the median has taken the specks out: light grey print on white is 50 or
+ * once the clean-up has taken the specks and the dots of a screen out: light grey print on white is 50 or
  * more, the other side of the sheet showing through about 20. Under this share
  * of print the page is blank and not read. One printed line
  * of 60 characters is near 0.0018 of a letter page, so the bar is ten times
@@ -81,7 +82,7 @@ export interface PageResult {
   textCoverage?: number;
   lowConfidenceWords?: number;
   error?: string;
-  /** Something the reader of the result should know about a page that was not read. */
+  /** Something the reader of the result should know: why a page was not read, or which part of it to check. */
   note?: string;
   text: string;
   layer?: OcrPageLayer;
@@ -132,12 +133,6 @@ export async function startTesseract(engine: LoadedEngine, langs: Lang[]): Promi
   api.SetVariable("tessedit_pageseg_mode", "3");
   api.SetVariable("user_defined_dpi", String(RENDER_DPI));
   return { api, mod };
-}
-
-interface TessWord {
-  text: string;
-  confidence: number;
-  bbox: { x0: number; y0: number; x1: number; y1: number };
 }
 
 function wordsOf(json: string): TessWord[] {
@@ -319,19 +314,22 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
     textCoverage = Math.round(Math.min(1, (existingChars * INK_PX_PER_CHAR) / inkPx) * 100) / 100;
     if (textCoverage >= MIN_TEXT_COVERAGE) return { page: n, status: "has_text", existingChars, textCoverage, text: "", seconds: secs() };
   }
-  median3(gray);
+  clean(gray);
   const print = printRatio(gray, PRINT_CONTRAST);
   if (!opts.force && print < BLANK_INK) {
     const trace = printRatio(gray, TRACE_CONTRAST) >= TRACE_INK;
     return { ...blank(), ...(trace ? { note: "only marks much fainter than print: usually paper grain or the other side of the sheet showing through; force_ocr reads the page anyway" } : {}) };
   }
-  const { image, skew } = prepare(gray);
-  gray = null as never;
+  let { image, skew } = prepare(gray);
   tess.current ??= await startTesseract(engine, langs);
   // Which way up, on a sample; then the whole page once. If the sample does not settle it, a page
   // that reads badly may still be sideways or upside down: try the other three quarter turns.
   const sampled = sampleQuarter(tess.current, image, n);
   let quarter = sampled ?? 0;
+  // Two book pages on one sheet seldom lie at the same angle: with its lines level or upside down, each is straightened on its own.
+  const spread = sampled !== null && quarter % 2 === 0 ? findSpread(gray) : null;
+  if (spread) [image, skew] = [straightenSpread(gray, spread), 0];
+  gray = null as never;
   let upright = image;
   for (let k = 0; k < quarter; k++) upright = quarterTurn(upright);
   let best = readImage(tess.current, upright, n);
@@ -356,6 +354,9 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
     if (existingChars >= HAS_TEXT_CHARS) return { page: n, status: "has_text", ...extra, confidence, skew, text: "", seconds: secs() };
     return { page: n, status: "illegible", confidence, skew, text: "", seconds: secs() };
   }
+  // `upright` lies as the first reading saw it; a page read again in another position is turned as far.
+  for (let k = sampled ?? 0; k < quarter; k++) upright = quarterTurn(upright);
+  const notes = [...(spread ? [`two pages on one sheet, straightened by ${-spread.skews[0]} and ${-spread.skews[1]} degrees`] : []), ...zoneNotes(weakZones(upright, words))];
   const ocrWords: OcrWord[] = words.map((w) => ({ text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 }));
   return {
     page: n,
@@ -363,9 +364,10 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
     confidence,
     skew,
     ...extra,
+    ...(notes.length ? { note: notes.join("; ") } : {}),
     lowConfidenceWords: words.filter((w) => w.confidence < LOW_WORD_CONFIDENCE).length,
     text: text.replace(/\n{3,}/g, "\n\n").trim(),
-    layer: { page: n, words: ocrWords, scale: scale!, width: image.width, height: image.height, skew, quarter },
+    layer: { page: n, words: ocrWords, scale: scale!, width: image.width, height: image.height, skew, quarter, ...(spread ? { spread } : {}) },
     seconds: secs(),
   };
 }

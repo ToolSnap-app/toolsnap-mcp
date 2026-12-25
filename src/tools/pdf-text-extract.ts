@@ -1,7 +1,7 @@
 import type { McpTool } from "../mcp/types.js";
 import { PdfDocument, Budget, PdfBudgetError, inflateCapped, Lexer, LATIN1, isDict, isName, isOp, isStr, isStream, type PdfDict, type PdfStream, type PdfValue } from "./pdf-objects.js";
 import { fontDecoder, RAW_DECODER, type FontDecoder } from "./pdf-fonts.js";
-import { loadInput, limitsOf } from "./input.js";
+import { loadInput, limitsOf, scanHint } from "./input.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, type FilesEnv } from "./safe-fetch.js";
 
 const FETCH_TIMEOUT_MS = 15_000;
@@ -684,7 +684,8 @@ async function extractLegacyText(
   return allTexts;
 }
 
-const NO_TEXT = "(No readable text found. The PDF may be scanned/image-based, AES-encrypted, or use unsupported encoding.)";
+export const NO_TEXT = "(No readable text found. The PDF may be scanned/image-based, AES-encrypted, or use unsupported encoding.)";
+export const NO_PAGE_TEXT = "(no text on this page)";
 
 function joinTexts(texts: string[]): string {
   return texts.filter((t) => t.trim()).map((t) => t.trim()).join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -1148,7 +1149,7 @@ export async function extractPDFText(
       throw new Error(`Page ${bad} is out of range: the document has ${total} page${total === 1 ? "" : "s"}.`);
     }
     const texts = await extractPageTexts(doc, pageDicts, pages.map((n) => n - 1), meter);
-    return texts.map((t, i) => `[Page ${pages[i]}]\n${t.trim() || "(no text on this page)"}`).join("\n\n");
+    return texts.map((t, i) => `[Page ${pages[i]}]\n${t.trim() || NO_PAGE_TEXT}`).join("\n\n");
   }
 
   if (doc && pageDicts) {
@@ -1230,10 +1231,13 @@ export const pdfTextExtractTool: McpTool = {
     // Collect a little past maxChars so the cut lands where the full text would.
     let text = await extractPDFText(buf, pages, maxChars + 64);
 
+    // On the companion, a file with no text to give may be a scan its OCR reads.
+    const hint = input.kind === "file" && (text === NO_TEXT || (pages !== null && text.includes(NO_PAGE_TEXT))) ? scanHint(env) : "";
+
     if (text.length > maxChars) {
       text = text.slice(0, maxChars) + `\n\n[Truncated at ${maxChars} chars]`;
     }
 
-    return text;
+    return hint ? `${text}\n\n${hint}` : text;
   },
 };

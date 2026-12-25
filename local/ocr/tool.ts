@@ -64,6 +64,7 @@ export const pdfOcrTool: McpTool = {
     `At most ${MAX_PAGES_PER_CALL} pages per call (about 3-8 s each) and ${CALL_SECONDS} s per call: pass pages, and continue with next_pages from the response. Send one pdf_ocr call at a time: they run one after another, and time spent waiting counts. Pages whose own text already covers them are skipped (use pdf_text_extract or doc_read for those); a scan with only a header or stamp in text is still read. ` +
     "Each page comes back with a status: ocr (with confidence 0-100; under about 80 expect misread words; in tables, even above it, a minus sign or a decimal can be missing and a number can lose its row: check figures against the page), illegible (too poor to read: no text is returned rather than guessed), blank, has_text, too_large, timeout (stopped after " +
     `${PAGE_SECONDS} s: no text), failed, or not_processed (the call ran out of time; it is in next_pages). ` +
+    "Read a page's note: it says when one area of the page was not read, or read badly, although the page's confidence is high. " +
     `Needs a one-time optional engine download (about 47 MB, 13 MB kept) that the user runs in a terminal: ${INSTALL_COMMAND}`,
   inputSchema: {
     type: "object",

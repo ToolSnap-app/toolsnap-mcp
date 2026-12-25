@@ -11,6 +11,7 @@
 import { ParseSpeeds, PDFDocument, PDFNumber, PDFOperator, StandardFonts, beginText, endText, popGraphicsState, pushGraphicsState, setFontAndSize, setTextRenderingMode, showText, TextRenderingMode, type PDFFont } from "pdf-lib";
 import DecodeStream from "pdf-lib/cjs/core/streams/DecodeStream.js";
 import XRefStreamParser from "pdf-lib/cjs/core/parser/PDFXRefStreamParser.js";
+import type { Spread } from "./image.js";
 
 /**
  * Most bytes pdf-lib may inflate from one document. It inflates every object
@@ -66,25 +67,42 @@ export interface OcrPageLayer {
   height: number;
   /** Degrees the image was rotated by before recognition (image = rotate(page image, -skew)). */
   skew: number;
+  /** Two book pages on one sheet, each rotated by its own angle about its own centre instead of `skew`. */
+  spread?: Spread;
   /** Quarter turns clockwise applied after deskewing, for a page scanned sideways or upside down (0-3). */
   quarter?: number;
 }
 
-/**
- * From a point (or, with translate false, a direction) in the image Tesseract read
- * back to the rendered page image: undo the quarter turns, then the deskew.
- * Exported for tests.
- */
-export function toPageImage(layer: Pick<OcrPageLayer, "width" | "height" | "skew" | "quarter">, x: number, y: number, translate = true): [number, number] {
-  // Each quarter turn made a (W×H) image into (H×W); undo them one by one.
+type Placed = Pick<OcrPageLayer, "width" | "height" | "skew" | "quarter" | "spread">;
+
+/** Undoes the quarter turns: each one made a (W×H) image into (H×W). */
+function unturn(layer: Placed, x: number, y: number, translate: boolean): [number, number] {
   let w = (layer.quarter ?? 0) % 2 ? layer.height : layer.width;
   for (let k = 0; k < (layer.quarter ?? 0) % 4; k++) {
     // cur is w wide; prev point = (y, w - x) for points, (y, -x) for directions.
     [x, y] = translate ? [y, w - x] : [y, -x];
     w = w === layer.width ? layer.height : layer.width;
   }
-  const t = (-layer.skew * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
-  const cx = translate ? layer.width / 2 : 0, cy = translate ? layer.height / 2 : 0;
+  return [x, y];
+}
+
+/**
+ * From a point (or, with translate false, a direction) in the image Tesseract read
+ * back to the rendered page image: undo the quarter turns, then the deskew. On a
+ * spread, `at` is the point that tells which of the two pages it is on.
+ * Exported for tests.
+ */
+export function toPageImage(layer: Placed, x: number, y: number, translate = true, at: [number, number] = [x, y]): [number, number] {
+  let { skew } = layer, x0 = 0, x1 = layer.width;
+  if (layer.spread) {
+    const right = unturn(layer, ...at, true)[0] >= layer.spread.split;
+    skew = layer.spread.skews[right ? 1 : 0];
+    if (right) x0 = layer.spread.split;
+    else x1 = layer.spread.split;
+  }
+  [x, y] = unturn(layer, x, y, translate);
+  const t = (-skew * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
+  const cx = translate ? (x0 + x1) / 2 : 0, cy = translate ? layer.height / 2 : 0;
   return [c * (x - cx) + s * (y - cy) + cx, -s * (x - cx) + c * (y - cy) + cy];
 }
 
@@ -147,8 +165,9 @@ export async function addTextLayers(original: Uint8Array, layers: OcrPageLayer[]
       const hPx = w.y1 - w.y0, wPx = w.x1 - w.x0;
       if (!text || hPx <= 0 || wPx <= 0) continue;
       // Baseline start and reading direction in the image Tesseract read, back to the page image.
-      const [sx, sy] = toPageImage(layer, w.x0, w.y1 - 0.2 * hPx);
-      const [vx, vy] = toPageImage(layer, 1, 0, false);
+      const start: [number, number] = [w.x0, w.y1 - 0.2 * hPx];
+      const [sx, sy] = toPageImage(layer, ...start);
+      const [vx, vy] = toPageImage(layer, 1, 0, false, start);
       // To displayed points (origin bottom-left, y up).
       const xd = sx / layer.scale, yd = dispH - sy / layer.scale;
       const c = vx, s = -vy;

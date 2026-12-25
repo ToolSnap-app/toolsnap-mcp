@@ -53,6 +53,28 @@ export function greyScan(w: number, h: number, ink: (i: number) => number, { pap
   return px;
 }
 
+/**
+ * What a fax machine or a black-and-white photocopy makes of a shaded page:
+ * only black and white, the shade turned into dots (Floyd-Steinberg error
+ * diffusion). `shade` gives the share of ink added at each pixel, 0 to 1.
+ */
+export function photocopy(w: number, h: number, px: Uint8Array, shade: (x: number, y: number) => number): Uint8Array {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const v = Float32Array.from(px, (p, i) => p * (1 - shade(i % w, Math.floor(i / w)))), out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, o = v[i] + (rnd() - 0.5) * 30 < 128 ? 0 : 255, e = v[i] - o;
+      out[i] = o;
+      if (x + 1 < w) v[i + 1] += (e * 7) / 16;
+      if (y + 1 === h) continue;
+      if (x) v[i + w - 1] += (e * 3) / 16;
+      v[i + w] += (e * 5) / 16;
+      if (x + 1 < w) v[i + w + 1] += e / 16;
+    }
+  return out;
+}
+
 /** Adds a cross-reference stream that claims two thousand million entries; pdf-lib used to build them all. */
 export function addXrefBomb(doc: PDFDocument): void {
   const n = 2_000_000_000;

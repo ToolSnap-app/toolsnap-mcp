@@ -1,4 +1,5 @@
 import type { McpTool } from "../mcp/types.js";
+import { decodeEntities } from "./html-scan.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, httpUrlArgError } from "./safe-fetch.js";
 
 const DEFAULT_MAX_CHARS = 8_000;
@@ -27,17 +28,6 @@ function stripTags(html: string): string {
   return html.replace(/<[^>]+>/g, " ");
 }
 
-/** Decode common HTML entities. */
-function decodeEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#160;/g, " ");
-}
-
 /** Collapse runs of whitespace while preserving single newlines. */
 function collapseWhitespace(text: string): string {
   // Normalise line endings
@@ -62,7 +52,7 @@ export function extractText(html: string): string {
  * exists after JavaScript runs. fetch_extract does a plain fetch (no JS engine),
  * so for these pages it would return an almost-empty shell.
  */
-const SPA_MARKERS = [
+export const SPA_MARKERS = [
   /<div[^>]+id=["'](root|app|__next|__nuxt|app-root)["']/i,
   /__NEXT_DATA__/,
   /window\.__NUXT__/,

@@ -17,8 +17,9 @@ const { title, summary, audience, tools, estCost, prompt, full = false } = Astro
   <p class="audience"><strong class="mono">Audience:</strong> {audience}</p>
   <div class="chips">
     {tools.map((t) => {
-      const paid = t.includes('(paid)');
-      const clean = t.replace(/\s*\((free|paid)\)/, '');
+      // "screenshot_url (paid, optional)" is a paid tool too.
+      const paid = /\(paid\b/.test(t);
+      const clean = t.replace(/\s*\([^)]*\)/, '');
       return <span class={`badge ${paid ? 'badge--price' : 'badge--free'} mono`}>{clean}</span>;
     })}
   </div>

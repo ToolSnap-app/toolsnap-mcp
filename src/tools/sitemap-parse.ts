@@ -1,5 +1,6 @@
 import type { McpTool } from "../mcp/types.js";
 import { safeFetch, httpStatusError, httpUrlArgError } from "./safe-fetch.js";
+import { decodeEntities } from "./html-scan.js";
 
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_URLS = 1000;
@@ -22,12 +23,16 @@ interface SitemapResult {
   urls: SitemapUrl[];
   /** Only for sitemapindex — list of child sitemap URLs */
   sitemaps?: string[];
+  /** Why there is nothing in it, when the document is not a sitemap. */
+  note?: string;
 }
 
+/** Text of the first <tag>, plain (entities decoded) or in CDATA, as All in One SEO and other WordPress plugins write it. */
 function textOf(tag: string, xml: string): string | null {
-  const re = new RegExp(`<${tag}[^>]*>([^<]*)<\\/${tag}>`, "i");
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>\\s*(?:<!\\[CDATA\\[([\\s\\S]{0,4096}?)\\]\\]>|([^<]*))\\s*<\\/${tag}>`, "i");
   const m = re.exec(xml);
-  return m ? m[1].trim() || null : null;
+  if (!m) return null;
+  return (m[1] ?? decodeEntities(m[2])).trim() || null;
 }
 
 function parseUrlset(xml: string, maxUrls: number): SitemapResult {
@@ -120,12 +125,13 @@ async function fetchSitemap(url: string): Promise<string> {
 export const sitemapParseTool: McpTool = {
   name: "sitemap_parse",
   description:
-    "Free, read-only. Fetch one XML sitemap and return JSON. A urlset gives urls[] (loc, lastmod, changefreq, priority, plus image/news extensions), urlCount and truncated. A sitemap index gives type 'sitemapindex' and sitemaps[] with the child URLs; children are not fetched, call again per child. Uncompressed XML only, no .gz. Errors on non-2xx, 10 s timeout or private hosts.",
+    "Free, read-only. Fetch one XML sitemap as JSON. A urlset gives urls[] (loc, lastmod, changefreq, priority, images, news), urlCount and truncated. A sitemap index gives type 'sitemapindex' and sitemaps[] with the child URLs: call again per child. locOnly:true gives urls[] as plain strings, far smaller. No .gz. Errors on non-2xx, 10 s timeout or private hosts.",
   inputSchema: {
     type: "object",
     properties: {
       url: { type: "string", description: "sitemap.xml or sitemap index URL, http(s), uncompressed." },
-      maxUrls: { type: "number", description: `Default 100, max ${MAX_URLS}; urlCount still reports the full total. Ignored for a sitemap index.` },
+      maxUrls: { type: "number", description: `Default 100, max ${MAX_URLS}; urlCount is the full total.` },
+      locOnly: { type: "boolean", description: "Only the page URLs." },
     },
     required: ["url"],
   },
@@ -145,6 +151,17 @@ export const sitemapParseTool: McpTool = {
       result = parseSitemapIndex(xml);
     } else {
       result = parseUrlset(xml, maxUrls);
+      // "urlCount: 0" alone reads as "this site has no pages".
+      if (!/<urlset\b/i.test(xml)) {
+        result.note = /<(?:rss|feed)\b/i.test(xml)
+          ? "This is an RSS or Atom feed, not a sitemap: read it with rss_parse."
+          : "This document is not a sitemap: it has no <urlset> or <sitemapindex>.";
+      }
+    }
+
+    // A WordPress sitemap lists every image of every page: 16 pages took 18 KB.
+    if (result.type === "urlset" && (args.locOnly === true || args.locOnly === "true")) {
+      return JSON.stringify({ ...result, urls: result.urls.map((u) => u.loc) });
     }
 
     return JSON.stringify(result, null, 2);

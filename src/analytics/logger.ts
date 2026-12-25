@@ -6,6 +6,7 @@
  */
 
 import { maybeAlertError, maybeAlertBusinessSignal } from "../alerts/error-alerts.js";
+import { clampText, FIELD_MAX, isKnownToolName, UNKNOWN_TOOL } from "./fields.js";
 import { redactDetail } from "./redact.js";
 
 export type PaymentType =
@@ -95,11 +96,30 @@ function isInternalEvent(env: AnalyticsEnv, event: AnalyticsEvent): boolean {
   return false;
 }
 
+/** El evento con todos sus campos de texto en la forma que se guarda (ver fields.ts). */
+function normalizeEvent(raw: AnalyticsEvent): AnalyticsEvent {
+  const known = isKnownToolName(raw.toolName);
+  return {
+    ...raw,
+    toolName: known ? raw.toolName.slice(0, FIELD_MAX.toolName) : UNKNOWN_TOOL,
+    payer: clampText(raw.payer, FIELD_MAX.payer) ?? "anon",
+    client: clampText(raw.client, FIELD_MAX.client) ?? undefined,
+    clientName: clampText(raw.clientName, FIELD_MAX.clientName),
+    clientVersion: clampText(raw.clientVersion, FIELD_MAX.clientVersion),
+    sessionId: clampText(raw.sessionId, FIELD_MAX.sessionId),
+    // Con una tool conocida el recorte va despues de sanear (writeEvent): cortar
+    // antes podria partir una cita y dejar a la vista lo que redactDetail borra.
+    detail: known ? raw.detail : raw.detail?.slice(0, MAX_DETAIL_LEN),
+  };
+}
+
 export function writeEvent(
   env: AnalyticsEnv,
-  event: AnalyticsEvent,
+  rawEvent: AnalyticsEvent,
   ctx: ExecutionContext
 ): void {
+  const event = normalizeEvent(rawEvent);
+
   // Saneado ANTES de cualquier salida (D1, console.error y Telegram beben de
   // esta misma variable): el llamante ya tiene el mensaje completo, lo que se
   // guarda es su forma. Ver src/analytics/redact.ts para por que va aqui y no

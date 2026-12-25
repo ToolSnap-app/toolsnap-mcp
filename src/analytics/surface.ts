@@ -9,6 +9,8 @@
  * KV entry expired) fall back to a coarse User-Agent heuristic.
  */
 
+import { clampText, FIELD_MAX } from "./fields.js";
+
 const SESSION_CLIENT_KEY_PREFIX = "session_client:";
 const SESSION_CLIENT_TTL_SECONDS = 86_400; // 24h — matches session-scoped KV elsewhere in this codebase.
 
@@ -60,8 +62,10 @@ export async function persistSessionClient(
   sessionId: string,
   clientInfo: PersistedClientInfo
 ): Promise<void> {
-  if (!sessionId || !clientInfo.name) return;
-  const body = JSON.stringify({ name: clientInfo.name, version: clientInfo.version });
+  const name = clampText(clientInfo.name, FIELD_MAX.clientName);
+  if (!sessionId || !name) return;
+  const version = clampText(clientInfo.version, FIELD_MAX.clientVersion) ?? undefined;
+  const body = JSON.stringify({ name, version });
 
   const cache = sessionClientCache();
   if (cache) {

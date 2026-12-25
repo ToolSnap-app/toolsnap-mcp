@@ -47,7 +47,7 @@ import { isProbeClient } from "../analytics/surface.js";
 export type ToolErrorClass = "caller" | "upstream" | "internal";
 
 /**
- * Se comprueban PRIMERO, antes que nada: son fallos nuestros cuya redaccion
+ * Se comprueban antes que las listas genericas: son fallos nuestros cuya redaccion
  * colisiona con las frases genericas de validacion de abajo ("must be",
  * "is required"). Sin esta lista, un binding sin configurar o una tool
  * env-aware mal cableada se clasificarian como error del llamante y
@@ -69,6 +69,18 @@ const INTERNAL_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
+ * El llamante pidio una tool que no existe. `tools/list` y `callTool`
+ * resuelven ambos del MISMO registro (src/tools/index.ts), asi que un nombre
+ * que llega aqui NUNCA es uno que anunciemos: es el agente inventandoselo o
+ * un escaner probando (`__verifymcp_auth_probe_<hash>__`). No hay deriva de
+ * catalogo posible por esta via.
+ *
+ * Se comprueba antes que las demas listas: el prefijo ya decide la clase, y lo
+ * que sigue es un nombre, no una frase nuestra que haya que interpretar.
+ */
+const UNKNOWN_TOOL_PATTERN = /^Tool not found: /;
+
+/**
  * Errores de argumentos que devolvemos al llamante a proposito. Anclados a la
  * redaccion real de los `throw new Error(...)` de src/tools/*.ts.
  */
@@ -85,12 +97,6 @@ const CALLER_PATTERNS: readonly RegExp[] = [
   /\bis not allowed\b/,
   // "text too long — max 2000 characters per call", "duration too large — max 10s"
   /\btoo (?:long|large|many characters)\b/,
-  // El llamante pidio una tool que no existe. `tools/list` y `callTool`
-  // resuelven ambos del MISMO registro (src/tools/index.ts), asi que un nombre
-  // que llega aqui NUNCA es uno que anunciemos: es el agente inventandoselo o
-  // un escaner probando (`__verifymcp_auth_probe_<hash>__`). No hay deriva de
-  // catalogo posible por esta via.
-  /^Tool not found: /,
   // Fase 25.10 — el llamante paso un valor que no podemos interpretar. Todos
   // salen de un `throw` nuestro cuyo texto ES la respuesta util para el agente
   // (src/tools/json-query.ts, regex-extract.ts, base64.ts, url.ts,
@@ -213,6 +219,7 @@ const UPSTREAM_PATTERNS: readonly RegExp[] = [
 /** A que clase pertenece este `detail`. Sin detail no podemos afirmar ruido: "internal". */
 export function classifyToolError(detail?: string | null): ToolErrorClass {
   if (!detail) return "internal";
+  if (UNKNOWN_TOOL_PATTERN.test(detail)) return "caller";
   if (INTERNAL_PATTERNS.some((re) => re.test(detail))) return "internal";
   if (SECURITY_PATTERNS.some((re) => re.test(detail))) return "internal";
   if (UPSTREAM_PATTERNS.some((re) => re.test(detail))) return "upstream";

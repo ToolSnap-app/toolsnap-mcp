@@ -7,7 +7,7 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { check, done, initialized, startClient, tmpDir } from "./_support.js";
 import { parsePages, MAX_PAGES_PER_CALL, ocrLimits, PAGE_SECONDS, CALL_SECONDS, LAYER_SECONDS, OPEN_SECONDS, pdfOcrTool, MAX_OUTPUT_PDF_BYTES, MAX_PDF_BYTES } from "../ocr/tool.js";
-import { busiestWindow, clean, dotDensity, findSpread, inkRatio, isWhite, median3, prepare, PRINT_CONTRAST, printRatio, quarterTurn, rotate, SCREEN_DOTS, skewAngle, straightenSpread, stretch, type Gray } from "../ocr/image.js";
+import { busiestWindow, clean, dotDensity, findSpread, inkRatio, isWhite, lighten, median3, prepare, PRINT_CONTRAST, printRatio, quarterTurn, rotate, SCREEN_DOTS, skewAngle, straightenSpread, stretch, type Gray } from "../ocr/image.js";
 import { BLANK_INK, hasWords, readingScore } from "../ocr/ocr.js";
 import { greyScan, photocopy } from "./_ocr-fixtures.js";
 import { displayToUser, toPageImage } from "../ocr/pdf.js";
@@ -154,6 +154,96 @@ const letterPage = (w: number, h: number, ink = 0, paper = 255): Gray => ({ widt
   const empty = { ...plain, px: photocopy(w, h, new Uint8Array(w * h).fill(255), () => 0.5) };
   clean(empty);
   check(empty.px.filter((v) => v >= 192).length > 0.99 * w * h, "a dark screen with no print on it turns white");
+}
+
+// --- an even ground under the text (a grey box, table rows, the shade of a scanner) turns white where Tesseract would take it for ink
+{
+  const w = 1200, h = 1584, ROWS = [0, 384, 1008];
+  /** Tesseract tells ink from paper at one level for the whole page: Otsu's. */
+  const otsu = ({ px }: Gray): number => {
+    let level = 0, best = -1;
+    const hist = new Float64Array(256);
+    for (const v of px) hist[v]++;
+    for (let t = 0; t < 255; t++) {
+      let a = 0, sa = 0, b = 0, sb = 0;
+      for (let v = 0; v < 256; v++) v <= t ? ((a += hist[v]), (sa += v * hist[v])) : ((b += hist[v]), (sb += v * hist[v]));
+      const between = a && b ? a * b * (sa / a - sb / b) ** 2 : -1;
+      if (between > best) [best, level] = [between, t];
+    }
+    return level;
+  };
+  type At = (x: number, y: number) => number;
+  const page = (at: At): Gray => ({ width: w, height: h, px: Uint8Array.from({ length: w * h }, (_, i) => at(i % w, Math.floor(i / w))) });
+  // One line in three, one word in two: about 3 % of ink, as on a page of print.
+  const letter = (x: number, y: number) => isLetter(x, y, w, h) && (Math.floor((x - 48) / 168) + Math.floor(y / 48)) % 2 === 0 && Math.floor(y / 48) % 3 === 0;
+  const inBox = (x: number, y: number) => y >= ROWS[1] && y < ROWS[2] && x >= 24 && x < w - 24;
+  const print = (ground: At): At => (x, y) => (letter(x, y) ? 0 : ground(x, y));
+  /** Shares of the paper read as white, and of the ink read as black, between two rows, once the page has been through `prepare`. */
+  const read = (g: Gray, ink: (x: number, y: number) => boolean, from = ROWS[1] + 8, to = ROWS[2] - 8) => {
+    const out = prepare({ ...g, px: g.px.slice() }).image, level = otsu(out);
+    let paper = 0, white = 0, black = 0, dark = 0;
+    for (let y = from; y < to; y++) for (let x = 40; x < w - 40; x++) ink(x, y) ? (black++, (dark += out.px[y * w + x] <= level ? 1 : 0)) : (paper++, (white += out.px[y * w + x] > level ? 1 : 0));
+    return { white: white / paper, black: dark / black };
+  };
+  const pc = (v: number) => `${(100 * v).toFixed(1)} %`;
+  const treated = (g: Gray) => {
+    const px = g.px.slice(), share = lighten({ ...g, px });
+    return { share, px, same: px.every((v, i) => v === g.px[i]) };
+  };
+  const box = (level: number): At => (x, y) => (inBox(x, y) ? level : 255);
+  const rows: At = (_x, y) => (Math.floor((y + 12) / 48) % 3 === 0 ? 191 : 255);
+  const spine: At = (x) => Math.round(250 - 130 * Math.exp(-x / 260));
+  for (const [name, ground] of [
+    ["a box at 70 % of the light", box(178)],
+    ["a box at 50 %", box(128)],
+    ["a box at 30 %", box(77)],
+    ["one row in three of a table", rows],
+    ["the shade along the spine", spine],
+  ] as const) {
+    const g = page(print(ground)), r = read(g, letter);
+    check(treated(g).share > 0.05 && r.white > 0.99 && r.black > 0.99, `${name}: its ground is read as paper (${pc(r.white)}), its letters as ink (${pc(r.black)})`);
+  }
+  const boxed = page(print(box(178))), after = treated(boxed).px;
+  check(after.every((v, i) => (Math.floor(i / w) >= ROWS[1] - 24 && Math.floor(i / w) < ROWS[2] + 24) || v === boxed.px[i]), "the page away from the box is left as it is, to the pixel");
+  const scanned = { width: w, height: h, px: greyScan(w, h, (i) => (letter(i % w, Math.floor(i / w)) ? 200 : inBox(i % w, Math.floor(i / w)) ? 65 : 0), { grain: 3 }) };
+  clean(scanned);
+  const s = read(scanned, letter);
+  check(s.white > 0.99 && s.black > 0.95, `a box on a grey scan with grain: paper ${pc(s.white)}, letters ${pc(s.black)}`);
+  // With less than 1 % of ink the 1st percentile of the page is the grey of the box: the stretch would turn it black.
+  const few = page((x, y) => (y < 432 || y >= 672 ? 255 : letter(x, y) ? 0 : 178)), f = read(few, letter, 440, 664);
+  check(few.px.filter((v) => v === 0).length < 0.01 * w * h && f.white > 0.99 && f.black > 0.99, `a box on a page with little print: paper ${pc(f.white)}, letters ${pc(f.black)}`);
+
+  // Tesseract's level counts on the page once stretched: with the blackest 1 % cut off, a light grey form is at risk too.
+  const inked = (x: number, y: number) => letter(x, y) && y < 1000;
+  const pale = page((x, y) => (inked(x, y) ? (y % 5 < 3 ? 45 : 100) : y >= 150 && y < 1000 ? 208 : 240));
+  const l = read(pale, inked, 200, 900);
+  check(l.white > 0.99 && l.black > 0.99, `a grey form on a grey scan: paper ${pc(l.white)}, letters ${pc(l.black)}`);
+
+  // A white title in the box turns dark, thin or wider than a cell of the measure; the white field of a form in it stays paper.
+  const bar = (x: number, y: number, stroke: number) => y >= 420 && y < 600 && x >= 120 && x < 1000 && (x - 120) % (stroke * 3) < stroke;
+  for (const stroke of [8, 28]) {
+    const g = page((x, y) => (bar(x, y, stroke) ? 255 : inBox(x, y) && y < 620 ? 140 : print(box(140))(x, y)));
+    const t = read(g, (x, y) => bar(x, y, stroke), 424, 596);
+    check(t.white > 0.97 && t.black > 0.97, `a white title with strokes of ${stroke} pixels on a box with dark text is read as ink (${pc(t.black)}) on paper (${pc(t.white)})`);
+  }
+  const inField = (x: number, y: number) => y >= 516 && y < 588 && x >= 200 && x < 900;
+  const form = page(print((x, y) => (inField(x, y) ? 255 : box(178)(x, y)))), field = read(form, letter, 500, 604);
+  check(field.white > 0.98 && field.black > 0.99, `a white field in a grey form stays paper (${pc(field.white)}), with its letters (${pc(field.black)})`);
+
+  // What is left alone, to the pixel.
+  const noise = Uint8Array.from({ length: 4096 }, (_, i) => (i * 7919 + ((i * i) >> 3)) % 61);
+  for (const [name, at] of [
+    ["a page with no ground", print(() => 255)],
+    ["a box light enough for Tesseract", print(box(210))],
+    ["a box light enough for Tesseract but for a corner, next to a picture", print((x, y) => (inBox(x, y) ? 212 - Math.max(0, 90 - Math.round(Math.hypot(x - 24, y - ROWS[1]) / 4)) : y >= 1104 && y < 1296 ? 100 + noise[(x * 31 + y * 17) % 4096] : 255))],
+    ["white print on a dark screen of dots", (x, y) => (inBox(x, y) ? (letter(x, y) ? 255 : x % 6 < 4 && y % 6 < 4 ? 20 : 110) : print(() => 255)(x, y))],
+    ["white print on a dark box, with no dark print on it", (x, y) => (inBox(x, y) ? (letter(x, y) ? 255 : 90) : print(() => 255)(x, y))],
+    ["a grey bar with nothing on it", (x, y) => (inBox(x, y) ? 178 : print(() => 255)(x, y))],
+    ["a picture, with no even ground", print((x, y) => (inBox(x, y) ? 140 + noise[(x * 31 + y * 17) % 4096] : 255))],
+  ] as [string, At][]) {
+    const t = treated(page(at));
+    check(t.share === 0 && t.same, `${name} is left as it is`);
+  }
 }
 
 // --- two book pages on one sheet, each with its own tilt

@@ -1,6 +1,7 @@
 // pdf_ocr: greyscale page images and the clean-up measured in the OCR phase
 // (HALLAZGOS, «Fase OCR»): a 3×3 median against speckle, the dots of a screen
-// (the shade of a photocopy or a fax) taken out from under the text, a
+// (the shade of a photocopy or a fax) taken out from under the text, even
+// grounds under the text (a grey box, the rows of a table) made white, a
 // contrast stretch so a grey photocopy background turns white, and deskew by
 // projection profile (Tesseract's own layout analysis loses a page tilted 3°).
 
@@ -253,6 +254,170 @@ export function clean(g: Gray): number {
   return tiles / (cols * rows);
 }
 
+/**
+ * An even ground under the text: a box printed in a flat grey, or in a colour
+ * that is grey here, the shaded rows of a table, the shade a scanner leaves
+ * along the spine. Tesseract tells ink from paper at one level for the whole
+ * page (Otsu's), and with little ink on the page that level falls between the
+ * ground and the white: the whole box turns black and its text is dropped,
+ * with a confidence of 96 on the page. Looked for in the same cells as the paper.
+ *
+ * A ground is this much darker than the page's paper, and not so dark that
+ * black print would not stand out on it.
+ */
+const GROUND_BELOW = 0.9;
+const GROUND_DARKEST = 60;
+/** From one cell to the next it changes by at most this many levels: a shade may grow across the page, a box ends at once. */
+const GROUND_STEP = 10;
+/**
+ * It is even: in a quarter of its cells, those with little or no print, this
+ * share of the pixels that are not print is within 2 levels of the commonest
+ * one. Measured: printed boxes and the shades of a scanner 0.64 to 1, old
+ * yellowed paper 0.46 to 0.61, photographs and large letters 0.1 to 0.5.
+ */
+const GROUND_EVEN = 0.62;
+const EVEN_SPAN = 2;
+/** And there is dark print on it, in some cells but not in all of them: with none it is a bar, a letter or the lid of the scanner; in all, a dot screen. */
+const GROUND_CELLS = 12;
+const PRINT_CELLS = 6;
+const MAX_PRINT_CELLS = 0.97;
+/** Print on a ground is this much darker than it; light print, such as the white title of a box, this much lighter. */
+const DARK_PRINT = 50;
+const PALE_PRINT = 40;
+/** Levels this share below the ground are its grain, and turn white with it. */
+const GROUND_GRAIN = 0.06;
+/**
+ * White cells next to a ground are paper, such as the field of a form, or the
+ * strokes of a large light title. Paper is clean, with less than this share of
+ * its pixels as grey as a ground, in a quarter of its cells, and it has print
+ * on it, or a place three cells wide and high, or the shape of a field: a full
+ * rectangle no higher than wide.
+ */
+const PAPER_GREY = 0.15;
+const FIELD_FILL = 0.8;
+/** A quarter of a ground at Tesseract's level, or up to this many levels above it, puts the page at risk: its grain would fall below. */
+const LEVEL_MARGIN = 10;
+
+/** Levels of the 1st and the 99th percentile, and the histogram. */
+function ends({ px }: Gray): { lo: number; hi: number; hist: Uint32Array } {
+  const hist = new Uint32Array(256);
+  for (const v of px) hist[v]++;
+  let lo = 0, hi = 255;
+  for (let acc = 0; lo < 255 && (acc += hist[lo]) < px.length * 0.01; lo++);
+  for (let acc = 0; hi > 0 && (acc += hist[hi]) < px.length * 0.01; hi--);
+  return { lo, hi, hist };
+}
+
+/** The level at which Tesseract will tell ink from paper once `stretch` has cut the page at its two ends (Otsu's method). */
+function inkLevel(g: Gray): number {
+  const { lo, hi, hist } = ends(g), n = g.px.length;
+  let sum = 0;
+  hist.forEach((c, v) => (sum += c * Math.max(lo, Math.min(hi, v))));
+  let level = lo, best = 0;
+  for (let v = 0, below = 0, dark = 0; v < hi; v++) {
+    below += hist[v];
+    dark += hist[v] * Math.max(lo, v);
+    if (v < lo || !below || below === n) continue;
+    const between = below * (n - below) * (dark / below - (sum - dark) / (n - below)) ** 2;
+    if (between > best) [best, level] = [between, v];
+  }
+  return level;
+}
+
+/**
+ * Even grounds with dark print on them to the white of the page, in place, if
+ * Tesseract would take them for ink; any other page is left as it is, to the
+ * pixel. Light print on such a ground turns dark. A box with only light print
+ * is no case for this: Tesseract reads it well as it is. Returns the share of
+ * the page that was lightened.
+ */
+export function lighten(g: Gray): number {
+  const { width: w, height: h, px } = g;
+  const cols = Math.ceil(w / CELL), rows = Math.ceil(h / CELL), n = cols * rows;
+  const level = new Uint8Array(n), even = new Float32Array(n), grey = new Float32Array(n), dark = new Uint8Array(n), black = new Uint8Array(n), pale = new Uint8Array(n);
+  let k = 0;
+  eachCell(g, (x0, y0, x1, y1, _paper, hist) => {
+    const size = (x1 - x0) * (y1 - y0);
+    // The commonest level, with those next to it.
+    let most = 0, at = 0;
+    for (let v = -EVEN_SPAN, run = 0; v < 256; v++) {
+      run += (hist[v + EVEN_SPAN] ?? 0) - (hist[v - EVEN_SPAN - 1] ?? 0);
+      if (v >= GROUND_DARKEST && run >= most) [most, at] = [run, v];
+    }
+    const count = (from: number, to: number) => {
+      let c = 0;
+      for (let v = from; v < to; v++) c += hist[v];
+      return c / size;
+    };
+    const ink = count(0, at - DARK_PRINT);
+    level[k] = most > 0.1 * size ? at : 0;
+    even[k] = most / size / (1 - ink);
+    dark[k] = ink > 0.03 ? 1 : 0;
+    black[k] = count(0, GROUND_DARKEST) > 0.03 ? 1 : 0;
+    grey[k] = count(GROUND_DARKEST, Math.floor(GROUND_BELOW * at));
+    pale[k++] = count(at + PALE_PRINT, 256) > 0.06 ? 1 : 0;
+  });
+  // The page's paper: the lightest level that a twentieth of its cells reach.
+  const white = level.slice().sort()[Math.floor(n * 0.95)], top = GROUND_BELOW * white;
+  // A cell and those that touch it: nine, or fewer at the edge of the page.
+  const around = (i: number) => {
+    const c = i % cols, r = (i - c) / cols, near: number[] = [];
+    for (let y = Math.max(0, r - 1); y <= Math.min(rows - 1, r + 1); y++) for (let x = Math.max(0, c - 1); x <= Math.min(cols - 1, c + 1); x++) near.push(y * cols + x);
+    return near;
+  };
+  const isClean = (i: number) => level[i] >= top && grey[i] < PAPER_GREY;
+  const span = (of: number[]) => of.reduce((m, v) => Math.max(m, v), 0) - of.reduce((m, v) => Math.min(m, v), n) + 1;
+  const seen = new Uint8Array(n), ground = new Uint8Array(n), paper = new Uint8Array(n);
+  const limit = inkLevel(g) + LEVEL_MARGIN;
+  let cells = 0, atRisk = false;
+  for (let i = 0; i < n; i++) {
+    if (seen[i] || !level[i]) continue;
+    const isPaper = level[i] >= top, group = [i];
+    seen[i] = 1;
+    for (const a of group)
+      for (const b of around(a)) {
+        if (seen[b] || !level[b] || level[b] >= top !== isPaper || (!isPaper && Math.abs(level[a] - level[b]) > GROUND_STEP)) continue;
+        seen[b] = 1;
+        group.push(b);
+      }
+    if (isPaper) {
+      const blank = group.filter(isClean), xs = group.map((a) => a % cols), ys = group.map((a) => Math.floor(a / cols));
+      const wide = span(xs), high = span(ys);
+      const field = wide >= high && group.length >= FIELD_FILL * wide * high;
+      if (blank.length * 4 >= group.length && (field || blank.some((a) => black[a] || around(a).filter(isClean).length === 9))) for (const a of group) paper[a] = 1;
+      continue;
+    }
+    const print = group.reduce((s, a) => s + dark[a], 0);
+    if (group.length < GROUND_CELLS || print < PRINT_CELLS || print > MAX_PRINT_CELLS * group.length) continue;
+    if (group.filter((a) => even[a] >= GROUND_EVEN).length * 4 < group.length) continue;
+    cells += group.length;
+    atRisk ||= group.filter((a) => level[a] <= limit).length * 4 >= group.length;
+    for (const a of group) ground[a] = 1;
+  }
+  if (!atRisk) return 0;
+  const lut = new Uint8Array(256);
+  for (let i = 0; i < n; i++) {
+    // The cells next to a ground hold its edge.
+    let from = ground[i] ? level[i] : 0, nearPaper = false, nearPale = pale[i] === 1 || level[i] >= top;
+    for (const j of around(i)) {
+      if (paper[j]) nearPaper = true;
+      if (!ground[j]) continue;
+      if (!ground[i]) from = Math.max(from, level[j]);
+      if (pale[j]) nearPale = true;
+    }
+    if (!from) continue;
+    // Up to the ground, print and its edges keep their share of the light. What is lighter is paper past the edge or light print, which turns dark.
+    const lightPrint = nearPale && !nearPaper;
+    for (let v = 0; v < 256; v++) {
+      if (v <= from) lut[v] = Math.min(white, Math.round((v * white) / (from * (1 - GROUND_GRAIN))));
+      else lut[v] = lightPrint ? Math.max(0, Math.round((white * (white - v)) / (white - from))) : Math.max(v, white);
+    }
+    const c = i % cols, r = (i - c) / cols;
+    for (let y = r * CELL; y < Math.min(h, (r + 1) * CELL); y++) for (let p = y * w + c * CELL, end = y * w + Math.min(w, (c + 1) * CELL); p < end; p++) px[p] = lut[px[p]];
+  }
+  return cells / n;
+}
+
 /** What counts as print: pixels this much darker than the paper around them (see ocr.ts). */
 export const PRINT_CONTRAST = 32;
 /** With less than this between the 1st and the 99th percentile, and less than this share of print, both percentiles are paper. */
@@ -267,19 +432,12 @@ const SPARSE_PRINT = 0.01;
  * such as white print on amber, it would lose the text (fourth pass, S1).
  */
 export function stretch(g: Gray): void {
-  const { px } = g;
-  const hist = new Uint32Array(256);
-  for (const v of px) hist[v]++;
-  const n = px.length;
-  let lo = 0, hi = 255, acc = 0;
-  for (; lo < 255 && (acc += hist[lo]) < n * 0.01; lo++);
-  acc = 0;
-  for (; hi > 0 && (acc += hist[hi]) < n * 0.01; hi--);
+  const { px } = g, { lo, hi } = ends(g);
   if (hi - lo < 16) return;
   if (hi - lo < MIN_SPAN && printRatio(g, PRINT_CONTRAST) < SPARSE_PRINT) return flatten(g);
   const lut = new Uint8Array(256);
   for (let v = 0; v < 256; v++) lut[v] = Math.max(0, Math.min(255, Math.round(((v - lo) * 255) / (hi - lo))));
-  for (let i = 0; i < n; i++) px[i] = lut[px[i]];
+  for (let i = 0; i < px.length; i++) px[i] = lut[px[i]];
 }
 
 /** Skew in degrees within ±6 (0.1° steps): the angle whose horizontal projection of dark pixels varies most. */
@@ -442,6 +600,7 @@ export function toPgm(g: Gray): Uint8Array {
 
 /** The rest of the clean-up of the measured configuration, on a page `clean` has already been through; returns the skew it removed. */
 export function prepare(g: Gray): { image: Gray; skew: number } {
+  lighten(g);
   stretch(g);
   const skew = skewAngle(g);
   // rotate(g, -skew) undoes the measured tilt (checked in local/test/ocr.ts); pdf.ts maps the word boxes back.

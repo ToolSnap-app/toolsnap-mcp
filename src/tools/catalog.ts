@@ -208,7 +208,7 @@ export const NOTES: Record<string, string> = {
     "Handles both urlset and sitemapindex, plus image/news sitemap extensions. Use to enumerate all pages of a site or build a crawl queue.",
   rss_parse: "Handles RSS 2.0 and Atom 1.0. Returns feed metadata plus title/link/pubDate/author/categories/enclosure per item.",
   screenshot_url:
-    "Returns JSON with a public image URL (never raw bytes) — the hosted image expires after ~24h, download promptly. No first-call-free: this tool has real per-call COGS (headless render).",
+    "Returns JSON with a public image URL (never raw bytes, so the image stays out of your context) — it is deleted after ~24h, so download it if you need to keep it. Worth it when you have no browser of your own (cloud agents, automations, chat clients) or want a clean capture without scripting the scroll: ads and cookie banners are blocked, and fullPage scrolls first so lazy images load. Takes no `headers`: pages behind a login and localhost are out of reach. No first-call-free: this tool has real per-call COGS (headless render).",
   fetch_rendered:
     `Renders the page in a server-side headless browser (JS executed), then returns the same clean text as fetch_extract. Use when fetch_extract detects a client-side rendered SPA, or with \`headers\` for authenticated dashboards. Cheaper and faster than running your own headless browser; unlike screenshot_url you get text, not pixels. Not needed for static pages (fetch_extract is free). No first-call-free (real per-call browser COGS). ${HEADERS_NOTE}`,
   keyword_research:

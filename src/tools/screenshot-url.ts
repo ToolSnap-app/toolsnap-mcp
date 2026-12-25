@@ -245,12 +245,12 @@ async function runScreenshot(
 export const screenshotUrlTool: McpTool = {
   name: "screenshot_url",
   description:
-    "Screenshot a page → public image URL. $0.04/call. Paid: calling without a payment payload returns a structured 402 with payment options — that response is the documented behavior, not a failure.",
+    "Screenshot a page remotely → public image URL, kept ~24h. Blocks ads/cookie banners. No localhost/logins. $0.04/call. Paid: calling without a payment payload returns a structured 402 with payment options — that response is the documented behavior, not a failure.",
   inputSchema: {
     type: "object",
     properties: {
       url: { type: "string", description: "Page URL." },
-      fullPage: { type: "boolean", default: false, description: "true = whole page, not viewport." },
+      fullPage: { type: "boolean", default: false, description: "true = whole page, lazy images loaded." },
       width: { type: "number", default: DEFAULT_WIDTH, description: "Viewport px." },
       height: { type: "number", default: DEFAULT_HEIGHT, description: "Viewport px." },
       format: { type: "string", enum: ["png", "jpeg"], default: "png", description: "Default png." },

@@ -1,5 +1,6 @@
 import type { McpTool } from "../mcp/types.js";
 import { safeFetch, httpStatusError, parseForwardHeaders, HEADERS_SCHEMA_PROPERTY, httpUrlArgError } from "./safe-fetch.js";
+import { decodeEntities, scanHtml, type HtmlHandlers } from "./html-scan.js";
 
 const FETCH_TIMEOUT_MS = 12_000;
 const READ_LIMIT = 2 * 1024 * 1024;
@@ -19,67 +20,68 @@ interface LinksResult {
   other: string[]; // mailto:, tel:, and other non-http schemes
 }
 
-function decodeEntities(s: string): string {
-  return s
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(parseInt(n, 10)))
-    .trim();
-}
-
-function attr(tag: string, name: string): string | null {
-  // Each quote closes with its own: href="/don't" is not "/don".
-  const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag);
-  return m ? m[1] ?? m[2] : null;
-}
-
 function extractLinks(html: string, base: string, maxLinks: number): LinksResult {
   const baseHost = new URL(base).host;
   const internal = new Map<string, LinkItem>();
   const external = new Map<string, LinkItem>();
   const other = new Set<string>();
 
-  const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  let m: RegExpExecArray | null;
   let count = 0;
-  while ((m = anchorRe.exec(html)) !== null) {
-    if (count >= maxLinks) break;
-    const href = attr(m[1], "href");
-    if (!href) continue;
-    const raw = decodeEntities(href);
-    if (!raw || raw.startsWith("#") || raw.startsWith("javascript:")) continue;
 
-    // Non-http schemes (mailto:, tel:, ftp:, etc.)
-    if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^https?:/i.test(raw)) {
-      other.add(raw);
+  const add = (href: string, text: string): void => {
+    const raw = href.trim();
+    if (count >= maxLinks || !raw || raw.startsWith("#") || raw.startsWith("javascript:")) return;
+
+    let abs: URL | null = null;
+    // Non-http schemes (mailto:, tel:, ftp:, etc.) are listed as written.
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(raw) || /^https?:/i.test(raw)) {
+      try {
+        abs = new URL(raw, base);
+      } catch {
+        return;
+      }
+    }
+    if (!abs || (abs.protocol !== "http:" && abs.protocol !== "https:")) {
+      other.add(abs?.href ?? raw);
       count++;
-      continue;
+      return;
     }
 
-    let abs: URL;
-    try {
-      abs = new URL(raw, base);
-    } catch {
-      continue;
-    }
-    if (abs.protocol !== "http:" && abs.protocol !== "https:") {
-      other.add(abs.href);
-      count++;
-      continue;
-    }
-
-    const text = decodeEntities(m[2].replace(/<[^>]+>/g, " ")).slice(0, 120);
-    const item: LinkItem = { url: abs.href, text };
     const bucket = abs.host === baseHost ? internal : external;
     if (!bucket.has(abs.href)) {
-      bucket.set(abs.href, item);
+      bucket.set(abs.href, { url: abs.href, text: decodeEntities(text).trim().slice(0, 120) });
       count++;
     }
-  }
+  };
+
+  /** The <a> being read, or null outside one. */
+  let link: { href: string; text: string } | null = null;
+  const close = (): void => {
+    if (link) add(link.href, link.text);
+    link = null;
+  };
+  const handlers: HtmlHandlers = {
+    open(name, attrs) {
+      if (name === "a") {
+        close();
+        const href = attrs.get("href");
+        if (href) link = { href, text: "" };
+      } else if (link) link.text += " ";
+    },
+    close(name) {
+      if (name === "a") close();
+      else if (link) link.text += " ";
+    },
+    text(text) {
+      if (link) link.text += text;
+    },
+    // Scripts often hold the template of a link (href="${url}"), which is not a link of the page.
+    raw(name, _attrs, content) {
+      if (name === "noscript") scanHtml(content, handlers);
+    },
+  };
+  scanHtml(html, handlers);
+  close();
 
   const result: LinksResult = {
     url: base,

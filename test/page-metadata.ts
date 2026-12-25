@@ -142,8 +142,21 @@ async function sitemap(xml: string, args: Record<string, unknown> = {}): Promise
 }
 
 console.log("\n── page_links ──");
-serve(`<a href="/don't-stop">a</a><a href='/b'>b</a>`);
-eq("an apostrophe does not cut a link", JSON.parse((await pageLinksTool.run({ url: URL_ })) as string).internal.map((l: { url: string }) => l.url), ["https://site.example/don't-stop", "https://site.example/b"]);
+async function links(html: string): Promise<{ internal: { url: string; text: string }[]; external: { url: string }[]; other: string[] }> {
+  serve(html);
+  return JSON.parse((await pageLinksTool.run({ url: URL_ })) as string);
+}
+{
+  const l = await links(`<a href="/don't-stop">Don&#39;t <b>stop</b></a><a href='/b'><svg><title>icon</title></svg>b</a><a href="/b">again</a><a href="#top">x</a><a href="mailto:a@site.example">mail</a>
+    <a href="https://other.example/?x=1&amp;y=2">out</a><noscript><a href="/plain">plain</a></noscript><script>box.innerHTML = \`<a href="\${n.url}">\${n.title}</a>\`;</script><!-- <a href="/old">old</a> -->`);
+  eq("internal links: whole address, text without tags, once each", l.internal, [
+    { url: "https://site.example/don't-stop", text: "Don't  stop" },
+    { url: "https://site.example/b", text: "b" },
+    { url: "https://site.example/plain", text: "plain" },
+  ]);
+  eq("external and other links", [l.external[0].url, l.other], ["https://other.example/?x=1&y=2", ["mailto:a@site.example"]]);
+  eq("the template of a link in a script is not a link, nor is a commented one", l.internal.some((x) => /\$|old/.test(x.url)), false);
+}
 
 console.log(failed ? `\n${failed} failed` : "\nAll passed");
 if (failed) process.exit(1);

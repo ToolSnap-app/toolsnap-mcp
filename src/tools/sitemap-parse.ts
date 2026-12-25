@@ -123,7 +123,7 @@ async function fetchSitemap(url: string): Promise<string> {
 export const sitemapParseTool: McpTool = {
   name: "sitemap_parse",
   description:
-    "Free, read-only. Fetch one XML sitemap and return JSON. A urlset gives urls[] (loc, lastmod, changefreq, priority, images, news), urlCount and truncated. A sitemap index gives type 'sitemapindex' and sitemaps[] with the child URLs: call again per child. locOnly:true gives urls[] as plain strings, far smaller. No .gz. Errors on non-2xx, 10 s timeout or private hosts.",
+    "Free, read-only. Fetch one XML sitemap as JSON. A urlset gives urls[] (loc, lastmod, changefreq, priority, images, news), urlCount and truncated. A sitemap index gives type 'sitemapindex' and sitemaps[] with the child URLs: call again per child. locOnly:true gives urls[] as plain strings, far smaller. No .gz. Errors on non-2xx, 10 s timeout or private hosts.",
   inputSchema: {
     type: "object",
     properties: {

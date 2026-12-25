@@ -12,8 +12,9 @@ import vm from "node:vm";
 import path from "node:path";
 import type { PDFiumDocument } from "@hyzyla/pdfium";
 import type { LoadedEngine, Lang } from "./engine.js";
-import { busiestWindow, clean, findSpread, inkRatio, isWhite, prepare, PRINT_CONTRAST, printRatio, quarterTurn, straightenSpread, toGray, toPgm, type Gray } from "./image.js";
+import { busiestWindow, clean, columns, findSpread, inkRatio, isWhite, MIN_SKEW, prepare, PRINT_CONTRAST, printRatio, quarterTurn, rotate, skewAngle, straightenSpread, toGray, toPgm, type Gray } from "./image.js";
 import type { OcrPageLayer, OcrWord } from "./pdf.js";
+import { stripsOf } from "./picture.js";
 import { weakZones, zoneNotes, type ReadWord as TessWord } from "./zones.js";
 
 /** Pages are rendered at this resolution, unless the long side would pass MAX_SIDE_PX. */
@@ -84,6 +85,8 @@ export interface PageResult {
   error?: string;
   /** Something the reader of the result should know: why a page was not read, or which part of it to check. */
   note?: string;
+  /** An area of the page with print was not read, or was read badly (the note says where). */
+  weak?: boolean;
   text: string;
   layer?: OcrPageLayer;
   seconds: number;
@@ -264,6 +267,17 @@ export async function imageSizes(page: ReturnType<PDFiumDocument["getPage"]>): P
   return { images: out, forms };
 }
 
+const tooManyPixels = (px: number): string => `an embedded image of ${(px / 1e6).toFixed(0)} megapixels is over the ${MAX_IMAGE_PIXELS / 1e6} megapixel limit`;
+
+/** The page in grey at RENDER_DPI, and the pixels per point it came out at. */
+async function render(page: ReturnType<PDFiumDocument["getPage"]>): Promise<{ gray: Gray; scale: number }> {
+  const { originalWidth, originalHeight } = page.getOriginalSize();
+  const scale = Math.min(RENDER_DPI / 72, MAX_SIDE_PX / Math.max(originalWidth, originalHeight, 1));
+  const r = await page.render({ scale, colorSpace: "Gray", render: async (o) => o.data });
+  const px = new Uint8Array(r.data);
+  return { gray: px.length === r.width * r.height * 4 ? toGray(px, r.width, r.height) : { width: r.width, height: r.height, px }, scale };
+}
+
 export interface PageOptions {
   /** Read the page with OCR even if it has a text layer of its own or next to no ink. */
   force: boolean;
@@ -286,17 +300,14 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
     const { images, forms } = await imageSizes(page);
     const biggest = images.reduce((m, s) => Math.max(m, s.width * s.height), 0);
     if (biggest > MAX_IMAGE_PIXELS) {
-      return { page: n, status: "too_large", error: `an embedded image of ${(biggest / 1e6).toFixed(0)} megapixels is over the ${MAX_IMAGE_PIXELS / 1e6} megapixel limit`, text: "", seconds: secs() };
+      return { page: n, status: "too_large", error: tooManyPixels(biggest), text: "", seconds: secs() };
     }
     existingChars = page.getText().replace(/\s+/g, "").length;
     pictures = images.length > 0 || forms;
     const scanLike = forms || images.reduce((sum, s) => sum + s.width * s.height, 0) >= SCAN_IMAGE_PX_PER_PT2 * originalWidth * originalHeight;
     // A page with text of its own and no page-sized picture is a born-digital page: nothing to read.
     if (!opts.force && existingChars >= HAS_TEXT_CHARS && !scanLike) return { page: n, status: "has_text", existingChars, text: "", seconds: 0 };
-    scale = Math.min(RENDER_DPI / 72, MAX_SIDE_PX / Math.max(originalWidth, originalHeight, 1));
-    const r = await page.render({ scale, colorSpace: "Gray", render: async (o) => o.data });
-    gray = { width: r.width, height: r.height, px: new Uint8Array(r.data) };
-    if (gray.px.length === r.width * r.height * 4) gray = toGray(gray.px, r.width, r.height);
+    ({ gray, scale } = await render(page));
   } finally {
     page.close();
   }
@@ -356,7 +367,8 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
   }
   // `upright` lies as the first reading saw it; a page read again in another position is turned as far.
   for (let k = sampled ?? 0; k < quarter; k++) upright = quarterTurn(upright);
-  const notes = [...(spread ? [`two pages on one sheet, straightened by ${-spread.skews[0]} and ${-spread.skews[1]} degrees`] : []), ...zoneNotes(weakZones(upright, words))];
+  const weak = zoneNotes(weakZones(upright, words));
+  const notes = [...(spread ? [`two pages on one sheet, straightened by ${-spread.skews[0]} and ${-spread.skews[1]} degrees`] : []), ...weak];
   const ocrWords: OcrWord[] = words.map((w) => ({ text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 }));
   return {
     page: n,
@@ -365,9 +377,56 @@ export async function recognisePage(doc: PDFiumDocument, n: number, engine: Load
     skew,
     ...extra,
     ...(notes.length ? { note: notes.join("; ") } : {}),
+    ...(weak.length ? { weak: true } : {}),
     lowConfidenceWords: words.filter((w) => w.confidence < LOW_WORD_CONFIDENCE).length,
     text: text.replace(/\n{3,}/g, "\n\n").trim(),
     layer: { page: n, words: ocrWords, scale: scale!, width: image.width, height: image.height, skew, quarter, ...(spread ? { spread } : {}) },
     seconds: secs(),
   };
+}
+
+/** What pictureOfPage gives: PNG strips from top to bottom, or why there are none. */
+export interface PagePicture {
+  page: number;
+  status: "picture" | "blank" | "too_large";
+  strips: Uint8Array[];
+  /** Pages of an open book on the sheet: their strips come one page after the other. */
+  parts: number;
+  error?: string;
+}
+
+/**
+ * Pictures of page n (1-based), as scanned, straightened and turned the right
+ * way up as recognisePage does. Tesseract only reads the sample that tells
+ * which way up the page is; when that does not settle it, the page is left as
+ * it was scanned.
+ */
+export async function pictureOfPage(doc: PDFiumDocument, n: number, engine: LoadedEngine, langs: Lang[], tess: { current: Tess | null }, maxBytes: number): Promise<PagePicture> {
+  const none = (status: "blank" | "too_large", error?: string): PagePicture => ({ page: n, status, strips: [], parts: 0, ...(error ? { error } : {}) });
+  const page = doc.getPage(n - 1);
+  let scanned: Gray;
+  try {
+    const biggest = (await imageSizes(page)).images.reduce((m, s) => Math.max(m, s.width * s.height), 0);
+    if (biggest > MAX_IMAGE_PIXELS) return none("too_large", tooManyPixels(biggest));
+    scanned = (await render(page)).gray;
+  } finally {
+    page.close();
+  }
+  if (isWhite(scanned)) return none("blank");
+  // The same page once cleaned: where its lines are, how it lies and where to cut it.
+  let guide: Gray = { ...scanned, px: scanned.px.slice() };
+  clean(guide);
+  const straight = prepare(guide);
+  tess.current ??= await startTesseract(engine, langs);
+  const quarter = sampleQuarter(tess.current, straight.image, n);
+  // Turned before it is straightened: the tilt of a page that lies on its side cannot be measured.
+  for (let k = 0; k < (quarter ?? 0); k++) [scanned, guide] = [quarterTurn(scanned), quarterTurn(guide)];
+  const spread = quarter === null ? null : findSpread(guide);
+  const skew = quarter ? skewAngle(guide) : straight.skew;
+  if (spread) [scanned, guide] = [straightenSpread(scanned, spread), straightenSpread(guide, spread)];
+  else if (Math.abs(skew) >= MIN_SKEW) [scanned, guide] = [rotate(scanned, -skew), quarter ? rotate(guide, -skew) : straight.image];
+  const split = spread?.split ?? 0;
+  const parts = (split ? [[0, split], [split, scanned.width]] : [[0, scanned.width]]).map(([x0, x1]) => ({ page: columns(scanned, x0, x1), guide: columns(guide, x0, x1) }));
+  const strips = stripsOf(parts, maxBytes);
+  return strips ? { page: n, status: "picture", strips, parts: parts.length } : none("too_large", "its pictures do not fit in one answer");
 }

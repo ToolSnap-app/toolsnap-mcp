@@ -1,5 +1,5 @@
 // Helpers for the pdf_ocr tests that need the real engine (ocr-e2e.ts, ocr-memory.ts).
-import { constants, deflateRawSync, deflateSync } from "node:zlib";
+import { constants, deflateRawSync, deflateSync, inflateSync } from "node:zlib";
 import { PDFName, type PDFDocument } from "pdf-lib";
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
@@ -29,6 +29,16 @@ export function png(w: number, h: number, px: Uint8Array): Uint8Array {
   const raw = Buffer.alloc((w + 1) * h);
   for (let y = 0; y < h; y++) Buffer.from(px.subarray(y * w, (y + 1) * w)).copy(raw, y * (w + 1) + 1);
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", new Uint8Array())]);
+}
+
+/** A grey PNG without row filters, as pdf_ocr writes its pictures, back to 8-bit grey. */
+export function unpng(b: Uint8Array): { width: number; height: number; px: Uint8Array; bits: number } {
+  const v = Buffer.from(b), width = v.readUInt32BE(16), height = v.readUInt32BE(20), bits = v[24], data: Buffer[] = [];
+  for (let o = 8; o < v.length; o += v.readUInt32BE(o) + 12) if (v.toString("latin1", o + 4, o + 8) === "IDAT") data.push(v.subarray(o + 8, o + 8 + v.readUInt32BE(o)));
+  const raw = inflateSync(Buffer.concat(data)), top = (1 << bits) - 1, row = Math.ceil((width * bits) / 8) + 1;
+  const px = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) px[y * width + x] = (((raw[y * row + 1 + ((x * bits) >> 3)] >> (8 - bits - ((x * bits) % 8))) & top) * 255) / top;
+  return { width, height, px, bits };
 }
 
 /** A page-sized picture of random grey noise: the slowest thing Tesseract can be given. */

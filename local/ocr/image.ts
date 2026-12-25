@@ -493,7 +493,7 @@ const SPREAD_TILT = 0.5;
 const SPREAD_GAIN = 1.1;
 
 /** Columns x0 to x1 of an image. */
-function columns(g: Gray, x0: number, x1: number): Gray {
+export function columns(g: Gray, x0: number, x1: number): Gray {
   const width = x1 - x0, px = new Uint8Array(width * g.height);
   for (let y = 0; y < g.height; y++) px.set(g.px.subarray(y * g.width + x0, y * g.width + x1), y * width);
   return { width, height: g.height, px };
@@ -598,11 +598,14 @@ export function toPgm(g: Gray): Uint8Array {
   return out;
 }
 
+/** A tilt under this many degrees is left as it is. */
+export const MIN_SKEW = 0.3;
+
 /** The rest of the clean-up of the measured configuration, on a page `clean` has already been through; returns the skew it removed. */
 export function prepare(g: Gray): { image: Gray; skew: number } {
   lighten(g);
   stretch(g);
   const skew = skewAngle(g);
   // rotate(g, -skew) undoes the measured tilt (checked in local/test/ocr.ts); pdf.ts maps the word boxes back.
-  return { image: Math.abs(skew) >= 0.3 ? rotate(g, -skew) : g, skew };
+  return { image: Math.abs(skew) >= MIN_SKEW ? rotate(g, -skew) : g, skew };
 }

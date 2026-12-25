@@ -16,8 +16,8 @@ import { PDFiumLibrary } from "@hyzyla/pdfium";
 import { BUNDLE, check, done, initialized, startClient, tmpDir } from "./_support.js";
 import { engineDir, engineStatus, loadEngine } from "../ocr/engine.js";
 import { startTesseract } from "../ocr/ocr.js";
-import { rotate } from "../ocr/image.js";
-import { addXrefBomb, greyScan, noisePng, photocopy, png } from "./_ocr-fixtures.js";
+import { rotate, skewAngle } from "../ocr/image.js";
+import { addXrefBomb, greyScan, noisePng, photocopy, png, unpng } from "./_ocr-fixtures.js";
 
 if (process.env.TOOLSNAP_OCR_E2E !== "1") {
   console.log("skipped: set TOOLSNAP_OCR_E2E=1 to run pdf_ocr with its real engine");
@@ -92,6 +92,26 @@ const before = await sha(scanPath);
 // --- pdf_ocr through the built companion
 const c = startClient(["--offline", "--root", root], { env });
 await initialized(c);
+/** How far apart the print of two pictures is, by squares of 16 pixels: 0 for the same words in the same places. */
+const printApart = (...two: ReturnType<typeof unpng>[]) => {
+  const [a, b] = two.map((s) => {
+    const ink = new Float64Array(98 * 60);
+    s.px.forEach((v, i) => void (v < 128 && ink[Math.floor(i / s.width / 16) * 98 + Math.floor((i % s.width) / 16)]++));
+    return ink;
+  });
+  return a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.reduce((x, y) => x + y, 0);
+};
+/** pdf_ocr with page_images: the answer, the strips of each page and the size of the whole result. */
+const pictures = async (args: Record<string, unknown>) => {
+  const { result } = await c.call("tools/call", { name: "pdf_ocr", arguments: { page_images: true, ...args } });
+  const of = new Map<number, ReturnType<typeof unpng>[]>();
+  let at = 0;
+  for (const x of result.content.slice(1) as { type: string; text?: string; data?: string; mimeType?: string }[]) {
+    if (x.type === "text") of.set((at = Number(/^Page (\d+):$/.exec(x.text!)![1])), []);
+    else if (x.type === "image" && x.mimeType === "image/png") of.get(at)!.push(unpng(Buffer.from(x.data!, "base64")));
+  }
+  return { answer: JSON.parse(result.content[0].text), of, bytes: JSON.stringify(result).length };
+};
 const t0 = Date.now();
 const res = await c.tool("pdf_ocr", { path: "scan.pdf", output_path: "scans/scan-ocr.pdf" });
 console.log(`pdf_ocr took ${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -107,6 +127,24 @@ check(out.untrusted_content === true && out.next_pages === null, "marked untrust
 const written = out.searchable_pdf?.path as string;
 check(!!written && written.startsWith(path.join(root, "toolsnap-out")), "the searchable copy is in toolsnap-out/");
 check((await sha(scanPath)) === before, "the original is untouched");
+
+// The same pages as pictures: straight and the right way up, for an assistant that sees images.
+check(out.pages_to_check === undefined && out.check_note === undefined, `pages that read well are not listed to be checked (${out.pages_to_check})`);
+{
+  const four = await PDFDocument.create();
+  for (const p of await four.copyPages(scan, [0, 0, 0, 0])) four.addPage(p);
+  await writeFile(path.join(root, "four.pdf"), await four.save());
+  const most = await pictures({ path: "four.pdf", pages: "1-4" });
+  check(most.answer.pages.length === 3 && most.of.size === 3 && most.answer.next_pages === "4", `at most three pages a call, the rest in next_pages (${most.answer.pages.length}; ${most.answer.next_pages})`);
+  const { answer, of } = await pictures({ path: "scan.pdf", pages: "1-3" });
+  const [p1, p2] = [of.get(1)!, of.get(2)!], shape = (p: typeof p1) => p.map((s) => `${s.width}x${s.height}`).join();
+  check(answer.pages.map((p: { status: string }) => p.status).join() === "picture,picture,blank" && of.size === 2 && answer.next_pages === null && answer.untrusted_content === true, `two pictures and a blank page (${JSON.stringify(answer.pages)})`);
+  check(p1.length === 4 && p1.every((s) => s.width === 1568), `a page is four strips (${shape(p1)})`);
+  check(Math.abs(skewAngle(p1[0])) <= 0.3, `the tilt of the scan is gone (${skewAngle(p1[0])})`);
+  // The same print scanned sideways: turned, its first strip has the same lines in the same place.
+  const apart = printApart(p1[0], p2[0]);
+  check(p2.length === 4 && apart < 0.2, `the sideways page comes the right way up (${shape(p2)}; ${(apart * 100).toFixed(0)} % apart)`);
+}
 
 // The written copy has a text layer where the words are.
 const lib2 = await PDFiumLibrary.init({ wasmBinary: await readFile(path.join(engineDir(env), "pdfium.wasm")) });
@@ -264,6 +302,29 @@ check(forced.pages[0].status === "ocr" && String(forced.pages[0].text).includes(
   d5.destroy();
   lib4.destroy();
   check([1, 70].every((i) => copyText.includes(line(i))), "the searchable copy of the open book has the text of both pages");
+  const toCheck = String(s.pages_to_check ?? "");
+  check(toCheck.startsWith("3") && s.check_note.includes(`pages: "${toCheck}"`) && /ask the user first/.test(s.check_note), `the page with an area that was not read is listed, with how to look at it (${toCheck})`);
+  // Heavy pages do not all fit in one answer: next_pages leads through them. An open book comes one page after the other.
+  const seen = new Map<number, ReturnType<typeof unpng>[]>(), sizes: number[] = [];
+  let next: string | null = "1-4", last = null;
+  for (let calls = 0; next && calls < 4; calls++) {
+    const look = await pictures({ path: "shaded.pdf", pages: next });
+    for (const [n, strips] of look.of) seen.set(n, strips);
+    sizes.push(look.bytes);
+    next = look.answer.next_pages;
+    last = look.answer.pages.at(-1);
+  }
+  check(next === null && [1, 2, 3].every((n) => seen.get(n)?.length === 4), `following next_pages shows every page (${[...seen].map(([n, s]) => `${n}: ${s.length}`).join(", ")}; ${sizes.length} calls)`);
+  check(seen.get(4)!.length >= 8 && /two pages on one sheet/.test(last.note), `an open book is shown one page after the other (${seen.get(4)!.length} strips)`);
+  // The same book scanned upside down: the same strips, in the same order.
+  const over = await PDFDocument.create();
+  const [flipped] = await over.copyPages(book, [3]);
+  over.addPage(flipped).setRotation(degrees(180));
+  await writeFile(path.join(root, "over.pdf"), await over.save());
+  const [up, down] = [seen.get(4)!, (await pictures({ path: "over.pdf", pages: "1" })).of.get(1)!];
+  const far = up.map((x, i) => (down[i] ? printApart(x, down[i]) : 1)), other = printApart(up[0], up[Math.ceil(up.length / 2)]);
+  check(up.length === down.length && far.every((x) => x < other / 2), `an open book scanned upside down is shown in the same order (${far.map((x) => x.toFixed(2)).join(", ")} apart; its two pages, ${other.toFixed(2)})`);
+  check(sizes.every((n) => n < 1_048_576), `answers stay under 1 MiB (${sizes.join(", ")})`);
 }
 
 // --- A dense page scanned upside down, or sideways, is read within the page's limit (second review, N6).
@@ -338,6 +399,12 @@ check(stuck.pages[0].status === "timeout" && stuck.next_pages === "2", `a page t
   const waited = Date.now() - t;
   check(!after.isError && waited < 2000, `after a cancel the next local tool runs at once (${waited} ms)`);
   check(!c3.stdout.some((l) => /"cancel-[12]"/.test(l)), "the cancelled calls get no answer");
+  send({ id: "cancel-3", method: "tools/call", params: { name: "pdf_ocr", arguments: { path: "noise.pdf", pages: "1-3", page_images: true } } });
+  await new Promise((r) => setTimeout(r, 700));
+  send({ method: "notifications/cancelled", params: { requestId: "cancel-3" } });
+  const t3 = Date.now();
+  await c3.tool("pdf_text_extract", { path: "scan.pdf" });
+  check(Date.now() - t3 < 2000 && !c3.stdout.some((l) => l.includes('"cancel-3"')), `asking for pictures can be cancelled too (${Date.now() - t3} ms)`);
   const ok = JSON.parse((await c3.tool("pdf_ocr", { path: "scan.pdf", pages: "3" })).text);
   check(ok.pages[0].status === "blank", "and pdf_ocr works again after it");
 }

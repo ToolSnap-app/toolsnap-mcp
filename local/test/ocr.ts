@@ -6,11 +6,12 @@ import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { check, done, initialized, startClient, tmpDir } from "./_support.js";
-import { parsePages, MAX_PAGES_PER_CALL, ocrLimits, PAGE_SECONDS, CALL_SECONDS, LAYER_SECONDS, OPEN_SECONDS, pdfOcrTool, MAX_OUTPUT_PDF_BYTES, MAX_PDF_BYTES } from "../ocr/tool.js";
+import { CHECK_BELOW, MAX_PICTURE_CHARS, MAX_PICTURE_PAGES, needsCheck, parsePages, MAX_PAGES_PER_CALL, ocrLimits, PAGE_SECONDS, CALL_SECONDS, LAYER_SECONDS, OPEN_SECONDS, pdfOcrTool, MAX_OUTPUT_PDF_BYTES, MAX_PDF_BYTES } from "../ocr/tool.js";
 import { busiestWindow, clean, dotDensity, findSpread, inkRatio, isWhite, lighten, median3, prepare, PRINT_CONTRAST, printRatio, quarterTurn, rotate, SCREEN_DOTS, skewAngle, straightenSpread, stretch, type Gray } from "../ocr/image.js";
 import { BLANK_INK, hasWords, readingScore } from "../ocr/ocr.js";
-import { greyScan, photocopy } from "./_ocr-fixtures.js";
+import { greyScan, photocopy, unpng } from "./_ocr-fixtures.js";
 import { displayToUser, toPageImage } from "../ocr/pdf.js";
+import { cutRows, shrink, STRIP_HEIGHT, STRIP_WIDTH, stripsOf, toPng } from "../ocr/picture.js";
 import { weakZones, zoneNotes } from "../ocr/zones.js";
 import { engineDir, installEngine, PACKAGES, removeEngine, untar, ENGINE_LAYOUT } from "../ocr/engine.js";
 
@@ -53,6 +54,8 @@ check(OPEN_SECONDS < CALL_SECONDS && CALL_SECONDS + LAYER_SECONDS <= 55, `a whol
 check(MAX_OUTPUT_PDF_BYTES < MAX_PDF_BYTES, "output_path takes smaller PDFs than reading alone (review M2)");
 const props = (pdfOcrTool.inputSchema as { properties: Record<string, unknown> }).properties;
 check("force_ocr" in props, "force_ocr is offered (review M3)");
+check(/go to you, and so to the service that runs you/.test((props.page_images as { description: string }).description) && !/never leaves/.test(pdfOcrTool.description), "page_images says where the pictures go");
+check(pdfOcrTool.description.includes("pages_to_check") && pdfOcrTool.description.includes(`at most ${MAX_PICTURE_PAGES} per call`), "the description names pages_to_check and the limit of page_images");
 for (const s of ["timeout", "not_processed", "too_large"]) check(pdfOcrTool.description.includes(s), `the description names the ${s} status`);
 for (const bad of ["0", "3-1", "a", "1-", "-2"]) {
   let threw = false;
@@ -379,6 +382,48 @@ const letterPage = (w: number, h: number, ink = 0, paper = 255): Gray => ({ widt
   check(at(displayToUser(270, box), 0, 0).join() === "10,820", "/Rotate 270");
 }
 
+// --- which pages the assistant is told to look at
+{
+  check(needsCheck({ status: "ocr", confidence: CHECK_BELOW - 0.1 }) && !needsCheck({ status: "ocr", confidence: CHECK_BELOW }), `a page under ${CHECK_BELOW} is to be checked, one at it is not`);
+  check(needsCheck({ status: "ocr", confidence: 96, weak: true }), "a page with an area that was not read is to be checked, whatever its confidence");
+  check((["illegible", "timeout"] as const).every((status) => needsCheck({ status })), "a page nobody could read is to be checked");
+  check((["blank", "has_text", "too_large", "failed", "not_processed"] as const).every((status) => !needsCheck({ status })), "the others are not");
+}
+
+// --- pictures of a page: strips cut between two lines, that a model sees at full size and that fit in one answer
+{
+  const ramp: Gray = { width: 37, height: 5, px: Uint8Array.from({ length: 185 }, (_, i) => (i * 7) % 256) };
+  for (const bits of [4, 2] as const) {
+    const back = unpng(toPng(ramp, bits)), step = 255 / ((1 << bits) - 1);
+    check(back.width === 37 && back.height === 5 && back.px.every((p, i) => Math.abs(p - ramp.px[i]) <= step / 2 + 1), `a PNG of ${1 << bits} greys has the picture's pixels, also when a row does not fill its last byte`);
+  }
+  const small = shrink({ width: 400, height: 200, px: new Uint8Array(80_000).map((_, i) => (i % 2 ? 0 : 255)) }, 100);
+  check(small.width === 100 && small.height === 50 && small.px.every((p) => Math.abs(p - 127) <= 1), "a smaller picture has the mean of its pixels");
+  check(shrink(ramp, 1000) === ramp, "a picture is never made larger");
+
+  // Lines of 30 rows every 50, where an even cut at a quarter, a half and three quarters of the page falls on a line.
+  const W = 2550, H = 3300, inLine = (y: number) => y >= 110 && y < 3190 && (y - 110) % 50 < 30;
+  const page: Gray = { width: W, height: H, px: new Uint8Array(W * H).map((_, i) => (inLine(Math.floor(i / W)) && i % W > 250 && i % W < 2300 && i % 9 < 4 ? 0 : 255)) };
+  const cuts = cutRows(page);
+  check([1, 2, 3].some((k) => inLine((H * k) / 4)) && cuts.length === 5 && cuts[0] === 0 && cuts[4] === H && cuts.slice(1, 4).every((y) => !inLine(y)), `a letter page is cut in four, never through a line (${cuts.join()})`);
+  const strips = stripsOf([{ page, guide: page }], 700_000)!.map(unpng);
+  check(strips.length === 4 && strips.every((s) => s.width === STRIP_WIDTH && s.height < STRIP_HEIGHT * 1.5 && s.bits === 4), `strips are ${STRIP_WIDTH} pixels wide (${strips.map((s) => `${s.width}x${s.height}`).join()})`);
+  check(Math.abs(strips.reduce((sum, s) => sum + s.height, 0) - (H * STRIP_WIDTH) / W) <= 4, "and together they are the whole page");
+  // The grain of a shade is on every row: the cut goes by the page once cleaned.
+  const grain = { ...page, px: page.px.map((v, i) => (i * 7919) % 97 < 48 ? 0 : v) };
+  check(stripsOf([{ page: grain, guide: page }], 5_000_000)!.length === 4 && cutRows(page).join() === cuts.join(), "a page with grain is cut by its clean copy");
+  // Noise hardly compresses: fewer greys first, then smaller, and nothing rather than an answer that is too large.
+  let seed = 1;
+  const noise: Gray = { width: W, height: H, px: new Uint8Array(W * H).map(() => ((seed = (seed * 48271) % 2147483647), seed & 255)) };
+  const sizeOf = (max: number) => stripsOf([{ page: noise, guide: page }], max);
+  const roomy = sizeOf(5_000_000)!, tight = sizeOf(700_000)!;
+  const bytes = tight.reduce((sum, b) => sum + b.length, 0);
+  check(unpng(roomy[0]).bits === 4 && unpng(tight[0]).bits === 2 && bytes <= 700_000, `the worst page still fits (${bytes} bytes, ${unpng(tight[0]).width} pixels wide)`);
+  check(sizeOf(50_000) === null, "with no room for it there are no strips, never half of a page");
+  check(stripsOf([{ page, guide: page }, { page, guide: page }], 700_000)!.length === 8, "an open book gives the strips of both pages");
+  check(MAX_PICTURE_CHARS < 1_000_000, "an answer with pictures stays under 1 MiB, which some clients refuse");
+}
+
 // --- the engine's folder and its installer
 check(engineDir({ TOOLSNAP_OCR_DIR: "/x/y" }, "linux", "/home/u") === path.resolve("/x/y", ENGINE_LAYOUT), "TOOLSNAP_OCR_DIR wins");
 check(engineDir({}, "darwin", "/Users/u") === path.join("/Users/u", "Library", "Caches", "toolsnap", "ocr", ENGINE_LAYOUT), "macOS: ~/Library/Caches");
@@ -460,6 +505,13 @@ check(new TextDecoder().decode(t.get("package/a.txt")) === "hello" && t.get("pac
   check(!/fetch|download(ed|ing)/i.test(r.text.replace(/optional download/, "")), "and does not try to download anything");
   const bad = await c.tool("pdf_ocr", { path: "scan.pdf", output_path: "out.txt" });
   check(bad.isError && /\.pdf/.test(bad.text), "output_path must end in .pdf");
+  // Pictures: what cannot be done is said before anything is read, and which pages leave is always asked for.
+  const withCopy = await c.tool("pdf_ocr", { path: "scan.pdf", pages: "1", page_images: true, output_path: "a.pdf" });
+  check(withCopy.isError && /without output_path/.test(withCopy.text), "page_images does not go with output_path");
+  const noPages = await c.tool("pdf_ocr", { path: "scan.pdf", page_images: true });
+  check(noPages.isError && /needs pages/.test(noPages.text), "page_images without pages is refused: it never sends the first ones by default");
+  const noEngine = await c.tool("pdf_ocr", { path: "scan.pdf", pages: "1", page_images: true });
+  check(noEngine.isError && /toolsnap ocr install/.test(noEngine.text), "nor without the engine");
   const outside = await c.tool("pdf_ocr", { path: "/etc/hosts" });
   check(outside.isError, "a file outside the shared folders is refused");
   check(!(await readdir(empty)).length, "the engine folder stays empty");

@@ -12,7 +12,7 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { PDFiumLibrary, type PDFiumDocument } from "@hyzyla/pdfium";
 import { loadEngine, type Lang, type LoadedEngine } from "./engine.js";
-import { recognisePage, type PageResult, type Tess } from "./ocr.js";
+import { pictureOfPage, recognisePage, type PagePicture, type PageResult, type Tess } from "./ocr.js";
 import { addTextLayers, type OcrPageLayer } from "./pdf.js";
 
 /** This module's own URL: the worker's entry (the bundle, or this file under tsx). */
@@ -25,7 +25,7 @@ export interface WorkerInit {
   pdf: Uint8Array;
 }
 
-export type WorkerRequest = { id: number; cmd: "open" } | { id: number; cmd: "page"; n: number; force: boolean } | { id: number; cmd: "layers"; layers: OcrPageLayer[]; total: number };
+export type WorkerRequest = { id: number; cmd: "open" } | { id: number; cmd: "page"; n: number; force: boolean } | { id: number; cmd: "picture"; n: number; maxBytes: number } | { id: number; cmd: "layers"; layers: OcrPageLayer[]; total: number };
 export type WorkerReply = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string };
 
 /**
@@ -54,6 +54,10 @@ async function serve(init: WorkerInit): Promise<void> {
     if (req.cmd === "page") {
       if (!engine || !doc) throw new Error("The OCR worker was not opened.");
       return (await recognisePage(doc, req.n, engine, init.langs, tess, { force: req.force })) satisfies PageResult;
+    }
+    if (req.cmd === "picture") {
+      if (!engine || !doc) throw new Error("The OCR worker was not opened.");
+      return (await pictureOfPage(doc, req.n, engine, init.langs, tess, req.maxBytes)) satisfies PagePicture;
     }
     // layers: pdf-lib works on the PDF's bytes, so it needs no engine; one that is loaded is released first.
     tess.current?.api.End();

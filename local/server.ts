@@ -13,7 +13,7 @@ import { jsonQueryTool } from "../src/tools/json-query.js";
 import { htmlToMarkdownTool } from "../src/tools/html-to-markdown.js";
 import { htmlTableExtractTool } from "../src/tools/html-table-extract.js";
 import { docTools } from "../src/tools/doc-tools.js";
-import { pdfOcrTool, runPdfOcr } from "./ocr/tool.js";
+import { pdfOcrTool, runPagePictures, runPdfOcr, type OcrCallDeps } from "./ocr/tool.js";
 import { annotationsFor, titleFor } from "../src/tools/annotations.js";
 import { PATH_SCHEMA_PROPERTY, PATH_TOOLS, type InputEnv } from "../src/tools/input.js";
 import { RootsGuard, makeReader, type AnnouncedRoot } from "./reader.js";
@@ -221,15 +221,15 @@ export function createServer(opts: ServerOptions) {
       // No roots (none given, none announced, or all refused): every tool fails clearly.
       await guard.roots();
       if (name === pdfOcrTool.name) {
-        return text(
-          await runPdfOcr({ ...rest, ...(output_path !== undefined ? { output_path } : {}), ...(overwrite !== undefined ? { overwrite } : {}) }, {
-            reader,
-            checkPdf: (target, ow) => checkOutput(guard, opts.outDir, target, ow, quota, [".pdf"]),
-            writePdf: (target, data, ow) => writeOutput(guard, opts.outDir, target, data, ow, quota, [".pdf"]),
-            signal,
-            receivedAt,
-          }),
-        );
+        const deps: OcrCallDeps = {
+          reader,
+          checkPdf: (target, ow) => checkOutput(guard, opts.outDir, target, ow, quota, [".pdf"]),
+          writePdf: (target, data, ow) => writeOutput(guard, opts.outDir, target, data, ow, quota, [".pdf"]),
+          signal,
+          receivedAt,
+        };
+        if (args.page_images === true) return { content: await runPagePictures(args, deps) };
+        return text(await runPdfOcr({ ...rest, ...(output_path !== undefined ? { output_path } : {}), ...(overwrite !== undefined ? { overwrite } : {}) }, deps));
       }
       const result = tool.runWithEnv ? await tool.runWithEnv(rest, env) : await tool.run(rest);
       if (typeof output_path === "string" && output_path) {

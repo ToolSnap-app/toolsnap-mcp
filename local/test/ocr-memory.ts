@@ -8,7 +8,8 @@
 //   2. a PDF of about 45 MB (one scanned page, the rest large images) with
 //      output_path: pdf-lib loads and saves all of it, close to the 50 MB cap;
 //   3. a small PDF made to inflate to 24 GB in pdf-lib (second review, N2):
-//      the text comes back, the copy is refused, and the memory stays put.
+//      the text comes back, the copy is refused, and the memory stays put;
+//   4. pictures of three pages of noise, the ones that compress worst.
 // Each case runs in its own child so the peaks do not add up.
 import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
@@ -18,36 +19,37 @@ import { PDFiumLibrary } from "@hyzyla/pdfium";
 import { pathToFileURL } from "node:url";
 import { BUNDLE, check, done, tmpDir } from "./_support.js";
 import { engineDir, engineStatus } from "../ocr/engine.js";
-import { runPdfOcr } from "../ocr/tool.js";
+import { runPagePictures, runPdfOcr, type OcrCallDeps } from "../ocr/tool.js";
 import { addInflationBomb, noisePng, png } from "./_ocr-fixtures.js";
 
 /** Peak resident memory a case may reach, in MB. */
 const LIMIT_MB = 1_200;
 
 const [mode, file, outDir, pages] = process.argv.slice(2);
-if (mode === "case") {
+if (mode === "case" || mode === "pictures") {
   // Child: one pdf_ocr call, then print the peak.
-  const result = JSON.parse(
-    await runPdfOcr(
-      { path: file, output_path: "copy.pdf", pages, include_text: false },
-      {
-        // The worker runs from the built bundle, as in the package (and tsx's hooks do not reach workers on Node 20).
-        workerUrl: pathToFileURL(BUNDLE).href,
-        reader: {
-          // As the companion's reader: refuses past maxBytes.
-          read: async (p, { maxBytes }) => {
-            const b = await readFile(p);
-            if (b.byteLength > maxBytes) throw new Error(`${p} is too large (${b.byteLength} bytes, limit ${maxBytes}).`);
-            return new Uint8Array(b);
-          },
-        },
-        writePdf: async (target, data) => {
-          await writeFile(path.join(outDir, target), data);
-          return JSON.stringify({ path: target, bytes: data.byteLength });
-        },
+  const deps: OcrCallDeps = {
+    // The worker runs from the built bundle, as in the package (and tsx's hooks do not reach workers on Node 20).
+    workerUrl: pathToFileURL(BUNDLE).href,
+    reader: {
+      // As the companion's reader: refuses past maxBytes.
+      read: async (p, { maxBytes }) => {
+        const b = await readFile(p);
+        if (b.byteLength > maxBytes) throw new Error(`${p} is too large (${b.byteLength} bytes, limit ${maxBytes}).`);
+        return new Uint8Array(b);
       },
-    ),
-  );
+    },
+    writePdf: async (target, data) => {
+      await writeFile(path.join(outDir, target), data);
+      return JSON.stringify({ path: target, bytes: data.byteLength });
+    },
+  };
+  if (mode === "pictures") {
+    const content = await runPagePictures({ path: file, pages }, deps);
+    console.log(JSON.stringify({ pictures: content.filter((x) => x.type === "image").length, chars: JSON.stringify(content).length, peak_mb: Math.round(process.resourceUsage().maxRSS / 1024) }));
+    process.exit(0);
+  }
+  const result = JSON.parse(await runPdfOcr({ path: file, output_path: "copy.pdf", pages, include_text: false }, deps));
   console.log(JSON.stringify({ summary: result.summary, copy: result.searchable_pdf?.bytes ?? null, copy_error: result.searchable_pdf_error ?? null, peak_mb: Math.round(process.resourceUsage().maxRSS / 1024) }));
   process.exit(0);
 }
@@ -87,11 +89,12 @@ const cases = [
   { name: "about 45 MB PDF, output_path", file: await makePdf("big.pdf", 1, 8), pages: "1" },
   { name: "a PDF that inflates to 24 GB, output_path", file: await makePdf("bomb.pdf", 1, 0, true), pages: "1", refused: /256 MB once inflated/ },
 ];
+const child = (kind: "case" | "pictures", file: string, pages: string) => spawnSync(process.execPath, [...process.execArgv, new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), kind, file, root, pages], { encoding: "utf8", env: process.env });
 for (const c of cases) {
   const bytes = (await readFile(c.file)).byteLength;
   check(bytes <= 50_000_000, `${c.name}: the fixture is within the output_path cap (${(bytes / 1e6).toFixed(1)} MB)`);
-  const child = spawnSync(process.execPath, [...process.execArgv, new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), "case", c.file, root, c.pages], { encoding: "utf8", env: process.env });
-  const line = child.stdout.trim().split("\n").pop() ?? "";
+  const run = child("case", c.file, c.pages);
+  const line = run.stdout.trim().split("\n").pop() ?? "";
   let out: { summary?: Record<string, number>; copy?: number | null; copy_error?: string | null; peak_mb?: number } = {};
   try {
     out = JSON.parse(line);
@@ -99,9 +102,16 @@ for (const c of cases) {
     /* reported below */
   }
   console.log(`${c.name} (${(bytes / 1e6).toFixed(1)} MB): peak ${out.peak_mb} MB; ${JSON.stringify(out.summary)}; copy ${out.copy ?? out.copy_error}`);
-  check(child.status === 0 && typeof out.peak_mb === "number", `${c.name}: the call completes (${child.stderr.trim().split("\n").slice(-2).join(" | ")})`);
+  check(run.status === 0 && typeof out.peak_mb === "number", `${c.name}: the call completes (${run.stderr.trim().split("\n").slice(-2).join(" | ")})`);
   check((out.peak_mb ?? Infinity) < LIMIT_MB, `${c.name}: peak ${out.peak_mb} MB is under ${LIMIT_MB} MB`);
   if (c.refused) check(!out.copy && c.refused.test(out.copy_error ?? "") && out.summary?.ocr === 1, `${c.name}: the page is read and the copy refused (${out.copy_error})`);
   else check(!!out.copy, `${c.name}: the searchable copy is written`);
+}
+{
+  const run = child("pictures", await makePdf("noise.pdf", 0, 3), "1-3");
+  const out = JSON.parse(run.stdout.trim().split("\n").pop() || "{}") as { pictures?: number; chars?: number; peak_mb?: number };
+  console.log(`pictures of three pages of noise: peak ${out.peak_mb} MB; ${out.pictures} pictures, ${out.chars} characters`);
+  check(run.status === 0 && (out.pictures ?? 0) >= 4 && (out.chars ?? Infinity) < 1_048_576, `pictures: the answer has at least one page and stays under 1 MiB (${run.stderr.trim().split("\n").slice(-2).join(" | ")})`);
+  check((out.peak_mb ?? Infinity) < LIMIT_MB, `pictures: peak ${out.peak_mb} MB is under ${LIMIT_MB} MB`);
 }
 done();

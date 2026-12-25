@@ -684,7 +684,8 @@ async function extractLegacyText(
   return allTexts;
 }
 
-const NO_TEXT = "(No readable text found. The PDF may be scanned/image-based, AES-encrypted, or use unsupported encoding.)";
+export const NO_TEXT = "(No readable text found. The PDF may be scanned/image-based, AES-encrypted, or use unsupported encoding.)";
+export const NO_PAGE_TEXT = "(no text on this page)";
 
 function joinTexts(texts: string[]): string {
   return texts.filter((t) => t.trim()).map((t) => t.trim()).join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -1148,7 +1149,7 @@ export async function extractPDFText(
       throw new Error(`Page ${bad} is out of range: the document has ${total} page${total === 1 ? "" : "s"}.`);
     }
     const texts = await extractPageTexts(doc, pageDicts, pages.map((n) => n - 1), meter);
-    return texts.map((t, i) => `[Page ${pages[i]}]\n${t.trim() || "(no text on this page)"}`).join("\n\n");
+    return texts.map((t, i) => `[Page ${pages[i]}]\n${t.trim() || NO_PAGE_TEXT}`).join("\n\n");
   }
 
   if (doc && pageDicts) {

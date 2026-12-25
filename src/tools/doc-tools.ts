@@ -5,9 +5,9 @@
 // list. They live here so the server can adopt them later.
 
 import type { McpTool } from "../mcp/types.js";
-import { extractPDFPages, parsePageSpec } from "./pdf-text-extract.js";
+import { extractPDFPages, NO_PAGE_TEXT, NO_TEXT, parsePageSpec } from "./pdf-text-extract.js";
 import { StreamingCSVParser } from "./csv-query.js";
-import { limitsOf, localPathError, type InputEnv, type InputLimits, type LocalReader, type RegexRunner } from "./input.js";
+import { limitsOf, localPathError, scanHint, type InputEnv, type InputLimits, type LocalReader, type RegexRunner } from "./input.js";
 
 type Kind = "pdf" | "csv" | "json" | "html" | "text";
 
@@ -84,6 +84,11 @@ async function loadDoc(reader: LocalReader, path: string, limits: InputLimits): 
   }
   const raw = dec(bytes);
   return { path, kind, bytes: bytes.byteLength, pages: [kind === "html" ? htmlToText(raw) : raw], paged: false };
+}
+
+/** A PDF with no text at all, or none on half of its pages: a scan, most likely. */
+function noText(doc: LoadedDoc): boolean {
+  return doc.paged ? doc.pages.filter((p) => !p).length * 2 >= doc.pages.length : doc.kind === "pdf" && doc.pages[0] === NO_TEXT;
 }
 
 // ---------------------------------------------------------------------------
@@ -253,7 +258,7 @@ export const docOutlineTool: McpTool = {
       lines: doc.pages.reduce((n, p) => n + p.split("\n").length, 0),
       headings: shown.map((h) => ({ title: clip(h.title, 60), ...(doc.paged ? { page: h.page } : { line: h.line }) })),
       ...(heads.length > shown.length ? { headings_total: heads.length } : {}),
-      ...(doc.paged && chars < 40 * doc.pages.length ? { note: "Little or no text layer: this PDF may be scanned (no OCR)." } : {}),
+      ...(noText(doc) || (doc.paged && chars < 40 * doc.pages.length) ? { note: scanHint(env) ? `Little or no text layer. ${scanHint(env)}` : "Little or no text layer: this PDF may be scanned (no OCR)." } : {}),
     });
   },
 };
@@ -755,12 +760,14 @@ export const docReadTool: McpTool = {
     let text: string;
     let start = 0;
     let label: string | undefined;
+    let hint = noText(doc) ? scanHint(env) : "";
     if (hasPages) {
-      if (!doc.paged) throw new Error("`pages` only applies to PDFs with a readable page structure. Use `offset` and `length`.");
+      if (!doc.paged) throw new Error(hint ? `This PDF has no text to read. ${hint}` : "`pages` only applies to PDFs with a readable page structure. Use `offset` and `length`.");
       const wanted = parsePageSpec(String(args.pages));
       const bad = wanted.find((n) => n > doc.pages.length);
       if (bad !== undefined) throw new Error(`Page ${bad} is out of range: the document has ${doc.pages.length} page${doc.pages.length === 1 ? "" : "s"}.`);
-      text = wanted.map((n) => `[Page ${n}]\n${doc.pages[n - 1] || "(no text on this page)"}`).join("\n\n");
+      text = wanted.map((n) => `[Page ${n}]\n${doc.pages[n - 1] || NO_PAGE_TEXT}`).join("\n\n");
+      hint ||= wanted.some((n) => !doc.pages[n - 1]) ? scanHint(env) : "";
     } else if (hasSection) {
       const needle = fold(String(args.section).trim());
       const heads = headingsOf(doc);
@@ -781,10 +788,10 @@ export const docReadTool: McpTool = {
       const full = doc.paged ? doc.pages.map((p, i) => `[Page ${i + 1}]\n${p}`).join("\n\n") : doc.pages[0];
       start = Math.max(0, Math.floor(Number(args.offset ?? 0)) || 0);
       const slice = full.slice(start, start + length);
-      return JSON.stringify({ path, offset: start, length: slice.length, total_chars: full.length, next_offset: start + slice.length < full.length ? start + slice.length : null, text: slice });
+      return JSON.stringify({ path, offset: start, length: slice.length, total_chars: full.length, next_offset: start + slice.length < full.length ? start + slice.length : null, ...(hint ? { note: hint } : {}), text: slice });
     }
     const truncated = text.length > length;
-    return JSON.stringify({ path, ...(label ? { section: label } : {}), chars: Math.min(text.length, length), truncated, text: text.slice(0, length) });
+    return JSON.stringify({ path, ...(label ? { section: label } : {}), chars: Math.min(text.length, length), truncated, ...(hint ? { note: hint } : {}), text: text.slice(0, length) });
   },
 };
 

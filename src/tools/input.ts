@@ -73,6 +73,14 @@ export interface InputEnv {
   /** doc_search regex mode: runs a pattern against texts off the main thread, with a time limit. */
   regexRunner?: () => RegexRunner;
   limits?: Partial<InputLimits>;
+  /** The tool of this host that reads a scanned PDF given its `path`. Only the companion has one: the Worker's messages never name it. */
+  ocrTool?: string;
+}
+
+/** What to do with a local PDF that has no text; "" where no tool can read it. */
+export function scanHint(env: unknown): string {
+  const tool = (env as InputEnv | undefined)?.ocrTool;
+  return tool ? `If it is a scan, ${tool} reads it on this machine: call it with the same path.` : "";
 }
 
 /**

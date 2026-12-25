@@ -26,6 +26,7 @@ await writeFile(path.join(dir, "sub", "notes.txt"), "Meeting notes\nThe quarterl
 await writeFile(path.join(dir, "data.csv"), "id,name,price,when\n1,a,4.5,2026-01-02\n2,b,7,2026-02-03\n3,c,,2026-03-04\n");
 await writeFile(path.join(dir, "data.json"), JSON.stringify({ users: [{ id: 1, name: "x", tags: ["a"] }], meta: { count: 1 } }));
 await copyFile(path.join(repo, "test/fixtures/pdf/custom-encoding.pdf"), path.join(dir, "doc.pdf"));
+await copyFile(path.join(repo, "test/fixtures/pdf/no-text.pdf"), path.join(dir, "scan.pdf"));
 await writeFile(path.join(dir, ".hidden.txt"), "vacation secret");
 
 const c = startClient(["--offline", "--root", dir]);
@@ -80,5 +81,23 @@ check(r.isError && /outside the allowed folders/.test(r.text), "doc_search on a 
 const list = await c.call("tools/list");
 const csv = list.result.tools.find((t: { name: string }) => t.name === "csv_query");
 check(csv.inputSchema.properties.path && csv.inputSchema.properties.output_path && csv.inputSchema.properties.overwrite, "tools/list advertises path and output_path");
+// A PDF with no text says which tool reads it (here there is one: pdf_ocr), and a PDF with text does not.
+{
+  const says = (t: string) => /pdf_ocr reads it on this machine/.test(t);
+  const scan = path.join(dir, "scan.pdf"), full = path.join(dir, "doc.pdf");
+  const whole = await c.tool("pdf_text_extract", { path: scan });
+  check(!whole.isError && whole.text.startsWith("(No readable text found.") && says(whole.text), `pdf_text_extract of a scan suggests pdf_ocr: ${whole.text}`);
+  const one = await c.tool("pdf_text_extract", { path: scan, pages: "1" });
+  check(!one.isError && /no text on this page/.test(one.text) && says(one.text), "and page by page too");
+  const read = await j("doc_read", { path: scan });
+  check(says(read.json.note ?? "") && read.json.text.startsWith("(No readable text found."), `so does doc_read: ${read.json?.note}`);
+  const paged = await c.tool("doc_read", { path: scan, pages: "1" });
+  check(paged.isError && says(paged.text), `doc_read asked for a page of it as well: ${paged.text}`);
+  const outline = await j("doc_outline", { path: scan });
+  check(says(outline.json.note ?? ""), "and doc_outline");
+  const texts = await Promise.all([c.tool("pdf_text_extract", { path: full }), c.tool("pdf_text_extract", { path: full, pages: "1" }), c.tool("doc_read", { path: full }), c.tool("doc_read", { path: full, pages: "1" })]);
+  check(texts.every((t) => !t.isError && !/pdf_ocr/.test(t.text)), "a PDF with text gets no such line");
+}
+
 await c.close();
 done();

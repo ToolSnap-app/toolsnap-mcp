@@ -22,7 +22,7 @@
  *    vetoes a row before it ever gets a chance to publish
  */
 import { execSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fillPromptPlaceholders, type ReplyConfig } from "../src/x-agent/discovery.ts";
@@ -83,7 +83,11 @@ function applyMigrationLocally() {
 function runD1SqlLocally(sql: string) {
   const file = join(tmpdir(), `x-agent-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.sql`);
   writeFileSync(file, sql, "utf8");
-  execSync(`npx wrangler d1 execute toolsnap-prepaid --local --file=${file}`, { stdio: "pipe" });
+  try {
+    execSync(`npx wrangler d1 execute toolsnap-prepaid --local --file=${file}`, { stdio: "pipe" });
+  } finally {
+    rmSync(file, { force: true });
+  }
 }
 
 /** Fase 22.4 — load a synthetic reply-guy prompt+config fixture (NOT the real vault nota 14 strategy) so the gate/queue mechanics can be exercised locally. Window/calendar wide open and budget/cap generous so gate checks never flake on wall-clock time; ttlS kept configurable per test via a second call when testing expiry. */

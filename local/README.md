@@ -304,6 +304,10 @@ npm run build:local   # local/dist/toolsnap.mjs (no runtime dependencies) and lo
 npm run test:local    # builds, then runs local/test/*.ts (online tests use a simulated server)
 ```
 
+The tests delete their temporary folders (`toolsnap-local-*`) when they end,
+also if they fail or are interrupted. `TOOLSNAP_TEST_KEEP_TMP=1` keeps them,
+to look at them while debugging, and prints where they are.
+
 `npm run build:local` also writes `dist/THIRD_PARTY_LICENSES.txt` with the
 licences of the packages bundled inside (`local/licenses.mjs`).
 `npm run build:local:release` (and `prepublishOnly`) also runs

@@ -8,7 +8,7 @@
  *
  * Run: npx tsx test/site-data-hidden-tools.ts
  */
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { aiProviders, buildSiteData, envValue, workerVar } from "../site/scripts/site-data.mjs";
@@ -72,6 +72,7 @@ console.log("The build follows the Worker's switch in wrangler.jsonc");
   writeFileSync(file, `{ "vars": { "AI_TOOLS_ENABLED": "" } }`);
   assert(workerVar(file, "AI_TOOLS_ENABLED") === undefined, "an empty var counts as absent");
   assert(envValue("") === undefined && envValue(undefined) === undefined && envValue("true") === "true", "an empty environment value never overrides wrangler.jsonc");
+  rmSync(dir, { recursive: true, force: true });
   const repo = join(import.meta.dirname, "..", "wrangler.jsonc");
   const real = workerVar(repo, "AI_TOOLS_ENABLED");
   assert(real === undefined || real === "true" || real === "false", `the repo's wrangler.jsonc parses and its switch is readable (${real}, judge ${workerVar(repo, "AI_FIND_JUDGE")})`);

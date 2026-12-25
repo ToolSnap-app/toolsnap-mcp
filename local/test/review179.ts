@@ -4,7 +4,7 @@ import { mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { recoverTypedDataAddress } from "viem";
-import { check, done, here, initialized, onlineEnv, startClient, tmpDir } from "./_support.js";
+import { check, done, here, initialized, onlineEnv, startClient, tmpDir, track } from "./_support.js";
 import { basics, rpcResult, startFake, startRemote } from "./_remote.js";
 import { depositVia, parsePriceList, Payer, usdcToMicro } from "../payments.js";
 import { spawn } from "node:child_process";
@@ -476,7 +476,7 @@ const thirty = (s: ReturnType<typeof inProcess>, name: string, parallel: boolean
   await writeFile(big, line.repeat(Math.ceil(45_000_000 / line.length)));
   const peakOf = (n: number) =>
     new Promise<number>((resolve) => {
-      const p = spawn(process.execPath, ["--import", "tsx", path.join(here, "docmem-child.ts"), String(n), dir, big]);
+      const p = track(spawn(process.execPath, ["--import", "tsx", path.join(here, "docmem-child.ts"), String(n), dir, big]));
       let out = "";
       p.stdout.on("data", (d) => (out += d));
       p.on("exit", () => resolve(Number(out.trim())));

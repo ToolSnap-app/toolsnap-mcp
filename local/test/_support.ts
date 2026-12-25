@@ -1,7 +1,7 @@
 // Shared helpers for the companion's tests: a line-based MCP client over a
 // child process, a tiny assert, and temp folders.
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtemp, realpath } from "node:fs/promises";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createInterface } from "node:readline";
 import os from "node:os";
 import path from "node:path";
@@ -26,8 +26,46 @@ export function done(): void {
   process.exit(0);
 }
 
+const dirs: string[] = [];
+const children = new Set<ChildProcess>();
+
+/** A child process that uses the temp folders: if it is still alive when the test ends, it is killed before they are deleted. */
+export function track<T extends ChildProcess>(child: T): T {
+  children.add(child);
+  child.once("exit", () => children.delete(child));
+  return child;
+}
+
+/** Synchronous: done() ends with process.exit, and nothing asynchronous runs after it. */
+function cleanUp(): void {
+  if (process.env.TOOLSNAP_TEST_KEEP_TMP === "1") {
+    for (const dir of dirs) console.error(`kept: ${dir}`);
+    return;
+  }
+  for (const child of children) child.kill("SIGKILL");
+  for (const dir of dirs) {
+    try {
+      // The retries are for a child that is still dying (and for Windows, which locks open files).
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    } catch (e) {
+      console.error(`could not delete ${dir}: ${(e as Error).message}`);
+    }
+  }
+}
+
+/**
+ * A new temp folder, deleted when the process ends: tests passed, failed,
+ * threw or were interrupted (Ctrl+C). TOOLSNAP_TEST_KEEP_TMP=1 keeps them all.
+ */
 export async function tmpDir(): Promise<string> {
-  return realpath(await mkdtemp(path.join(os.tmpdir(), "toolsnap-local-")));
+  if (!dirs.length) {
+    process.once("exit", cleanUp);
+    // Without a listener a signal ends the process with no "exit" event. It stays on: a second Ctrl+C must not cut the cleaning short.
+    for (const [signal, n] of [["SIGHUP", 1], ["SIGINT", 2], ["SIGTERM", 15]] as const) process.on(signal, () => process.exit(128 + n));
+  }
+  const dir = mkdtempSync(path.join(os.tmpdir(), "toolsnap-local-"));
+  dirs.push(dir);
+  return realpathSync(dir);
 }
 
 export interface Client {
@@ -45,7 +83,7 @@ export function startClient(
   args: string[],
   opts: { nodeArgs?: string[]; cwd?: string; roots?: string[]; rootUris?: string[]; noRootsReply?: boolean; script?: string; env?: NodeJS.ProcessEnv } = {},
 ): Client {
-  const child = spawn(process.execPath, [...(opts.nodeArgs ?? []), opts.script ?? BUNDLE, ...args], { cwd: opts.cwd ?? repo, stdio: ["pipe", "pipe", "pipe"], ...(opts.env ? { env: opts.env } : {}) });
+  const child = track(spawn(process.execPath, [...(opts.nodeArgs ?? []), opts.script ?? BUNDLE, ...args], { cwd: opts.cwd ?? repo, stdio: ["pipe", "pipe", "pipe"], ...(opts.env ? { env: opts.env } : {}) }));
   const stderr: string[] = [];
   child.stderr.on("data", (d) => stderr.push(String(d)));
   const waiting = new Map<number, (m: any) => void>();

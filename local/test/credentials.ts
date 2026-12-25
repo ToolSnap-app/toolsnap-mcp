@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { check, done, here, initialized, onlineEnv, startClient, tmpDir } from "./_support.js";
+import { check, done, here, initialized, onlineEnv, startClient, tmpDir, track } from "./_support.js";
 import { startRemote } from "./_remote.js";
 
 const remote = await startRemote();
@@ -60,7 +60,7 @@ const home0 = await tmpDir();
 {
   // Asynchronous: this process serves the fake remote, so it must not block.
   const child = await new Promise<{ stdout: string; stderr: string }>((resolve) => {
-    const p = spawn(process.execPath, [...spy, "--import", "tsx", path.join(here, "wallet-child.ts"), remote.url, dir], { env: { ...onlineEnv(home0), TEST_WALLET_KEY: walletKey } });
+    const p = track(spawn(process.execPath, [...spy, "--import", "tsx", path.join(here, "wallet-child.ts"), remote.url, dir], { env: { ...onlineEnv(home0), TEST_WALLET_KEY: walletKey } }));
     let stdout = "";
     let stderr = "";
     p.stdout.on("data", (d) => (stdout += d));

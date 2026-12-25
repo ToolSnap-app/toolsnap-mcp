@@ -3,6 +3,7 @@ import type { Env } from "../index.js";
 import { FAMILIES, NOTES } from "./catalog.js";
 import { annotationsFor } from "./annotations.js";
 import { requiresPayment, getToolPrice } from "../x402/middleware.js";
+import { SKILL_VERSION } from "../skill-version.js";
 import { isHiddenTool, AI_TOOL_NAMES, aiJudge, resolveAiText } from "../ai/config.js";
 
 const HANDLED_AT_SERVER =
@@ -37,6 +38,7 @@ function buildFamiliesLayer(env: Env, allTools: McpTool[]): string {
     {
       families,
       total_tools: allTools.length,
+      latest_skill_version: SKILL_VERSION,
       how_to_run:
         "Tools listed here but not in your tools/list: call them via use_tool(name, args), or directly by name if your client allows it; if your client can refresh the tool list, refresh after this call. Call tool_catalog(family='<id>') for the full tool list + schemas of a family, or tool_catalog(tool='<name>') for a single tool's detail.",
     },

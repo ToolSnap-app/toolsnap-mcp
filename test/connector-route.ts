@@ -20,7 +20,7 @@ import { generatePrivateKey } from "viem/accounts";
 import { hashKey } from "../src/fiat/keys.js";
 import { getToolPrice } from "../src/x402/middleware.js";
 import { listTools, tools } from "../src/tools/index.js";
-import { ADD_CREDIT_URL, CONNECTOR_TOOLS, DAILY_CAP_MICRO, connectorErrorText, listConnectorTools, usd } from "../src/mcp/connector.js";
+import { ADD_CREDIT_URL, CONNECTOR_TOOLS, DAILY_CAP_MICRO, DAILY_CALLS_MAX, connectorErrorText, dayPrefix, listConnectorTools, usd } from "../src/mcp/connector.js";
 import { httpUrlArgError } from "../src/tools/safe-fetch.js";
 import type { Env } from "../src/index.js";
 import { makeSqliteD1 } from "./_support/sqlite-d1.js";
@@ -52,6 +52,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (renderFails) return new Response("boom", { status: 500 });
     return new Response(JSON.stringify({ success: true, result: PAGE }), { headers: { "content-type": "application/json" } });
   }
+  if (req.url === "https://example.com/429") return new Response("slow down", { status: 429, statusText: "Too Many Requests" });
+  if (req.url === "https://example.com/lost") throw new Error("Network connection lost.");
   throw new Error(`unmocked fetch ${req.url}`);
 }) as typeof fetch;
 
@@ -81,6 +83,7 @@ const events = () => d1.sqlite.prepare("SELECT tool_name, payment_type, payer, s
 
 let kvPuts = 0;
 let rateOk = true;
+let accountRateOk = true;
 const rateKeys: string[] = [];
 const env = {
   PREPAID_DB: d1.db,
@@ -93,6 +96,7 @@ const env = {
   ABUSE_RL: { limit: async () => ({ success: true }) },
   FREE_FETCH_RL: { limit: async () => ({ success: true }) },
   CONNECTOR_RL: { limit: async ({ key }: { key: string }) => (rateKeys.push(key), { success: rateOk }) },
+  CONNECTOR_ACCOUNT_RL: { limit: async () => ({ success: accountRateOk }) },
   X402_NETWORK: "base",
   X402_PRICE_USDC: "0.02",
   X402_PREPAID_PRICE_USDC: "0.01",
@@ -246,6 +250,12 @@ await reset();
     const e = await call(tool, args);
     assert(e.body.result?.isError === true && !BANNED.test(text(e)) && !/`headers`/.test(text(e)), `${tool}: its error suggests nothing missing here`, text(e));
   }
+  for (const path of ["429", "lost"]) {
+    const e = await call("fetch_extract", { url: `https://example.com/${path}` });
+    assert(e.body.result?.isError === true && !/database|quota/i.test(JSON.stringify(e.body)), `a site's own failure (${path}) is not reported as ours`, e.body);
+  }
+  await drain();
+  assert(events().filter((e) => e.payment_type === "tool_error").length === 5, "and it is logged");
   const pathError = connectorErrorText("x", httpUrlArgError("~/a.pdf").message);
   assert(!BANNED.test(pathError) && /Pass a public URL\.$/.test(pathError), "local path text", pathError);
   assert(!/KEY|TOKEN/.test(connectorErrorText("doc_ask", "doc_ask is not configured on this server yet (missing ANTHROPIC_API_KEY); not charged.")), "a missing key is not named");
@@ -308,6 +318,25 @@ await reset();
   assert(events().some((e) => e.payment_type === "oauth_insufficient" && e.payer === "oauth:t1"), "logged as such");
 }
 
+console.log("\nbad arguments of the AI tools");
+await reset();
+{
+  const F = (type: string, key = "total") => ({ ...URL_ARG, schema: { [key]: type } });
+  for (const [tool, args] of [
+    ["doc_ask", { ...URL_ARG, question: "q".repeat(301) }],
+    ["doc_ask", { ...URL_ARG, question: 7 }],
+    ["doc_ask", { ...URL_ARG, question: "q", max_words: 5000 }],
+    ["doc_extract", F("money")],
+    ["doc_extract", F("string", "invoice number")],
+  ] as const) {
+    const r = await call(tool, args as Record<string, unknown>, auth(TOKEN));
+    assert(r.status === 200 && r.body.result?.isError === true && /not charged/i.test(text(r)) && !BANNED.test(text(r)), `${tool} answers with the reason`, text(r));
+  }
+  await drain();
+  assert(ledger().length === 0 && balance() === 5_000_000 && outbound.length === 0, "nothing charged nor run");
+  assert(events().filter((e) => e.payment_type === "tool_error" && e.detail?.startsWith("pricing_error")).length === 5, "and it is logged", events());
+}
+
 console.log("\ndaily cap");
 {
   const seed = (micro: number, nonce: string, at = now) =>
@@ -316,18 +345,35 @@ console.log("\ndaily cap");
 
   await reset();
   seed(cap, "other-door");
-  seed(cap, "connector:yesterday", now - 86_400);
-  assert(!(await call("fetch_rendered", URL_ARG, auth(TOKEN))).body.result.isError, "other doors and other days do not count");
+  seed(cap, `${dayPrefix(ACCT, Date.now() - 86_400_000)}x`, now - 86_400);
+  seed(cap, `${dayPrefix("acct:acc2")}x`);
+  assert(!(await call("fetch_rendered", URL_ARG, auth(TOKEN))).body.result.isError, "other doors, days and accounts do not count");
 
   await reset();
-  seed(cap - 25_000, "connector:seed");
+  seed(cap - 25_000, `${dayPrefix(ACCT)}0`);
   assert(!(await call("fetch_rendered", URL_ARG, auth(TOKEN))).body.result.isError, "exactly up to the cap runs");
   const over = await call("fetch_rendered", URL_ARG, auth(TOKEN));
   assert(over.body.result.isError && /limit of \$2\.00/.test(text(over)) && balance() === 4_975_000, "over the cap is refused and not charged", text(over));
   assert(!(await call("fetch_extract", URL_ARG, auth(TOKEN))).body.result.isError, "free tools go on");
 
+  // A refund written after midnight counts on the day of its debit.
   await reset();
-  seed(cap - 75_000, "connector:seed"); // room for three
+  d1.sqlite.prepare("INSERT INTO ledger (address, kind, amount_micro, balance_after, tool, nonce, created_at) VALUES (?, 'debit', 25000, 0, 'fetch_rendered:refund', ?, ?)").run(ACCT, `${dayPrefix(ACCT, Date.now() - 86_400_000)}x`, now);
+  assert(JSON.parse(text(await call("account_balance", {}, auth(TOKEN)))).spent_today_usd === "0.00", "a late refund does not raise today's limit");
+
+  await reset();
+  for (let i = 0; i < DAILY_CALLS_MAX; i++) for (const sign of [1, -1]) seed(sign * 25_000, `${dayPrefix(ACCT)}${i}`);
+  const loop = await call("fetch_rendered", URL_ARG, auth(TOKEN));
+  assert(loop.body.result.isError && /limit of 150 paid calls/.test(text(loop)) && balance() === 5_000_000 && outbound.length === 0, "a loop of failing calls is stopped", text(loop));
+  accountRateOk = false;
+  assert(/Too many account calls/.test(text(await call("account_balance", {}, auth(TOKEN)))), "account calls have their own rate");
+  assert(!(await call("fetch_extract", URL_ARG, auth(TOKEN))).body.result.isError, "free tools are outside it");
+  accountRateOk = true;
+  const plan = JSON.stringify(d1.sqlite.prepare("EXPLAIN QUERY PLAN SELECT SUM(-amount_micro) FROM ledger WHERE nonce >= ? AND nonce < ? AND kind = 'debit' AND id <= (SELECT id FROM ledger WHERE nonce = ? AND amount_micro < 0)").all("a", "b", "c"));
+  assert((plan.match(/idx_ledger_nonce/g) ?? []).length === 2 && !/SCAN/.test(plan), "the daily sum goes by index", plan);
+
+  await reset();
+  seed(cap - 75_000, `${dayPrefix(ACCT)}0`); // room for three
   outbound = [];
   // All ten read the cap before any of them is charged: the worst order.
   let waiting = 0;

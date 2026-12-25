@@ -46,8 +46,13 @@ export const ADD_CREDIT_URL = "https://portal.toolsnap.app/billing";
 /** Most an account can spend through this door in one UTC day: $2. */
 export const DAILY_CAP_MICRO = 2_000_000n;
 /**
- * Marks this door's debits in ledger.nonce (that is how the daily cap counts
- * them) and its sessions in analytics_events.session_id (that is how its use
+ * Most paid calls an account can start through this door in one UTC day,
+ * refunded ones included. The spending cap allows at most 133, so this only
+ * stops a loop of failing calls, which costs nothing and reads D1 every time.
+ */
+export const DAILY_CALLS_MAX = 150;
+/**
+ * Starts the nonce of this door's debits in the ledger (see dayPrefix) and its sessions in analytics_events.session_id (that is how its use
  * is told apart from /mcp).
  */
 export const CONNECTOR_MARK = "connector:";
@@ -297,20 +302,29 @@ function refundNote(outcome: RefundOutcome, price: bigint): string {
 }
 
 /**
- * Spent today through this door, refunds taken off. With `upTo` (the nonce of a
+ * How the nonces of an account's debits through this door start on a UTC day.
+ * A refund carries the nonce of its debit, so it counts on the debit's day even
+ * if it is written later. The daily sum looks debits up by this prefix
+ * (idx_ledger_nonce) and reads no rows of other doors or other days.
+ */
+export const dayPrefix = (address: string, now = Date.now()): string =>
+  `${CONNECTOR_MARK}${address.toLowerCase()}:${new Date(now).toISOString().slice(0, 10)}:`;
+
+/**
+ * Spent through this door on the prefix's day, refunds taken off, and the calls
+ * that were charged, refunded or not. With `upTo` (the nonce of a
  * debit), only what the ledger wrote up to that debit, itself included: of
  * several calls at once, the first ones that fit run and the rest do not.
  */
-async function spentTodayMicro(env: Env, address: string, upTo?: string): Promise<bigint> {
-  const dayStart = Math.floor(Date.now() / 86_400_000) * 86_400;
+async function spentOnDay(env: Env, prefix: string, upTo?: string): Promise<{ micro: bigint; calls: number }> {
   const row = await env.PREPAID_DB.prepare(
-    `SELECT COALESCE(SUM(-amount_micro), 0) AS spent FROM ledger
-     WHERE address = ? AND created_at >= ? AND kind = 'debit' AND substr(nonce, 1, ?) = ?
+    `SELECT COALESCE(SUM(-amount_micro), 0) AS spent, COALESCE(SUM(amount_micro < 0), 0) AS calls FROM ledger
+     WHERE nonce >= ? AND nonce < ? AND kind = 'debit'
      ${upTo ? "AND id <= (SELECT id FROM ledger WHERE nonce = ? AND amount_micro < 0)" : ""}`
   )
-    .bind(address.toLowerCase(), dayStart, CONNECTOR_MARK.length, CONNECTOR_MARK, ...(upTo ? [upTo] : []))
-    .first<{ spent: number }>();
-  return BigInt(row?.spent ?? 0);
+    .bind(prefix, `${prefix}~`, ...(upTo ? [upTo] : [])) // "~" sorts after any UUID
+    .first<{ spent: number; calls: number }>();
+  return { micro: BigInt(row?.spent ?? 0), calls: row?.calls ?? 0 };
 }
 
 const ok = (id: JsonRpcRequest["id"], result: unknown): JsonRpcResponse => ({ jsonrpc: "2.0", id: id ?? null, result });
@@ -332,9 +346,18 @@ async function runPaid(
   const t0 = Date.now();
   const address = accountAddress(account.accountId);
   const payer = `oauth:${account.tokenId}`;
-  const price = getToolPrice(name, env, args);
-  const micro = price.prepaidMicro;
   const elapsed = () => Date.now() - t0;
+  let price: ReturnType<typeof getToolPrice>;
+  try {
+    price = getToolPrice(name, env, args);
+  } catch (err) {
+    // The AI tools check their arguments while pricing: nothing was charged yet.
+    const message = err instanceof Error ? err.message : String(err);
+    log({ toolName: name, paymentType: "tool_error", payer, revenueUsdc: 0, latencyMs: elapsed(), detail: `pricing_error: ${message}` });
+    return toolError(id, connectorErrorText(name, message) + (/not charged/i.test(message) ? "" : " Not charged."));
+  }
+  const micro = price.prepaidMicro;
+  const day = dayPrefix(address);
 
   const overCap = () => {
     log({ toolName: name, paymentType: "oauth_rejected", payer, revenueUsdc: 0, latencyMs: elapsed(), detail: "connector_daily_cap" });
@@ -345,9 +368,14 @@ async function runPaid(
   };
 
   // Asked before, so that a call over the limit writes nothing.
-  if ((await spentTodayMicro(env, address)) + micro > DAILY_CAP_MICRO) return overCap();
+  const today = await spentOnDay(env, day);
+  if (today.micro + micro > DAILY_CAP_MICRO) return overCap();
+  if (today.calls >= DAILY_CALLS_MAX) {
+    log({ toolName: name, paymentType: "oauth_rejected", payer, revenueUsdc: 0, latencyMs: elapsed(), detail: "connector_daily_calls" });
+    return toolError(id, `Not run and not charged: this account has reached the limit of ${DAILY_CALLS_MAX} paid calls per day, failed ones included. The limit resets at ${nextUtcMidnight()}.`);
+  }
 
-  const nonce = `${CONNECTOR_MARK}${crypto.randomUUID()}`;
+  const nonce = `${day}${crypto.randomUUID()}`;
   const debit = await debitOrQueue(env, address, micro, nonce, name);
   if (!debit.ok) {
     const balance = await getBalanceMicro(env.PREPAID_DB, address);
@@ -359,7 +387,7 @@ async function runPaid(
   // And after, with this debit already in the sum: of several calls at once,
   // the ones that do not fit give their money back and never run.
   try {
-    if ((await spentTodayMicro(env, address, nonce)) > DAILY_CAP_MICRO) {
+    if ((await spentOnDay(env, day, nonce)).micro > DAILY_CAP_MICRO) {
       const back = await refund();
       if (back.refunded) return overCap();
       return toolError(id, `Not run: the daily limit was reached.${refundNote(back, micro)}`);
@@ -412,10 +440,10 @@ async function runTool(
     let text: string;
     if (spec.access === "account") {
       const address = accountAddress(account!.accountId);
-      const [balance, spent] = await Promise.all([getBalanceMicro(env.PREPAID_DB, address), spentTodayMicro(env, address)]);
+      const [balance, spent] = await Promise.all([getBalanceMicro(env.PREPAID_DB, address), spentOnDay(env, dayPrefix(address))]);
       text = JSON.stringify({
         balance_usd: usd(balance).slice(1),
-        spent_today_usd: usd(spent).slice(1),
+        spent_today_usd: usd(spent.micro).slice(1),
         daily_limit_usd: usd(DAILY_CAP_MICRO).slice(1),
         daily_limit_resets_at: nextUtcMidnight(),
         add_credit_url: ADD_CREDIT_URL,
@@ -426,7 +454,9 @@ async function runTool(
     log({ toolName: name, paymentType: "free_tool", payer, revenueUsdc: 0, latencyMs: Date.now() - t0 });
     return toolText(id, text);
   } catch (err) {
-    if (isD1Unavailable(err)) throw err;
+    // Only here is it our database. Free tools do not use it, and a site's own
+    // "429 Too Many Requests" or dropped connection reads the same.
+    if (spec.access === "account" && isD1Unavailable(err)) throw err;
     const message = err instanceof Error ? err.message : String(err);
     log({ toolName: name, paymentType: "tool_error", payer, revenueUsdc: 0, latencyMs: Date.now() - t0, detail: message });
     return toolError(id, connectorErrorText(name, message));
@@ -546,6 +576,10 @@ export async function handleConnector(request: Request, env: Env, ctx: Execution
         }
         if (!(await withinRate(env, account ? account.accountId : ip))) {
           return reply(toolError(rpc.id, "Too many calls in the last minute. Wait a few seconds and try again. Nothing was charged."));
+        }
+        // Account tools read the ledger every time, so they have a tighter budget.
+        if (account && spec && spec.access !== "free" && env.CONNECTOR_ACCOUNT_RL && !(await env.CONNECTOR_ACCOUNT_RL.limit({ key: `connector:${account.accountId}` })).success) {
+          return reply(toolError(rpc.id, "Too many account calls in the last minute (10 at most). Wait a minute and try again. Nothing was charged."));
         }
         if (account) ctx.waitUntil(touchOAuthToken(env.PREPAID_DB, account.tokenId).catch(() => {}));
         const work = runTool(rpc, env, account, anonPayer, log);

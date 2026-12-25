@@ -66,6 +66,7 @@ const toc = [
     <ul>
       <li>Paid calls use credit you buy beforehand on the <a href={connector.addCreditUrl}>ToolSnap portal</a>. The connector cannot buy credit or charge a card.</li>
       <li>It spends {connector.dailyLimit} at most per account and day (UTC). After that, paid tools stop until the next day.</li>
+      <li>An account can start 150 paid calls a day, failed ones included, and make 10 account calls a minute.</li>
       <li>A call that fails is refunded.{ai.enabled && ' The document tools are charged once the AI model has been called, even if it declines or its answer is cut short, and also when no relevant passage is found.'}</li>
       <li>Claude marks which tools are not read-only and can ask you before each use, depending on your settings.</li>
       <li>You can disconnect the connector at any time from <a href="https://portal.toolsnap.app/apps">your connected apps</a>.</li>
@@ -75,7 +76,7 @@ const toc = [
   <DocSection num="06" title="Your data" id="data">
     <p>Pages and files are processed in memory and not stored. We keep the tool used, the time and the charge, not the addresses you ask for.</p>
     <ul>
-      <li>Screenshots are stored for up to 24 hours. Anyone with the image address can open it.</li>
+      <li>Screenshots are deleted within about 24 hours. Anyone with the image address can open it.</li>
       <li>Screenshots go through ScreenshotOne or Microlink, and keyword data comes from DataForSEO. They receive the page address or the keywords.</li>
       {ai.enabled && <li>The document tools send text from the document and your question or fields to {ai.typesafe ? 'Anthropic, and the question tool also to TypeSafe' : 'Anthropic'}.</li>}
     </ul>

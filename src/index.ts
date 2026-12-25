@@ -245,6 +245,8 @@ export interface Env {
   // POST /mcp/connector (src/mcp/connector.ts): its own budget, per account or
   // per IP. Optional for the same reason; FREE_FETCH_RL applies without it.
   CONNECTOR_RL?: { limit(opts: { key: string }): Promise<{ success: boolean }> };
+  // The same door's paid tools and account_balance, per account.
+  CONNECTOR_ACCOUNT_RL?: { limit(opts: { key: string }): Promise<{ success: boolean }> };
 
   // Blog CMS GitHub OAuth (Decap at /admin) — see src/cms-auth.ts. Optional
   // so the Worker keeps running without them; the /admin/auth route fails

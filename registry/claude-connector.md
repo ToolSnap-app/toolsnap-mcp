@@ -56,7 +56,7 @@ testing them.
 
 - Reads: public web pages and files at the addresses given.
 - Writes: nothing in the user's accounts elsewhere. Paid tools deduct ToolSnap
-  credit, and `screenshot_url` stores an image for up to 24 hours at an address
+  credit, and `screenshot_url` stores an image for about 24 hours at an address
   that anyone who has it can open. The five paid tools are annotated
   `readOnlyHint: false` and `destructiveHint: true`; the other thirteen are
   `readOnlyHint: true`.

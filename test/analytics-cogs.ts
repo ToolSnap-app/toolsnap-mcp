@@ -11,6 +11,8 @@
  *
  * Pure logic — fake D1. Run: npx tsx test/analytics-cogs.ts
  */
+import { getToolPrice } from "../src/x402/middleware.js";
+import { pricingTool } from "../src/tools/pricing.js";
 import { cogsList, cogsTotal, EXECUTED_SQL, UNIT_COGS_USD } from "../src/analytics/cogs.js";
 import { EXECUTED_TYPES } from "../src/analytics/payment-types.js";
 import { getDashboardData, WINDOW_KEYS } from "../src/analytics/queries.js";
@@ -45,6 +47,13 @@ assert("ventana 24h: screenshot sin ejecutadas desaparece", h24.length === 1 && 
 assert("redondeo a micro-USDC", cogsList([{ tool: "screenshot_url", e30: 3, e7: 0, e1: 0, g30: 0, g7: 0, g1: 0 }], "30")[0].cogs_usdc === 0.027);
 assert("cogsTotal suma", Math.abs(cogsTotal(d30) - 0.354) < 1e-9);
 assert("tabla de unitarios: las tres tools de precio fijo con proveedor", Object.keys(UNIT_COGS_USD).sort().join(",") === "keyword_research,remove_background,screenshot_url");
+for (const [tool, cost] of Object.entries(UNIT_COGS_USD)) {
+  const p = getToolPrice(tool, {} as any);
+  const costMicro = BigInt(Math.round(cost * 1_000_000));
+  assert(`${tool}: ninguna via de pago cobra por debajo del coste`, p.payPerCallMicro > costMicro && p.prepaidMicro > costMicro);
+}
+const kw = JSON.parse(String(await pricingTool.run({}))).tools.find((t: any) => t.name === "keyword_research");
+assert("keyword_research: pricing() dice lo que se cobra", kw.price_usdc === 0.25 && kw.prepaid_price_usdc === 0.25 && getToolPrice("keyword_research", {} as any).payPerCallStr === "0.25" && getToolPrice("keyword_research", {} as any).prepaidStr === "0.25");
 
 console.log("EXECUTED_SQL");
 assert("cadena OR, no IN", EXECUTED_SQL.startsWith("(payment_type = '") && EXECUTED_SQL.includes(" OR ") && !/\bIN\b/.test(EXECUTED_SQL));

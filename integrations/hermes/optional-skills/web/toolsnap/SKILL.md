@@ -76,7 +76,7 @@ the rest of the catalog is reachable through two meta-tools:
    fetching a whole document and filtering in-context.
 3. For tools not in `tools/list`, resolve the schema with `tool_catalog`
    and execute with `use_tool`.
-4. Paid tools (`screenshot_url` $0.04, `keyword_research` $0.04,
+4. Paid tools (`screenshot_url` $0.04, `keyword_research` $0.25,
    `remove_background` $0.03) settle per call with USDC on Base via x402.
    Check `pricing()` first and never authorize above the shown price. A
    funded wallet alone is not enough — the client must answer the `402`

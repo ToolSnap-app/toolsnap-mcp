@@ -655,7 +655,7 @@ const handler = {
         $schema: "https://glama.ai/mcp/schemas/connector.json",
         name: "ToolSnap MCP",
         description:
-          `Deterministic, context-efficient microtools for AI agents — free tools need no account. ${listTools("full", env).length} tools total. Flagship: fetch_extract converts raw HTML to clean text with a median 98.1% token reduction (53,820 → 2,001 tokens, 11 real pages) via pure parsing, no LLM in the loop — free, like fetch_html and most of the catalog. Paid: screenshot_url, fetch_rendered, keyword_research, remove_background — real per-call COGS, $0.02–$0.04 USDC on Base via x402, or fiat credits with a card. Prepaid: deposit once ($0.50 min), debit off-chain at a discount.`,
+          `Deterministic, context-efficient microtools for AI agents — free tools need no account. ${listTools("full", env).length} tools total. Flagship: fetch_extract converts raw HTML to clean text with a median 98.1% token reduction (53,820 → 2,001 tokens, 11 real pages) via pure parsing, no LLM in the loop — free, like fetch_html and most of the catalog. Paid: screenshot_url, fetch_rendered, keyword_research, remove_background — real per-call COGS, $0.02–$0.25 USDC on Base via x402, or fiat credits with a card. Prepaid: deposit once ($0.50 min), debit off-chain at a discount.`,
         categories: ["developer-tools", "web-scraping", "data-extraction", "paid"],
         transport: "streamable-http",
         homepage: "https://mcp.toolsnap.app",

@@ -14,7 +14,7 @@ transport:
 
 # No credentials needed. Free tools (35 of 38) require no account, no API key,
 # no wallet. The three paid tools (screenshot_url, keyword_research,
-# remove_background, $0.03–$0.04/call) settle per call via x402 USDC on Base
+# remove_background, $0.03–$0.25/call) settle per call via x402 USDC on Base
 # and need an x402-capable client — see post_install.
 auth:
   type: none

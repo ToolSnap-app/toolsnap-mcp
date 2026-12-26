@@ -167,7 +167,7 @@ curl -X POST https://mcp.toolsnap.app/mcp \
 |---|---|---|
 | `screenshot_url` | Capture a page → public image URL. | $0.04 USDC |
 | `fetch_rendered` | Render a JS page (SPA) in a headless browser → clean text. | $0.04 USDC |
-| `keyword_research` | Google Ads volume/CPC/competition via DataForSEO. | $0.04 USDC |
+| `keyword_research` | Google Ads volume/CPC/competition via DataForSEO. | $0.25 USDC |
 | `remove_background` | Remove an image's background → transparent PNG URL. | $0.03 USDC |
 | `image_generate` | Text-to-image via fal.ai FLUX. | from $0.02 USDC |
 | `image_upscale` | 2x/4x super-resolution via fal.ai ESRGAN. | from $0.02 USDC |

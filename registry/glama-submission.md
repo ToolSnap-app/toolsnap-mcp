@@ -29,7 +29,7 @@ to the server. With --offline it has only local tools and makes no network
 connection.
 
 14 tools are paid because they carry real per-call cost (no first-call-free):
-screenshot_url, fetch_rendered and keyword_research ($0.04), remove_background
+screenshot_url and fetch_rendered ($0.04), keyword_research ($0.25), remove_background
 ($0.03), fal.ai media tools image_generate, image_upscale, audio_transcribe,
 text_to_speech (from $0.02) and video_generate (from $0.08), the large-file
 tiers csv_query_xl / json_query_xl ($0.02), and the AI document tools doc_find,

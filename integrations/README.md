@@ -7,7 +7,7 @@ https://mcp.toolsnap.app/mcp
 ```
 
 Any MCP-capable client can use the free tools with no account, API key, or
-local install. Paid tools ($0.02–$0.04) need either a fiat API key
+local install. Paid tools ($0.02–$0.25) need either a fiat API key
 (`Authorization: Bearer sk_live_…`, buy at <https://mcp.toolsnap.app/checkout>)
 or x402 via the [pay-proxy](../README.md#paid-tools--connect-through-the-pay-proxy).
 

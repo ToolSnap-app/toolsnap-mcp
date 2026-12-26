@@ -20,15 +20,16 @@ import { EXECUTED_TYPES } from "./payment-types.js";
  * Coste unitario (USD por llamada ejecutada) de las tools de precio fijo con
  * proveedor externo. Fuentes en el propio repo:
  *  - screenshot_url: ScreenshotOne, overage ~$0.009/captura (alerts/usage-alerts.ts).
- *  - keyword_research: DataForSEO, ~$0.002-0.003 por lote (tools/keyword-research.ts);
- *    se toma el extremo alto para no infravalorar nunca el coste.
+ *  - keyword_research: DataForSEO, $0.09 por consulta en directo (tarifa publica,
+ *    2026-12-26) y dos por llamada; con include_suggestions:false es una sola,
+ *    pero se toma el extremo alto para no infravalorar nunca el coste.
  *  - remove_background: fal.ai imageutils/rembg; no hay tarifa codificada, asi
  *    que se aplica la misma regla que el resto de tools de fal (precio / 2 =
  *    $0.03 / 2). Documentado como estimacion.
  */
 export const UNIT_COGS_USD: Readonly<Record<string, number>> = {
   screenshot_url: 0.009,
-  keyword_research: 0.003,
+  keyword_research: 0.18,
   remove_background: 0.015,
 };
 

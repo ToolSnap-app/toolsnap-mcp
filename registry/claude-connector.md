@@ -31,9 +31,9 @@ HTML, read metadata, links, tables, sitemaps and feeds, check links, extract the
 text of PDF files, and query CSV and JSON files.
 
 Five more need a ToolSnap account with credit bought beforehand on the ToolSnap
-website. Page screenshots, pages that need JavaScript and Google Ads keyword data
-cost $0.025 per call. Questions about a document and field extraction cost $0.015
-per call and use an AI model. The connector spends $2.00 at most per account and
+website. Page screenshots and pages that need JavaScript cost $0.025 per call, and
+Google Ads keyword data $0.25. Questions about a document and field extraction
+cost $0.015 per call and use an AI model. The connector spends $2.00 at most per account and
 day, and cannot buy credit.
 
 It works with public addresses only. It does not open pages behind a login or

@@ -139,11 +139,11 @@ const PRICING_DATA = {
     {
       name: "keyword_research",
       tier: "paid",
-      price_usdc: 0.04,
-      prepaid_price_usdc: 0.025,
+      price_usdc: 0.25,
+      prepaid_price_usdc: 0.25,
       first_call_free: false,
       value: {
-        note: "Queries Google Ads data via DataForSEO for 1–20 keywords per call. Returns monthly search volume, CPC (USD), competition score (0–1), 12-month trend, and top-5 related suggestions per keyword. Default location: Spain (2724). Priced above the flat rate due to DataForSEO COGS per batch. No first-call-free. Costs $0.04 pay-per-call or $0.025 prepaid.",
+        note: "Queries Google Ads data via DataForSEO for 1–20 keywords per call. Returns monthly search volume, CPC (USD), competition score (0–1), 12-month trend, and top-5 related suggestions per keyword. Default location: Spain (2724). Priced above the flat rate due to DataForSEO COGS per batch. No first-call-free. Costs $0.25 per call, pay-per-call or prepaid.",
       },
     },
     {

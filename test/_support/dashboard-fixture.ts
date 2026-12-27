@@ -8,7 +8,7 @@
  *
  * Lo usan scripts/panel-preview.ts (servidor local del panel) y los tests.
  */
-import type { DashboardData, WindowKey, WindowStats } from "../../src/analytics/queries.js";
+import type { ByDay, DailySeries, DashboardData, WindowKey, WindowStats } from "../../src/analytics/queries.js";
 import { cogsList, type ToolCogsRow } from "../../src/analytics/cogs.js";
 
 const DAY = 86400000;
@@ -154,11 +154,12 @@ function windowStats(evs: Ev[], since: number): WindowStats {
     payMap.set(t, (payMap.get(t) ?? 0) + 1);
   });
   const payment_breakdown = Array.from(payMap.entries()).map(([type, calls]) => ({ type, calls })).sort((a, b) => b.calls - a.calls);
-  const clientMap = new Map<string, { client: string; calls: number; probe: boolean }>();
+  const clientMap = new Map<string, { client: string; calls: number; probe: boolean; revenue: number }>();
   w.forEach((e) => {
     const k = e.client + "|" + e.probe;
-    const row = clientMap.get(k) ?? { client: e.client, calls: 0, probe: e.probe };
+    const row = clientMap.get(k) ?? { client: e.client, calls: 0, probe: e.probe, revenue: 0 };
     row.calls++;
+    row.revenue += e.revenue;
     clientMap.set(k, row);
   });
   const error_rate_by_tool = Array.from(byTool.entries()).map(([tool, es]) => {
@@ -168,6 +169,15 @@ function windowStats(evs: Ev[], since: number): WindowStats {
     const caller = errs.filter((e) => e.cls === "caller").length;
     return { tool, total: es.length, errors: errs.length, our_errors: our, upstream_errors: up, caller_errors: caller, muted_errors: 0, error_pct: es.length ? Math.round((errs.length / es.length) * 100) : 0 };
   }).filter((r) => r.errors > 0).sort((a, b) => b.errors - a.errors);
+  const tools = Array.from(byTool.entries()).map(([tool, es]) => {
+    const err = error_rate_by_tool.find((r) => r.tool === tool);
+    const ls = es.filter((e) => e.type !== "402_rejected").map((e) => e.latency);
+    return {
+      tool, calls: es.length, revenue: Math.round(es.reduce((s, e) => s + e.revenue, 0) * 1e6) / 1e6,
+      our_errors: err?.our_errors ?? 0, upstream_errors: err?.upstream_errors ?? 0, caller_errors: err?.caller_errors ?? 0, muted_errors: 0,
+      p50_latency_ms: ls.length ? percentile(ls, 0.5) : null, p95_latency_ms: ls.length ? percentile(ls, 0.95) : null,
+    };
+  }).sort((a, b) => b.calls - a.calls);
   const lat = executed.map((e) => e.latency);
   const latency_by_tool = Array.from(byTool.entries()).map(([tool, es]) => {
     const ls = es.filter((e) => e.type !== "402_rejected").map((e) => e.latency);
@@ -196,7 +206,25 @@ function windowStats(evs: Ev[], since: number): WindowStats {
     error_rate_by_tool,
     latency_by_tool,
     cogs: cogsList(cogsRows, "30"),
+    tools,
   };
+}
+
+/** by_day del payload: 31 dias UTC hasta el de `now`, series dispersas por herramienta y por cliente. */
+function seriesByDay(evs: Ev[], now: number): ByDay {
+  const first = Math.floor((now - 30 * DAY) / DAY);
+  const series = (keyOf: (e: Ev) => string): DailySeries => {
+    const out: DailySeries = {};
+    for (const e of evs) {
+      if (e.probe || e.ts < now - 30 * DAY) continue;
+      const list = (out[keyOf(e)] ??= []);
+      const i = Math.floor(e.ts / DAY) - first;
+      const last = list[list.length - 1];
+      if (last && last[0] === i) { last[1]++; last[2] = Math.round((last[2] + e.revenue) * 1e6) / 1e6; } else list.push([i, 1, e.revenue]);
+    }
+    return out;
+  };
+  return { days: Array.from({ length: 31 }, (_, i) => dayKey((first + i) * DAY)), tools: series((e) => e.tool), clients: series((e) => e.client) };
 }
 
 export interface FixtureOptions {
@@ -323,6 +351,8 @@ export function buildDashboardFixture(now = Date.now(), opts: FixtureOptions = {
     credit_purchases: purchases,
     recent_errors,
     by_window: windows,
+    by_day: seriesByDay(evs, now),
+    generated_at: now,
     retention: { events_days: 365, connect_days: 60, oldest_event_ts: now - 114 * DAY, surface_days: 7 },
     health,
     error_rate_by_tool: d30.error_rate_by_tool,

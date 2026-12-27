@@ -34,6 +34,7 @@ valor del secret (leyendo el Worker, un `.dev.vars`, un log).
 | `ANALYTICS_HASH_SALT` | `src/mcp/server.ts`, `src/rest-tools.ts` | `/mcp`, `/v1/tools/*` | Revertir por fuerza bruta los seudónimos de IP | Privacidad, bajo |
 | `TOOLSNAP_INTERNAL_TOKEN` | `src/index.ts`, `src/rest-tools.ts` | `/mcp`, `/v1/tools/*` | Marcar su tráfico como interno y ensuciar la analítica | Bajo |
 | `REST_API_TOKEN` | `src/rest-tools.ts` | `POST /v1/tools/*` | Usar la puerta REST de tools gratis | Cuota, bajo |
+| `INTERNAL_PAYERS` (opcional) | `src/analytics/logger.ts` → `isInternalEvent` | Marca como interno en la analítica el uso de nuestras carteras (`0x…`) y cuentas (`acct:<id>`) | Saber cuáles son. No autoriza nada: ni pagar, ni entrar | Privacidad, bajo |
 | `SCREENSHOT_API_KEY` | `src/tools/screenshot-url.ts` | tool `screenshot_url` | Gastar la cuota de ScreenshotOne | Cuota de terceros |
 | `CF_ACCOUNT_ID` + `BROWSER_RENDERING_API_TOKEN` | `src/tools/fetch-rendered.ts` | tool `fetch_rendered` | Gastar Browser Rendering de la cuenta. Es token de **usuario sin caducidad**: rotar con caducidad (pendiente de A2) | Cuota de Cloudflare |
 | `DATAFORSEO_LOGIN` / `DATAFORSEO_PASSWORD` | `src/tools/keyword-research.ts` | tool `keyword_research` | Gastar el saldo prepago de DataForSEO | Dinero |

@@ -66,6 +66,11 @@ export interface AnalyticsEvent {
   client?: string;
   /** True when the call was flagged as our own dev/testing traffic (X-ToolSnap-Internal header). */
   internal?: boolean;
+  /**
+   * Account behind an API key or OAuth call. Only used to tell our own account
+   * apart (the payer label is the key or the token, which rotate): never stored.
+   */
+  accountId?: string | null;
   /** Normalized client surface (Fase 24) — e.g. "claude-desktop", "claude-code", "mcp-remote". See src/analytics/surface.ts. */
   clientName?: string | null;
   /** Client version, when the MCP clientInfo provided one. */
@@ -83,17 +88,34 @@ export interface AnalyticsEnv {
   TELEGRAM_CHAT_ID?: string;
   /** Comma-separated EVM addresses of our own wallets — their calls are marked internal. */
   INTERNAL_WALLETS?: string;
+  /**
+   * Same list, for identifiers that must not appear in this public repo: the
+   * wallet or `acct:<account id>` we use ourselves, for instance through the
+   * local companion, which sends no marker of its own (it has no telemetry).
+   * A Worker secret, set from the dashboard or `wrangler secret put INTERNAL_PAYERS`.
+   */
+  INTERNAL_PAYERS?: string;
 }
 
-/** A call is internal when explicitly flagged, admin-bypassed, or paid by one of our own wallets. */
-function isInternalEvent(env: AnalyticsEnv, event: AnalyticsEvent): boolean {
+/**
+ * A call is internal when explicitly flagged, admin-bypassed, or made by one of
+ * our own wallets or accounts. The client name never decides it: other people
+ * run the same companion.
+ */
+export function isInternalEvent(
+  env: Pick<AnalyticsEnv, "INTERNAL_WALLETS" | "INTERNAL_PAYERS">,
+  event: Pick<AnalyticsEvent, "internal" | "payer" | "accountId">
+): boolean {
   if (event.internal) return true;
   if (event.payer === "admin") return true;
-  if (env.INTERNAL_WALLETS && event.payer) {
-    const own = env.INTERNAL_WALLETS.split(",").map((a) => a.trim().toLowerCase());
-    return own.includes(event.payer.toLowerCase());
-  }
-  return false;
+  const own = new Set(
+    `${env.INTERNAL_WALLETS ?? ""},${env.INTERNAL_PAYERS ?? ""}`
+      .split(",")
+      .map((id) => id.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (event.payer && own.has(event.payer.toLowerCase())) return true;
+  return Boolean(event.accountId && own.has(`acct:${event.accountId}`.toLowerCase()));
 }
 
 /** El evento con todos sus campos de texto en la forma que se guarda (ver fields.ts). */

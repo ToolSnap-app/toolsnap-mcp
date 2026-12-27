@@ -167,7 +167,7 @@ console.log("split real vs scanner");
   const h24 = data.by_window.h24.calls_by_client;
   assert("calls_by_client windows cut by their own column (h24: only the 1 real call)", h24.length === 1 && h24[0].calls === 1 && h24[0].probe === false, JSON.stringify(h24));
   assert("surface.calls_by_client is the 30d cut", data.surface.calls_by_client.length === 3);
-  assert("summary KPIs still exclude probes (internalFilter keeps NON_PROBE_SQL)", calls.filter((c) => /count\(\*\) AS c30, SUM\(ts >= \?\) AS c7, SUM\(ts >= \?\) AS c1,/.test(c.sql)).length === 1);
+  assert("summary KPIs still exclude probes (internalFilter keeps NON_PROBE_SQL)", calls.filter((c) => /AS p30/.test(c.sql)).length === 1);
   const withFilter = fakeD1();
   await getDashboardData(withFilter.db, false, { fresh: true });
   const summarySql = withFilter.calls.find((c) => /unique|p30/.test(c.sql) || /AS p30/.test(c.sql))!;

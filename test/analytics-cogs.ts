@@ -79,7 +79,7 @@ const data = await getDashboardData(db, false, { fresh: true });
 const toolSql = calls.filter((c) => c.sql.includes("GROUP BY tool_name"));
 assert("una sola consulta por tool, con los seis cortes nuevos", toolSql.length === 1 && ["e30", "e7", "e1", "g30", "g7", "g1"].every((c) => toolSql[0].sql.includes(`AS ${c}`)), String(toolSql.length));
 assert("la consulta usa la cadena OR de EXECUTED_SQL", toolSql[0].sql.includes(EXECUTED_SQL) && !/payment_type IN/.test(toolSql[0].sql));
-assert("siete binds: 3 pares (7d, 24h) + since30", toolSql[0].args.length === 7);
+assert("nueve binds: 4 pares (7d, 24h) + since30, uno por cada ?", toolSql[0].args.length === 9 && toolSql[0].sql.split("?").length - 1 === 9);
 assert("by_window[*].cogs presente en las tres ventanas", WINDOW_KEYS.every((k) => Array.isArray(data.by_window[k].cogs)));
 assert("30d: screenshot_url 30 × $0.009 = $0.27; fetch_extract fuera", data.by_window.d30.cogs.length === 1 && data.by_window.d30.cogs[0].cogs_usdc === 0.27 && data.by_window.d30.cogs[0].calls === 30, JSON.stringify(data.by_window.d30.cogs));
 assert("24h: sin ejecutadas, sin fila", data.by_window.h24.cogs.length === 0);

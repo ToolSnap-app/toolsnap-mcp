@@ -173,6 +173,9 @@ export interface Env {
 
   // Comma-separated EVM addresses of our own wallets — their paid calls are marked internal.
   INTERNAL_WALLETS?: string;
+  // Same, for identifiers kept out of this public repo (own test wallet, own
+  // acct:<id>). Set via: wrangler secret put INTERNAL_PAYERS.
+  INTERNAL_PAYERS?: string;
 
   // Fiat rail (Fase 17) — Polar (Merchant of Record) webhook. Checkout lives
   // in toolsnap-portal since F21.2, so this Worker holds no Polar API token

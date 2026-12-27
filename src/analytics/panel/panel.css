@@ -211,8 +211,8 @@ tr.void td { color: var(--ink-2); }
 .more { margin-top: 14px; font-weight: 600; color: var(--blue); height: 36px; }
 .more:hover { text-decoration: underline; text-underline-offset: 4px; }
 .moving { transition: translate .3s var(--ease); }
-@container (max-width: 830px) { .lo { display: none; } }
-@container (max-width: 680px) { .mid { display: none; } .under { display: block; } .name { max-width: 22ch; } td.fold { white-space: normal; } }
+@container (max-width: 880px) { .lo { display: none; } .name { max-width: 22ch; } }
+@container (max-width: 740px) { .mid { display: none; } .under { display: block; } td.fold { white-space: normal; } }
 @container (max-width: 420px) { .xs, .rate i { display: none; } .name { max-width: 16ch; } }
 @container (max-width: 340px) { th, td { padding-right: 8px; } .name { max-width: 14ch; } }
 

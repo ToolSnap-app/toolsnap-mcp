@@ -219,12 +219,12 @@ export function weekTrend(series) {
   const full = series.slice(0, -1);
   const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
   const recent = mean(full.slice(-7)), before = mean(full.slice(0, -7));
-  return { recent, before, ratio: before ? recent / before : null };
+  return { recent, before, today: series[series.length - 1] || 0, ratio: before ? recent / before : null };
 }
 
 /** Texto de la columna «Última semana». */
-export function trendLabel({ recent, ratio }) {
-  if (ratio === null) return { text: recent ? 'nuevo' : 'sin cambio', strong: false };
+export function trendLabel({ recent, today, ratio }) {
+  if (ratio === null) return { text: recent || today ? 'nuevo' : 'sin cambio', strong: false };
   if (ratio >= 2) return { text: '×' + ratio.toLocaleString('es-ES', { maximumFractionDigits: ratio < 10 ? 1 : 0 }), strong: true };
   return { text: fmtSigned(Math.round((ratio - 1) * 100)), strong: false };
 }
@@ -265,7 +265,9 @@ export function pointsFor(model, days, metric, max = Infinity) {
   }
   if (days === 7) {
     const slots = new Map();
-    for (const h of model.halves) {
+    // La semana no empieza en punto: el primer tramo, si llega cortado, pareceria una caida.
+    const whole = model.halves.findIndex((h) => Number(clock(h.ts).slice(0, 2)) % 6 === 0 && clock(h.ts).endsWith(':00'));
+    for (const h of model.halves.slice(whole)) {
       const from = Math.floor(Number(clock(h.ts).slice(0, 2)) / 6) * 6, day = madridDay(h.ts), key = day + ' ' + from;
       if (!slots.has(key)) slots.set(key, { value: 0, axis: dayShort(day), label: dayLong(day) + ', de ' + from + ' a ' + (from + 6) + ' h', tick: from === 0 });
       slots.get(key).value += h[metric];

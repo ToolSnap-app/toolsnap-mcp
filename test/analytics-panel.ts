@@ -92,7 +92,8 @@ for (const days of [1, 7, 30, 90, 365]) {
 }
 const p1 = pointsFor(model, 1, "calls"), p7 = pointsFor(model, 7, "calls"), p30 = pointsFor(model, 30, "calls");
 assert("24 h: 48 medias horas con la hora de Madrid", p1.length === 48 && p1[47].axis === "12:00" && p1[47].label === "a las 12:00", JSON.stringify(p1[47]));
-assert("7 dias: tramos de 6 h de Madrid que suman lo de las medias horas", sum(p7) === model.halves.reduce((s, h) => s + h.calls, 0) && p7[p7.length - 1].label === "martes 20 oct, de 12 a 18 h", p7[p7.length - 1].label);
+const fromSlot = model.halves.findIndex((h) => clock(h.ts) === "18:00");
+assert("7 dias: tramos de 6 h de Madrid que suman lo de sus medias horas; el primero, cortado, no sale", p7[0].label === "martes 13 oct, de 18 a 24 h" && fromSlot > 0 && sum(p7) === model.halves.slice(fromSlot).reduce((s, h) => s + h.calls, 0) && p7[p7.length - 1].label === "martes 20 oct, de 12 a 18 h", p7[p7.length - 1].label);
 assert("7 dias: solo se marca el tramo que empieza el dia", p7.every((p) => p.tick === / de 0 a 6 h$/.test(p.label)));
 assert("30 dias: 30 puntos y suman esos dias", p30.length === 30 && sum(p30) === model.days.slice(-30).reduce((s, d) => s + d.calls, 0));
 assert("ingresos: la misma grafica con el otro dato", Math.abs(sum(pointsFor(model, 30, "revenue")) - model.days.slice(-30).reduce((s, d) => s + d.revenue, 0)) < 1e-9);
@@ -116,6 +117,7 @@ assert("changeLabel sin base no inventa un porcentaje", change(5, 0).text === "n
 const steady = weekTrend([...Array(29).fill(10), 1]);
 assert("weekTrend no cuenta hoy", steady.recent === 10 && steady.before === 10 && trendLabel(steady).text === "0" + NB + "%");
 assert("trendLabel: veces, nuevo y sin cambio", trendLabel(weekTrend([...Array(22).fill(10), ...Array(7).fill(39), 0])).text === "×3,9" && trendLabel(weekTrend([...Array(22).fill(0), ...Array(7).fill(2), 0])).text === "nuevo" && trendLabel(weekTrend(Array(30).fill(0))).text === "sin cambio");
+assert("quien llega hoy por primera vez es nuevo, no «sin cambio»", trendLabel(weekTrend([...Array(29).fill(0), 3])).text === "nuevo");
 
 console.log("salud y estado");
 const okH = healthSummary({ broken_tools: [], last_event_ts: NOW - 60000, crons: [{ name: "health", last_ok_ts: NOW, last_error: null, last_error_ts: null, muted: false }] }, NOW);

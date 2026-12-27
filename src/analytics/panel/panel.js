@@ -41,6 +41,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const icon = (name) => '<svg class="ico" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
 const panelEl = (name) => $('[data-panel="' + name + '"]');
+/** Lo que suman los clientes, sin escaneres: la base de todos los repartos. Con lo interno, el total del periodo si los cuenta. */
+const fromClients = (metric) => win().clients.reduce((s, c) => s + c[metric], 0);
 const isPick = () => view === 'tools' || view === 'clients';
 const win = () => model.windows[detailDays(state.days)];
 const inPeriod = () => 'en ' + periodLabel(detailDays(state.days));
@@ -135,7 +137,7 @@ function drawChart(box, series, opts) {
   let previous = Infinity;
   for (let i = n - 1; i >= 0; i--) {
     const now = i === n - 1 && !slots;
-    const x = slots ? xAt(i) : Math.min(mid(i), W - (opts.nowText === 'ahora' ? 20 : 12));
+    const x = slots ? Math.min(xAt(i), W - 42) : Math.min(mid(i), W - (opts.nowText === 'ahora' ? 20 : 12));
     if ((!series[i].tick && !now) || previous - x < 54) continue;
     previous = x;
     svg += '<text x="' + r1(x) + '" y="' + (H - 5) + '" text-anchor="' + (slots || i === 0 ? 'start' : 'middle') + '">' + (now ? opts.nowText : series[i].axis) + '</text>';
@@ -162,7 +164,7 @@ function drawChart(box, series, opts) {
   const follow = (ev) => show(Math.floor((ev.clientX - hit.getBoundingClientRect().left - ML) / step));
   hit.addEventListener('pointermove', follow);
   hit.addEventListener('pointerdown', follow);
-  hit.addEventListener('pointerleave', hide);
+  hit.addEventListener('pointerleave', (ev) => { if (ev.pointerType !== 'touch') hide(); }); // con el dedo, el dato se queda hasta tocar fuera
   hit.addEventListener('focus', () => { if (hit.matches(':focus-visible')) show(at); });
   hit.addEventListener('blur', hide);
   hit.addEventListener('keydown', (ev) => {
@@ -203,7 +205,7 @@ function strip(rows) {
 }
 
 function whoCalls() {
-  const clients = win().clients, total = clients.reduce((s, c) => s + c.calls, 0);
+  const clients = win().clients, total = fromClients('calls');
   if (!total) return '';
   const rows = Object.keys(GROUPS).map((g) => ({ tone: g, label: GROUPS[g], value: clients.filter((c) => c.group === g).reduce((s, c) => s + c.calls, 0) })).filter((r) => r.value);
   rows.forEach((r) => { r.text = fmt(r.value); });
@@ -254,7 +256,8 @@ function renderMoney() {
     + figure(fmtUsd(w.revenue - w.cost), 'de margen ' + inPeriod(), fmtUsd(w.revenue) + ' de ingresos, ' + fmtUsd(w.cost) + ' de coste estimado')
     + figure(wall.hit_payers ? wall.converted_payers + ' de ' + wall.hit_payers : '0', wall.hit_payers ? 'agentes pagaron tras ver el precio' : 'agentes vieron el precio', inPeriod())
     + '</div>'
-    + (c ? '<p class="note">Desde el principio: ' + fmtUsd(c.lifetime_purchased_usdc) + ' comprados y ' + fmtUsd(c.lifetime_consumed_usdc) + ' gastados.</p>' : '')
+    + (state.days > DETAIL_DAYS ? '<p class="note">El detalle llega hasta 30 días.</p>' : '')
+    + (c ? '<p class="note">Desde el principio, contando nuestras cuentas: ' + fmtUsd(c.lifetime_purchased_usdc) + ' comprados y ' + fmtUsd(c.lifetime_consumed_usdc) + ' gastados.</p>' : '')
     + (w.outcomes.length ? '<section class="split"><h2>Cómo acaban las llamadas, ' + inPeriod() + '</h2>'
       + strip(w.outcomes.map((o) => ({ tone: o.id, label: OUTCOMES[o.id], value: o.calls, text: fmt(o.calls), title: o.types.join(', ') }))) + '</section>' : ''));
 }
@@ -307,7 +310,7 @@ function trendCell(row) {
 // Columna: [clave, titulo, celda, clases, valor para ordenar (null = no se ordena), ayuda]. `lo`, `mid` y `xs` se van, por ese orden, segun se estrecha.
 function columns() {
   const daily = ['daily', '30 días', (r) => mini(r.daily), 'lo', null];
-  const trend = ['trend', 'Última semana', trendCell, 'num mid', (r) => (r.trend.ratio === null ? (r.trend.recent ? 1e9 : 1) : r.trend.ratio), 'Media diaria de los últimos 7 días completos frente a los 22 anteriores'];
+  const trend = ['trend', 'Última semana', trendCell, 'num mid', (r) => (r.trend.ratio === null ? (r.trend.recent || r.trend.today ? 1e9 : 1) : r.trend.ratio), 'Media diaria de los últimos 7 días completos frente a los 22 anteriores'];
   const calls = ['calls', 'Llamadas', (r) => '<b>' + fmt(r.calls) + '</b>', 'num'];
   const revenue = ['revenue', 'Ingresos', (r) => (r.revenue ? '<b>' + fmtUsd(r.revenue) + '</b>' : '<span class="soft">0</span>'), 'num'];
   if (view === 'tools') {
@@ -320,7 +323,7 @@ function columns() {
     ];
   }
   if (view === 'clients') {
-    const total = money() ? win().revenue : win().calls;
+    const total = fromClients(state.metric);
     return [
       ['id', 'Cliente', (r) => '<b class="name" title="' + esc(r.id) + '">' + esc(clientName(r.id)) + '</b>'],
       ['group', 'Qué es', (r) => keyTag(r.group, GROUP_NAME[r.group]), 'mid'],
@@ -361,7 +364,10 @@ const withDaily = (r) => { const daily = dailyOf(model, view, r.id, state.metric
 function rowsNow(cols) {
   const words = query.trim().toLowerCase();
   let rows = isPick() ? baseRows().map(withDaily) : baseRows();
-  if (words) {
+  // «Ver sus fallos» trae el nombre exacto: los que solo lo mencionan en su texto no son suyos.
+  const own = view === 'failures' && words ? rows.filter((r) => [r.tool, r.client].some((name) => name.toLowerCase() === words)) : [];
+  if (own.length) rows = own;
+  else if (words) {
     rows = rows.filter((r) => [r.id, r.id && clientName(r.id), r.tool, r.detail, r.clientLabel, r.client, r.payer, r.via, r.note, r.group && GROUP_NAME[r.group], r.kind && (KINDS[r.kind] || [''])[0]].join(' ').toLowerCase().includes(words));
   }
   const col = cols.find((c) => c[0] === sort.key), valueOf = (col && col[4]) || ((r) => r[sort.key]);
@@ -376,7 +382,7 @@ function footer() {
   }
   if (view === 'clients') {
     const calling = new Set(model.windows[30].clients.map((c) => c.id)), idle = Array.from(model.connects).filter(([id]) => !calling.has(id)).sort((a, b) => b[1] - a[1]).map(([id]) => clientName(id));
-    return '<p class="note">' + (shownInternal ? 'El total suma también ' : 'Fuera quedan ') + plural(w.scanners, 'llamada', 'llamadas') + ' de directorios y escáneres conocidos.</p>'
+    return (w.scanners ? '<p class="note">' + (shownInternal ? 'El total suma también ' : 'Fuera quedan ') + plural(w.scanners, 'llamada', 'llamadas') + ' de directorios y escáneres conocidos.</p>' : '')
       + (model.returning ? '<p class="note">' + plural(model.returning, 'agente de la semana pasada ha vuelto', 'agentes de la semana pasada han vuelto') + ' en los últimos 7 días.</p>' : '')
       + (idle.length ? '<p class="note">' + plural(idle.length, 'cliente se conectó', 'clientes se conectaron') + ' en 7 días sin llamar a nada: ' + esc(listEs(idle.length > 7 ? [...idle.slice(0, 6), (idle.length - 6) + ' más'] : idle)) + '.</p>' : '');
   }
@@ -392,6 +398,7 @@ function footer() {
 
 /** La cabecera y el buscador se pintan al cambiar de vista; renderRows, en cada cambio, para no perder el foco del buscador. */
 function renderTable() {
+  if (isPick() && !baseRows().length && state.days <= DETAIL_DAYS) { setPanel('table', ''); return; } // ya lo dice la grafica
   const v = VIEWS[view];
   setPanel('table', '<div class="table-head">'
     + (isPick() ? '<h2>' + v.title + ', ' + inPeriod() + '</h2>' + (state.days > DETAIL_DAYS ? '<p>El detalle llega hasta 30 días.</p>' : '') : view === 'purchases' ? '<h2>Compras de saldo</h2>' : '')
@@ -459,7 +466,7 @@ function toolDetail(t) {
 
 function clientDetail(c) {
   const s = model.sessions.get(c.id), connects = model.connects.get(c.id), fails = model.failures.some((e) => e.client === c.id);
-  return '<p class="sub soft">' + fmtPct(c.calls, win().calls) + ' de las llamadas ' + inPeriod() + '</p>'
+  return '<p class="sub soft">' + fmtPct(c.calls, fromClients('calls')) + ' de las llamadas ' + inPeriod() + '</p>'
     + detailChart()
     + facts([['Llamadas', fmt(c.calls)], ['Conexiones en 7 días', connects === undefined ? 'ninguna' : fmt(connects)], ['Ingresos', fmtUsd(c.revenue)]])
     + (s && s.sessions ? '<h3>Qué hace, en 30 días</h3>'
@@ -470,10 +477,19 @@ function clientDetail(c) {
 }
 const detailChart = () => '<p class="chart-title">' + (money() ? 'Ingresos' : 'Llamadas') + ' al día <span>en 30 días</span></p><figure class="chart" id="detail-chart"></figure>';
 
+/** En ventanas estrechas la ficha tapa el resto: lo de debajo no recibe ni foco ni toques. */
+const overlay = matchMedia('(max-width: 1264px)');
+function syncOverlay() {
+  const on = overlay.matches && selected !== null;
+  $$('.side, .head, #main').forEach((el) => { el.inert = on; });
+}
+
 function renderDetail() {
   const row = isPick() && selected !== null && baseRows().find((r) => r.id === selected);
   $('#sheet').classList.toggle('with-detail', !!row);
-  if (!row) { selected = null; setPanel('detail', ''); return; }
+  if (!row) selected = null;
+  syncOverlay();
+  if (!row) { setPanel('detail', ''); return; }
   setPanel('detail', '<div><header><h2' + (view === 'tools' ? ' class="mono"' : '') + '>' + esc(clientName(row.id)) + '</h2><button type="button" class="close" data-close="1" aria-label="Cerrar la ficha">' + icon('x') + '</button></header>'
     + (view === 'tools' ? toolDetail(row) : clientDetail(row)) + '</div>');
 }
@@ -524,7 +540,7 @@ function openRow(id, focus) {
   selected = id;
   renderDetail(); renderRows(false); drawCharts();
   scrollBy(0, $('.table-scroll').getBoundingClientRect().top - top);
-  if (matchMedia('(max-width: 1264px)').matches) $('.close').focus({ preventScroll: true });
+  if (overlay.matches) $('.close').focus({ preventScroll: true });
   else if (focus) rowOf(id)?.focus({ preventScroll: true });
 }
 function closeDetail() {
@@ -548,7 +564,9 @@ function readHash() {
 }
 window.addEventListener('hashchange', () => { readHash(); render(); scrollTo(0, 0); });
 
+overlay.addEventListener('change', syncOverlay);
 document.addEventListener('click', (ev) => {
+  if (overlay.matches && selected !== null && !ev.target.closest('.detail')) { closeDetail(); return; }
   const btn = ev.target.closest('button');
   if (!btn) {
     const row = ev.target.closest('tbody.pick tr[data-id]');
@@ -557,7 +575,7 @@ document.addEventListener('click', (ev) => {
   }
   const ds = btn.dataset;
   if (ds.signin) { signInAgain(true); return; }
-  if (btn.id === 'refresh') { load(true); return; }
+  if (btn.id === 'refresh') { if (btn.getAttribute('aria-disabled') !== 'true') load(true); return; }
   if (ds.internal !== undefined) {
     const on = ds.internal === '1';
     if (state.internal === on) return;
@@ -622,7 +640,7 @@ window.addEventListener('resize', () => {
 // ---------------------------------------------------------------------------
 function showLoading(on) {
   const btn = $('#refresh');
-  btn.disabled = on;
+  btn.setAttribute('aria-disabled', String(on)); // con `disabled` se perderia el foco del teclado
   btn.setAttribute('aria-busy', String(on));
   $('#main').setAttribute('aria-busy', String(on));
   document.body.classList.toggle('reloading', on && !!model);

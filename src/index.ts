@@ -348,6 +348,10 @@ it may read), transport stdio. Then pass \`path\` instead of \`url\`:
 - \`pdf_text_extract\`, \`csv_query\`, \`json_query\`, \`html_to_markdown\` and \`html_table_extract\`
   run on that machine, and the file is not uploaded.
 - For a long document or a folder: \`doc_outline\`, then \`doc_search\`, then \`doc_read\`.
+  \`doc_search\` compares words, not meaning: search in the document's language and try other
+  words before saying that something is not there. For every mention, \`mode: "term"\`.
+- A scanned PDF (no text comes out): \`pdf_ocr\`. Check its \`pages_to_check\` and any figures.
+- Not for totals or joins over a CSV (run code), nor for editing or signing PDFs.
 - \`output_path\` writes a long result to a file instead of your context.
 
 Two modes. **Online** (the default): local tools plus this server's. An agent that reads local

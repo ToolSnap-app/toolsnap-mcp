@@ -26,12 +26,14 @@ export interface LocalReader {
   stream?(path: string): Promise<ReadableStream<Uint8Array>>;
   /**
    * Optional: the readable files under a folder (recursive, no hidden
-   * entries), for doc_search. A file path lists itself.
+   * entries), for doc_search. A file path lists itself. `notAccepted` names
+   * the files that `accept` turned down: whoever searches the folder has to
+   * say that they were not read.
    */
   list?(
     path: string,
     opts: { maxFiles: number; accept?: (path: string) => boolean },
-  ): Promise<{ files: { path: string; bytes: number }[]; truncated: boolean; isDir: boolean; skipped: string[] }>;
+  ): Promise<{ files: { path: string; bytes: number }[]; truncated: boolean; isDir: boolean; skipped: string[]; notAccepted: string[] }>;
 }
 
 export interface InputLimits {

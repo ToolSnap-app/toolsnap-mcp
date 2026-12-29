@@ -1,7 +1,7 @@
 ---
 name: toolsnap
 description: Deterministic web/data extraction via the ToolSnap MCP server — exact parsing instead of LLM summarization, at near-zero context cost. Use before loading any external URL, PDF, CSV/JSON, feed, or sitemap into context, and for large local documents (through the local companion).
-version: 1.6.0
+version: 1.6.1
 license: MIT
 ---
 
@@ -66,7 +66,7 @@ it may read), transport stdio. Then pass `path` instead of `url`; the file is no
 | You have | Do |
 |---|---|
 | A long document, or a folder | `doc_outline`, then `doc_search`, then `doc_read` of the part you need |
-| "Where / how many times is X mentioned?" | `doc_search` with `mode: "term"`: the complete list, not the best few. Page with `next_offset` until it is null |
+| "Where / how many times is X mentioned?" | `doc_search` with `mode: "term"`: every match in the files it can read, not the best few. Page with `next_offset` until it is null |
 | "Which sections cite article 5?" | `doc_search` with `mode: "refers_to"` |
 | A scanned PDF (no text comes out, or a search lists it in `no_text`) | `pdf_ocr`, at most 10 pages per call, one call at a time. If it says its engine is missing, give your user the command it prints |
 | Rows of a big CSV or JSON | `csv_query`, `json_query` |
@@ -76,6 +76,9 @@ it may read), transport stdio. Then pass `path` instead of `url`; the file is no
 - `doc_search` compares words, not meaning. Search with the words the document uses, in the
   document's language, not your user's. After an empty result, look at `doc_outline` and try
   other words before saying that it is not there.
+- `doc_search` does not read Word, Excel, PowerPoint, mail or images. If the answer has
+  `not_read`, those files were left out: read them another way, or tell your user, before you
+  give a count or a list for the folder.
 - After `pdf_ocr`, read `pages_to_check` and each page's `note`. Check figures against the page
   (`page_images: true` returns pictures of up to 3 pages) before you rely on them. Those
   pictures go to your model's provider: ask first if the document is confidential.

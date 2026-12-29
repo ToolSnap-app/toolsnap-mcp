@@ -48,7 +48,7 @@ const RETRY_MAX_MS = 300_000;
  */
 const HOW_TO =
   "Long document or folder: doc_outline, then doc_search, then doc_read, instead of loading it. " +
-  "doc_search compares words, not meaning: use the words of the document, in its own language, and try others before saying something is not there; for every mention, mode \"term\". " +
+  "doc_search compares words, not meaning: use the words of the document, in its own language, and try others before saying something is not there; for every mention, mode \"term\". It does not read Word, Excel, mail or images: files under not_read were left out, so read them another way or say so. " +
   "A PDF without text is a scan: read it with pdf_ocr. " +
   "csv_query filters and sorts rows but does not add up or join: for totals, use code if you can run it. " +
   "output_path writes a long result to a file in toolsnap-out/.";

@@ -42,6 +42,19 @@ const FAST_RETRY_LIMIT_MS = 2000;
 const RETRY_FIRST_MS = 1000;
 const RETRY_MAX_MS = 300_000;
 
+/**
+ * The one text every client gets with the tools (a skill or a rules file may
+ * not be there): how to read, how to search, and what these tools do not do.
+ */
+const HOW_TO =
+  "Long document or folder: doc_outline, then doc_search, then doc_read, instead of loading it. " +
+  "doc_search compares words, not meaning: use the words of the document, in its own language, and try others before saying something is not there; for every mention, mode \"term\". " +
+  "A PDF without text is a scan: read it with pdf_ocr. " +
+  "csv_query filters and sorts rows but does not add up or join: for totals, use code if you can run it. " +
+  "output_path writes a long result to a file in toolsnap-out/.";
+const INSTRUCTIONS_OFFLINE = `ToolSnap local companion (offline). Reads files only inside the shared folders (--root, or your client's roots). ${HOW_TO}`;
+const INSTRUCTIONS_ONLINE = `ToolSnap, with a local companion. Tools given a local path run on this machine, inside the shared folders (--root, or your client's roots); everything else runs on mcp.toolsnap.app. ${HOW_TO} More tools: tool_catalog, then use_tool.`;
+
 const FILE_TOOLS: McpTool[] = [pdfTextExtractTool, csvQueryTool, jsonQueryTool, htmlToMarkdownTool, htmlTableExtractTool];
 
 const OUTPUT_PROPS = {
@@ -395,9 +408,7 @@ export function createServer(opts: ServerOptions) {
             // Offline the list never changes.
             capabilities: { tools: offline ? {} : { listChanged: true } },
             serverInfo: { name: "toolsnap", version: VERSION },
-            instructions: offline
-              ? "ToolSnap local companion (offline). Reads files only inside the shared folders (--root, or your client's roots). Use doc_outline, then doc_search, then doc_read on large documents instead of loading them; pass output_path to write a result to a file in toolsnap-out/."
-              : "ToolSnap, with a local companion. Tools given a local path run on this machine, inside the shared folders (--root, or your client's roots); everything else runs on mcp.toolsnap.app. Use doc_outline, then doc_search, then doc_read on large documents instead of loading them. More tools: tool_catalog, then use_tool.",
+            instructions: offline ? INSTRUCTIONS_OFFLINE : INSTRUCTIONS_ONLINE,
           }),
         );
         return;

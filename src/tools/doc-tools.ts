@@ -91,6 +91,19 @@ function noText(doc: LoadedDoc): boolean {
   return doc.paged ? doc.pages.filter((p) => !p).length * 2 >= doc.pages.length : doc.kind === "pdf" && doc.pages[0] === NO_TEXT;
 }
 
+/**
+ * What a search says about the PDFs it could not see into. Without it, a scan
+ * looks like a document that does not mention the query.
+ */
+function unseen(paths: string[], env: unknown): { no_text?: string[]; no_text_total?: number; no_text_note?: string } {
+  if (paths.length === 0) return {};
+  return {
+    no_text: paths.slice(0, 10),
+    ...(paths.length > 10 ? { no_text_total: paths.length } : {}),
+    no_text_note: `PDFs with no text on half of their pages or more: what those pages say was NOT searched. ${scanHint(env)}`.trim(),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Headings: markdown "#", numbered ("1.2 Title", "Chapter 3") and short ALL
 // CAPS lines. Level = # count, number depth, or 1.
@@ -373,6 +386,7 @@ export const docSearchTool: McpTool = {
     const listing = await reader.list(path, { maxFiles: MAX_FILES, accept: (p) => kindOf(p) !== null });
     const skipped: string[] = [...listing.skipped];
     const notes: string[] = [];
+    const noTextFiles: string[] = [];
     if (listing.truncated) notes.push(`Folder has more than ${MAX_FILES} searchable files, or is too deep or large; only part of it was searched.`);
 
     const cands: Cand[] = [];
@@ -406,6 +420,10 @@ export const docSearchTool: McpTool = {
         }
         budget -= f.bytes;
         files++;
+        if (noText(doc)) {
+          noTextFiles.push(f.path);
+          if (!doc.paged) continue; // the only "text" is our own notice
+        }
         for (const u of passagesOf(doc)) {
           if (N >= MAX_PASSAGES) {
             notes.push(`Stopped after ${MAX_PASSAGES} passages.`);
@@ -471,6 +489,7 @@ export const docSearchTool: McpTool = {
       query,
       mode,
       searched: { files, passages: N },
+      ...unseen(noTextFiles, env),
       ...(notes.length ? { note: notes.join(" ") } : {}),
       ...(skipped.length ? { skipped: skipped.slice(0, 10), ...(skipped.length > 10 ? { skipped_total: skipped.length } : {}) } : {}),
       results: scored.slice(0, k).map(({ c, score }) => ({
@@ -481,9 +500,18 @@ export const docSearchTool: McpTool = {
         snippet: c.snippet,
       })),
       total_hits: scored.length,
+      ...(scored.length === 0 && N > 0 ? { hint: NO_HITS_HINT } : {}),
     });
   },
 };
+
+/**
+ * Said with an empty result, where the agent is about to conclude that the
+ * document does not have it: a question in Spanish about an English document
+ * shares no word with it, and models gave up there instead of trying again.
+ */
+const NO_HITS_HINT =
+  "Nothing matched. This search compares words, not meaning: before saying it is not there, try again with the words the document would use, in the document's own language (doc_outline shows its headings).";
 
 // ---------------------------------------------------------------------------
 // doc_search, exhaustive modes: term and refers_to. Complete, deterministic,
@@ -618,6 +646,7 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
   const listing = await reader.list(path, { maxFiles: MAX_FILES, accept: (p) => kindOf(p) !== null });
   const skipped: string[] = [...listing.skipped];
   const notes: string[] = [];
+  const noTextFiles: string[] = [];
   let complete = true;
   if (listing.truncated) {
     complete = false;
@@ -654,6 +683,11 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
     }
     budget -= f.bytes;
     files++;
+    if (noText(doc)) {
+      noTextFiles.push(f.path);
+      complete = false;
+      if (!doc.paged) continue; // the only "text" is our own notice
+    }
     for (const u of unitsOf(doc)) {
       units++;
       if (u.id) {
@@ -702,6 +736,7 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
     ...(mode === "refers_to" ? { section: target } : {}),
     searched: { files, units, sections },
     complete,
+    ...unseen(noTextFiles, env),
     ...(notes.length ? { note: notes.join(" ") } : {}),
     ...(skipped.length ? { skipped: skipped.slice(0, 10), ...(skipped.length > 10 ? { skipped_total: skipped.length } : {}) } : {}),
     total_hits: hits.length,
@@ -716,6 +751,7 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
       [mode === "term" ? "matches" : "citations"]: count,
       snippet: snippetAround(u.text, at),
     })),
+    ...(mode === "term" && hits.length === 0 && units > 0 ? { hint: NO_HITS_HINT } : {}),
   });
 }
 

@@ -63,7 +63,7 @@ options, transport stdio. To keep everything on your machine, add `--offline`.
 Check it from a terminal: `npx -y toolsnap --version`.
 
 `npx -y toolsnap` takes the latest version each time it starts. To stay on one
-version (it can sign payments if you give it a wallet), write `toolsnap@0.3.0`
+version (it can sign payments if you give it a wallet), write `toolsnap@0.4.0`
 instead and update on purpose. Every version is published from this
 repository's workflow with npm provenance: `npm audit signatures` checks it.
 
@@ -241,7 +241,7 @@ needs and `npx -y toolsnap@latest`.
 |---|---|
 | `pdf_text_extract`, `csv_query`, `json_query`, `html_to_markdown`, `html_table_extract` | The same tools as the remote server, with `path` instead of `url` or inline data. CSV is read as a stream (no size cap; one field or row stops at 10 MB). PDF up to 200 MB; JSON, HTML and text up to 50 MB. |
 | `doc_outline` | Type, size, pages and headings (or columns and types for CSV, shape for JSON), about 200 tokens. |
-| `doc_search` | BM25 or regex over a file or a folder: file, page or line, score and a short snippet. Reads at most 100 MB per search. `mode: "term"` and `mode: "refers_to"` are exhaustive: the complete list of sections that contain a literal term, or that cite a given section (`§ N`, `section N`, `artículo N`, or your own `ref_pattern`), in document order, paged with `limit` (max 200) and `offset`, with `total_hits`, `next_offset` and `complete`. No model is involved. A regex that takes over 2 s on one passage is stopped with an error; a regex search as a whole stops at 10 s and returns the hits found so far. |
+| `doc_search` | BM25 or regex over a file or a folder: file, page or line, score and a short snippet. Reads at most 100 MB per search. `mode: "term"` and `mode: "refers_to"` are exhaustive: the complete list of sections that contain a literal term, or that cite a given section (`§ N`, `section N`, `artículo N`, or your own `ref_pattern`), in document order, paged with `limit` (max 200) and `offset`, with `total_hits`, `next_offset` and `complete`. No model is involved. A regex that takes over 2 s on one passage is stopped with an error; a regex search as a whole stops at 10 s and returns the hits found so far. PDFs without text (scans) are listed in `no_text`, because their pages were not searched, and an exhaustive list with one of them is not `complete`: read them with `pdf_ocr`. |
 | `doc_read` | A page range, a section by heading, or a character window. |
 | `pdf_ocr` | OCR for a **scanned** PDF (a photocopy, fax or phone scan with no text layer): the text of each page, and with `output_path` a searchable copy (`.pdf`) in the output folder. See below. |
 | `output_path` (on every tool) | Write the result to a file and return a receipt (absolute path, bytes, sha256, first lines). See below. |

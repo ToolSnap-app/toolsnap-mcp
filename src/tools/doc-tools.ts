@@ -27,6 +27,8 @@ const EXT_KIND: Record<string, Kind> = {
   ".yml": "text",
 };
 
+const unsupported = (path: string) => new Error(`Unsupported file type: ${path}. Supported: pdf, csv, tsv, json, html, md, txt, log, xml, yaml.`);
+
 function kindOf(path: string): Kind | null {
   const m = /\.[^./\\]+$/.exec(path);
   return m ? (EXT_KIND[m[0].toLowerCase()] ?? null) : null;
@@ -74,7 +76,7 @@ function capFor(kind: Kind, limits: InputLimits): number {
 
 async function loadDoc(reader: LocalReader, path: string, limits: InputLimits): Promise<LoadedDoc> {
   const kind = kindOf(path);
-  if (!kind) throw new Error(`Unsupported file type: ${path}. Supported: pdf, csv, tsv, json, html, md, txt, log, xml, yaml.`);
+  if (!kind) throw unsupported(path);
   const bytes = await reader.read(path, { maxBytes: capFor(kind, limits) });
   if (kind === "pdf") {
     const buf = new ArrayBuffer(bytes.byteLength);
@@ -101,6 +103,41 @@ function unseen(paths: string[], env: unknown): { no_text?: string[]; no_text_to
     no_text: paths.slice(0, 10),
     ...(paths.length > 10 ? { no_text_total: paths.length } : {}),
     no_text_note: `PDFs with no text on half of their pages or more: what those pages say was NOT searched. ${scanHint(env)}`.trim(),
+  };
+}
+
+const TYPES_SHOWN = 10;
+
+/** ".docx" for "a/Contract.DOCX". An odd, very long ending is not repeated to the agent. */
+function typeOf(path: string): string {
+  const name = path.split(/[/\\]/).pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return "(no extension)";
+  const ext = name.slice(dot).toLowerCase();
+  return /^\.[^\s]{1,12}$/.test(ext) ? ext : "other";
+}
+
+/**
+ * What a folder search says about the files it did not open because of their
+ * type. Without it, 40 Word contracts next to 40 text ones are a folder of 40
+ * contracts, and the count that comes out is wrong and sounds certain.
+ */
+function notRead(paths: string[]): { not_read?: { total: number; types: Record<string, number>; files: string[]; note: string } } {
+  if (paths.length === 0) return {};
+  const count = new Map<string, number>();
+  for (const p of paths) count.set(typeOf(p), (count.get(typeOf(p)) ?? 0) + 1);
+  const named = [...count].filter(([t]) => t !== "other").sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const shown = named.slice(0, TYPES_SHOWN);
+  const rest = paths.length - shown.reduce((sum, [, n]) => sum + n, 0);
+  if (rest) shown.push(["other", rest]);
+  const list = shown.map(([t, n]) => `${t} ${n}`).join(", ");
+  return {
+    not_read: {
+      total: paths.length,
+      types: Object.fromEntries(shown),
+      files: paths.slice(0, 10),
+      note: `${paths.length === 1 ? "1 file in this folder was" : `${paths.length} files in this folder were`} NOT searched, because this tool does not read that type (${list}). These results say nothing about what is in there: read it with another tool, or tell the user it was left out. Do not give a count or a list for the whole folder without saying so.`,
+    },
   };
 }
 
@@ -225,7 +262,7 @@ export const docOutlineTool: McpTool = {
     const path = typeof args.path === "string" ? args.path : "";
     if (!path) throw new Error("`path` is required.");
     const kind = kindOf(path);
-    if (!kind) throw new Error(`Unsupported file type: ${path}. Supported: pdf, csv, tsv, json, html, md, txt, log, xml, yaml.`);
+    if (!kind) throw unsupported(path);
     const limits = limitsOf(env);
 
     if (kind === "csv") {
@@ -337,14 +374,14 @@ export const docSearchTool: McpTool = {
   name: "doc_search",
   title: "Search local documents",
   description:
-    "Free, read-only, local. Find passages in a document or a folder on disk without loading them into context. Ranked modes (top k only): bm25 (default) or regex; hits carry file, page (PDF) or line, score and a short snippet. Exhaustive modes (the COMPLETE list, not the best k; use them for questions like \"which sections mention X\" or \"which sections refer to § 1001\"): term = every section (or passage, if the document has no section headings) that contains the literal word or phrase, ignoring case and accents; refers_to = every section that cites the section in `query` (\"§ 1001\", \"section 501\", \"artículo 5\"), found in code from patterns for section/§/article/artículo (override with `ref_pattern`). Exhaustive modes return total_hits and next_offset: page with `offset` until it is null. Read a hit in full with doc_read. Local companion only.",
+    "Free, read-only, local. Find passages in a document or a folder on disk without loading them into context. Ranked modes (top k only): bm25 (default) or regex; hits carry file, page (PDF) or line, score and a short snippet. Reads pdf, csv, tsv, json, html, md, txt, log, xml and yaml; the other files of a folder (Word, Excel, mail, images) are NOT searched and come back counted in not_read. Exhaustive modes (every match in the files it reads, not the best k; `complete` is false when part of the folder was not read; use them for questions like \"which sections mention X\" or \"which sections refer to § 1001\"): term = every section (or passage, if the document has no section headings) that contains the literal word or phrase, ignoring case and accents; refers_to = every section that cites the section in `query` (\"§ 1001\", \"section 501\", \"artículo 5\"), found in code from patterns for section/§/article/artículo (override with `ref_pattern`). Exhaustive modes return total_hits and next_offset: page with `offset` until it is null. Read a hit in full with doc_read. Local companion only.",
   annotations: { title: "Search local documents", readOnlyHint: true, openWorldHint: false },
   inputSchema: {
     type: "object",
     properties: {
       path: { type: "string", description: "File or folder (searched recursively)." },
       query: { type: "string", description: "Words to rank by (bm25), a JavaScript regex (regex), a literal word or phrase (term) or a section number such as \"§ 1001\" or \"artículo 5\" (refers_to)." },
-      mode: { type: "string", enum: ["bm25", "regex", "term", "refers_to"], description: "Default bm25. term and refers_to return the complete list, paginated." },
+      mode: { type: "string", enum: ["bm25", "regex", "term", "refers_to"], description: "Default bm25. term and refers_to return every match, paginated." },
       k: { type: "number", description: `bm25 and regex: hits to return. Default ${DEFAULT_K}, max ${MAX_K}.` },
       limit: { type: "number", description: `term and refers_to: hits per page. Default ${EXH_DEFAULT_LIMIT}, max ${EXH_MAX_LIMIT}.` },
       offset: { type: "number", description: "term and refers_to: hits to skip (use next_offset from the previous page). Default 0." },
@@ -401,7 +438,7 @@ export const docSearchTool: McpTool = {
       for (const f of listing.files) {
         if (stop) break;
         const kind = kindOf(f.path);
-        if (!kind) continue;
+        if (!kind) throw unsupported(f.path); // a single file: a folder only lists the types read here
         if (f.bytes > capFor(kind, limits)) {
           skipped.push(`${f.path} (too large)`);
           continue;
@@ -489,6 +526,7 @@ export const docSearchTool: McpTool = {
       query,
       mode,
       searched: { files, passages: N },
+      ...notRead(listing.notAccepted),
       ...unseen(noTextFiles, env),
       ...(notes.length ? { note: notes.join(" ") } : {}),
       ...(skipped.length ? { skipped: skipped.slice(0, 10), ...(skipped.length > 10 ? { skipped_total: skipped.length } : {}) } : {}),
@@ -647,7 +685,8 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
   const skipped: string[] = [...listing.skipped];
   const notes: string[] = [];
   const noTextFiles: string[] = [];
-  let complete = true;
+  // With files or subfolders that could not be read, the list is not complete.
+  let complete = listing.skipped.length === 0 && listing.notAccepted.length === 0;
   if (listing.truncated) {
     complete = false;
     notes.push(`Folder has more than ${MAX_FILES} searchable files, or is too deep or large; only part of it was searched, so the list is NOT complete.`);
@@ -661,7 +700,7 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
   let targetFound = false;
   for (const f of listing.files) {
     const kind = kindOf(f.path);
-    if (!kind) continue;
+    if (!kind) throw unsupported(f.path); // a single file: a folder only lists the types read here
     if (f.bytes > capFor(kind, limits)) {
       skipped.push(`${f.path} (too large)`);
       complete = false;
@@ -736,6 +775,7 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
     ...(mode === "refers_to" ? { section: target } : {}),
     searched: { files, units, sections },
     complete,
+    ...notRead(listing.notAccepted),
     ...unseen(noTextFiles, env),
     ...(notes.length ? { note: notes.join(" ") } : {}),
     ...(skipped.length ? { skipped: skipped.slice(0, 10), ...(skipped.length > 10 ? { skipped_total: skipped.length } : {}) } : {}),

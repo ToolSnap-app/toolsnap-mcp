@@ -14,17 +14,17 @@
     "test:local": "node local/test/run.mjs"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261214.1",
+    "@cloudflare/workers-types": "^5.20261217.1",
     "@hyzyla/pdfium": "3.0.1",
     "@types/node": "^22.20.8",
     "esbuild": "^0.28.2",
     "pdf-lib": "1.17.1",
     "tsx": "^4.23.16",
     "typescript": "^5.8.3",
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.176.2"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.21.0",
-    "viem": "^2.58.13"
+    "@anthropic-ai/sdk": "^1.24.0",
+    "viem": "^2.58.15"
   }
 }

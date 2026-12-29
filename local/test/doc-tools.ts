@@ -95,6 +95,21 @@ check(csv.inputSchema.properties.path && csv.inputSchema.properties.output_path 
   check(paged.isError && says(paged.text), `doc_read asked for a page of it as well: ${paged.text}`);
   const outline = await j("doc_outline", { path: scan });
   check(says(outline.json.note ?? ""), "and doc_outline");
+  // A search cannot see into a scan: it says so, and never calls that list complete.
+  const folder = path.join(dir, "mixed");
+  await mkdir(folder);
+  await copyFile(scan, path.join(folder, "scan.pdf"));
+  await writeFile(path.join(folder, "note.md"), "# Lease\n\nThe monthly rent is due on the first.\n");
+  for (const mode of ["bm25", "regex", "term"]) {
+    const s = await j("doc_search", { path: folder, query: "rent", mode });
+    check(s.json.total_hits === 1 && s.json.no_text?.length === 1 && s.json.no_text[0].endsWith("scan.pdf") && says(s.json.no_text_note), `doc_search ${mode} names the scan it could not read: ${s.text}`);
+    check(mode !== "term" || s.json.complete === false, "and a term list with a scan in the folder is not complete");
+    const own = await j("doc_search", { path: scan, query: "readable", mode });
+    check(own.json.total_hits === 0 && !own.json.hint && own.json.no_text?.length === 1, `doc_search ${mode} does not find our own notice in a scan: ${own.text}`);
+    const none = await j("doc_search", { path: path.join(folder, "note.md"), query: "alquiler", mode });
+    check(none.json.total_hits === 0 && /words, not meaning/.test(none.json.hint ?? "") && !none.json.no_text, `no match in ${mode} says to try the words of the document: ${none.text}`);
+    check(!(await j("doc_search", { path: path.join(folder, "note.md"), query: "rent", mode })).json.hint, `and a match in ${mode} says nothing`);
+  }
   const texts = await Promise.all([c.tool("pdf_text_extract", { path: full }), c.tool("pdf_text_extract", { path: full, pages: "1" }), c.tool("doc_read", { path: full }), c.tool("doc_read", { path: full, pages: "1" })]);
   check(texts.every((t) => !t.isError && !/pdf_ocr/.test(t.text)), "a PDF with text gets no such line");
 }

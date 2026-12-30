@@ -69,11 +69,41 @@ export const DEFAULT_LIMITS: Readonly<InputLimits> = Object.freeze({
   localPdfBytes: 20_000_000,
 });
 
+/** A Word document as text: a paragraph or a table row per line, headings as "# Title". */
+export interface OfficeText {
+  text: string;
+  /** What is next to the text and not in it: footnotes, comments, page headers. */
+  more: { name: string; text: string }[];
+  /** What the reader has to know: tracked changes, hidden text, images. */
+  notes: string[];
+}
+
+export interface OfficeSheet {
+  name: string;
+  hidden: boolean;
+  /** Rows with something in them, with their number in Excel. Cells as Excel shows them, dates as ISO. */
+  rows: { row: number; cells: string[] }[];
+  columns: number;
+  hidden_rows: number;
+  merged: number;
+  /** Formulas saved without their result: the cell holds the formula itself. */
+  no_result: number;
+  /** A sheet that is only a chart. */
+  chart: boolean;
+}
+
+/** Reads Word and Excel files. Only the companion has one. */
+export interface OfficeReader {
+  word(bytes: Uint8Array): OfficeText;
+  excel(bytes: Uint8Array): OfficeSheet[];
+}
+
 /** The optional parts of an env that the file tools read. */
 export interface InputEnv {
   localReader?: LocalReader;
   /** doc_search regex mode: runs a pattern against texts off the main thread, with a time limit. */
   regexRunner?: () => RegexRunner;
+  office?: OfficeReader;
   limits?: Partial<InputLimits>;
   /** The tool of this host that reads a scanned PDF given its `path`. Only the companion has one: the Worker's messages never name it. */
   ocrTool?: string;

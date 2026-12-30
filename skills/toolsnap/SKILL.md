@@ -1,7 +1,7 @@
 ---
 name: toolsnap
 description: Deterministic web/data extraction via the ToolSnap MCP server — exact parsing instead of LLM summarization, at near-zero context cost. Use before loading any external URL, PDF, CSV/JSON, feed, or sitemap into context, and for large local documents (through the local companion).
-version: 1.6.1
+version: 1.7.0
 license: MIT
 ---
 
@@ -69,16 +69,19 @@ it may read), transport stdio. Then pass `path` instead of `url`; the file is no
 | "Where / how many times is X mentioned?" | `doc_search` with `mode: "term"`: every match in the files it can read, not the best few. Page with `next_offset` until it is null |
 | "Which sections cite article 5?" | `doc_search` with `mode: "refers_to"` |
 | A scanned PDF (no text comes out, or a search lists it in `no_text`) | `pdf_ocr`, at most 10 pages per call, one call at a time. If it says its engine is missing, give your user the command it prints |
-| Rows of a big CSV or JSON | `csv_query`, `json_query` |
+| Rows of a big CSV or JSON, or of an Excel sheet | `csv_query` (`sheet` picks one when there are several), `json_query` |
 | One known PDF, HTML page or table to convert | `pdf_text_extract`, `html_to_markdown`, `html_table_extract` |
 | A long result you will not read whole | any of them with `output_path`: it goes to a file and you get a receipt |
 
 - `doc_search` compares words, not meaning. Search with the words the document uses, in the
   document's language, not your user's. After an empty result, look at `doc_outline` and try
   other words before saying that it is not there.
-- `doc_search` does not read Word, Excel, PowerPoint, mail or images. If the answer has
-  `not_read`, those files were left out: read them another way, or tell your user, before you
+- `doc_search` reads Word (`.docx`) and Excel (`.xlsx`) too, since version 0.5.0, but not
+  PowerPoint, mail, images or the old `.doc` and `.xls`. If the answer has `not_read` or
+  `skipped`, those files were left out: read them another way, or tell your user, before you
   give a count or a list for the folder.
+- A Word or Excel answer may carry a `note` (tracked changes, hidden text, images, formulas
+  without a result): pass it on when it matters to the question.
 - After `pdf_ocr`, read `pages_to_check` and each page's `note`. Check figures against the page
   (`page_images: true` returns pictures of up to 3 pages) before you rely on them. Those
   pictures go to your model's provider: ask first if the document is confidential.

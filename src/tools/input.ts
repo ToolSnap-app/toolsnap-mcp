@@ -17,6 +17,15 @@
 import { httpUrlArgError } from "./safe-fetch.js";
 
 /** Reads a local file for the companion. Must enforce maxBytes itself. */
+export interface FileList {
+  files: { path: string; bytes: number }[];
+  truncated: boolean;
+  isDir: boolean;
+  dir?: string;
+  skipped: string[];
+  notAccepted: string[];
+}
+
 export interface LocalReader {
   read(path: string, opts: { maxBytes: number }): Promise<Uint8Array>;
   /**
@@ -28,12 +37,13 @@ export interface LocalReader {
    * Optional: the readable files under a folder (recursive, no hidden
    * entries), for doc_search. A file path lists itself. `notAccepted` names
    * the files that `accept` turned down: whoever searches the folder has to
-   * say that they were not read.
+   * say that they were not read. `dir`: the folder, as the paths of its files
+   * start.
    */
   list?(
     path: string,
     opts: { maxFiles: number; accept?: (path: string) => boolean },
-  ): Promise<{ files: { path: string; bytes: number }[]; truncated: boolean; isDir: boolean; skipped: string[]; notAccepted: string[] }>;
+  ): Promise<FileList>;
 }
 
 export interface InputLimits {

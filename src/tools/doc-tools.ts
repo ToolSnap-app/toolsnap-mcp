@@ -7,12 +7,16 @@
 import type { McpTool } from "../mcp/types.js";
 import { extractPDFPages, NO_PAGE_TEXT, NO_TEXT, parsePageSpec } from "./pdf-text-extract.js";
 import { StreamingCSVParser } from "./csv-query.js";
-import { limitsOf, localPathError, scanHint, type InputEnv, type InputLimits, type LocalReader, type RegexRunner } from "./input.js";
+import { limitsOf, localPathError, scanHint, type InputEnv, type InputLimits, type LocalReader, type OfficeReader, type OfficeSheet, type RegexRunner } from "./input.js";
 
-type Kind = "pdf" | "csv" | "json" | "html" | "text";
+type Kind = "pdf" | "csv" | "json" | "html" | "text" | "word" | "excel";
 
 const EXT_KIND: Record<string, Kind> = {
   ".pdf": "pdf",
+  ".docx": "word",
+  ".docm": "word",
+  ".xlsx": "excel",
+  ".xlsm": "excel",
   ".csv": "csv",
   ".tsv": "csv",
   ".json": "json",
@@ -27,7 +31,8 @@ const EXT_KIND: Record<string, Kind> = {
   ".yml": "text",
 };
 
-const unsupported = (path: string) => new Error(`Unsupported file type: ${path}. Supported: pdf, csv, tsv, json, html, md, txt, log, xml, yaml.`);
+const unsupported = (path: string) =>
+  new Error(`Unsupported file type: ${path}. Supported: pdf, docx, docm, xlsx, xlsm, csv, tsv, json, html, md, txt, log, xml, yaml.${/\.(doc|xls|xlsb)$/i.test(path) ? " Save a copy as .docx or .xlsx to read it." : ""}`);
 
 function kindOf(path: string): Kind | null {
   const m = /\.[^./\\]+$/.exec(path);
@@ -64,9 +69,61 @@ export interface LoadedDoc {
   path: string;
   kind: Kind;
   bytes: number;
-  /** PDF: one entry per page. Other kinds: a single entry with all the text. */
+  /**
+   * PDF: one entry per page. Excel: one per sheet. Word: the text, and then
+   * what goes with it (footnotes, comments, page headers). Other kinds: a
+   * single entry with all the text.
+   */
   pages: string[];
   paged: boolean;
+  /** Excel: the sheets behind `pages`. Word: the name of each entry after the first. */
+  sheets?: OfficeSheet[];
+  parts?: string[];
+  /** What whoever reads it has to know: tracked changes, images, formulas without a result. */
+  notes?: string[];
+}
+
+const oneLine = (s: string) => (s.includes("\n") ? s.split("\n").map((l) => l.trim()).filter(Boolean).join(" ") : s);
+const rowText = (cells: string[]) => cells.map(oneLine).join(" | ");
+
+export function columnName(i: number): string {
+  let s = "";
+  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s;
+}
+
+/** Values far to the right of the rest, most often left there by accident: who reads the sheet may not know of them. */
+export function farNote(s: OfficeSheet): string[] {
+  const i = s.cols.findIndex((c, k) => c - (k ? s.cols[k - 1] : -1) > 50);
+  return i < 0 ? [] : [`Sheet "${s.name}" has values far from the others, from column ${columnName(s.cols[i])} on.`];
+}
+
+function sheetNotes(s: OfficeSheet): string[] {
+  const of = `Sheet "${s.name}"`;
+  return [
+    ...(s.hidden && s.rows.length ? [`${of} is hidden: Excel does not show it.`] : []),
+    ...farNote(s),
+    ...(s.chart ? [`${of} is only a chart: it was not read.`] : []),
+    ...(s.no_result ? [`${of} has ${s.no_result} formula${s.no_result === 1 ? "" : "s"} saved without a result: the formula itself is shown. Opening and saving the file in Excel fills them in.`] : []),
+  ];
+}
+
+/** A Word or Excel file, as the document that these tools work on. */
+export function loadOffice(office: OfficeReader, kind: "word" | "excel", path: string, bytes: Uint8Array): LoadedDoc {
+  const base = { path, kind, bytes: bytes.byteLength, paged: false };
+  if (kind === "word") {
+    const w = office.word(bytes);
+    return { ...base, pages: [w.text, ...w.more.map((m) => m.text)], parts: w.more.map((m) => m.name), notes: w.notes };
+  }
+  const sheets = office.excel(bytes);
+  return { ...base, pages: sheets.map((s) => s.rows.map((r) => `${r.row}: ${rowText(r.cells)}`).join("\n")), sheets, notes: sheets.flatMap(sheetNotes) };
+}
+
+/** The whole text, to be read in order. */
+export function fullText(doc: LoadedDoc): string {
+  if (doc.paged) return doc.pages.map((p, i) => `[Page ${i + 1}]\n${p}`).join("\n\n");
+  if (doc.sheets) return doc.pages.map((p, i) => `[Sheet ${doc.sheets![i].name}]\n${p}`).join("\n\n");
+  return doc.pages.map((p, i) => (i ? `[${doc.parts![i - 1]}]\n${p}` : p)).join("\n\n");
 }
 
 /** PDFs may be bigger than the other files that are loaded whole. */
@@ -74,7 +131,7 @@ function capFor(kind: Kind, limits: InputLimits): number {
   return kind === "pdf" ? limits.localPdfBytes : limits.localFileBytes;
 }
 
-async function loadDoc(reader: LocalReader, path: string, limits: InputLimits): Promise<LoadedDoc> {
+async function loadDoc(reader: LocalReader, path: string, limits: InputLimits, env: unknown): Promise<LoadedDoc> {
   const kind = kindOf(path);
   if (!kind) throw unsupported(path);
   const bytes = await reader.read(path, { maxBytes: capFor(kind, limits) });
@@ -84,9 +141,38 @@ async function loadDoc(reader: LocalReader, path: string, limits: InputLimits): 
     const { pages, paged } = await extractPDFPages(buf);
     return { path, kind, bytes: bytes.byteLength, pages, paged };
   }
+  if (kind === "word" || kind === "excel") {
+    const office = (env as InputEnv | undefined)?.office;
+    if (!office) throw new Error("This host cannot read Word or Excel files.");
+    return loadOffice(office, kind, path, bytes);
+  }
   const raw = dec(bytes);
   return { path, kind, bytes: bytes.byteLength, pages: [kind === "html" ? htmlToText(raw) : raw], paged: false };
 }
+
+/** What a search has to say about the Word and Excel files it did read, added up. */
+class OfficeNotes {
+  private readonly count = new Map<string, number>();
+  add(doc: LoadedDoc): void {
+    const n = doc.notes?.join(" ") ?? "";
+    for (const [what, re] of [
+      ["have images, whose content was not searched", /images?: what/],
+      ["have hidden text, which was not searched", /hidden text/],
+      ["have tracked changes, read as if they were all accepted", /tracked changes/],
+      ["have formulas saved without a result", /without a result/],
+      ["have chart sheets, which were not searched", /only a chart/],
+    ] as const) if (re.test(n)) this.count.set(what, (this.count.get(what) ?? 0) + 1);
+  }
+  text(): string[] {
+    return this.count.size ? [`Word and Excel files searched: ${[...this.count].map(([what, n]) => `${n} ${n === 1 ? what.replace(/^have/, "has") : what}`).join("; ")}.`] : [];
+  }
+}
+
+/** What a file takes from the search budget: Office files are zips, and what has to be gone through is what comes out. */
+const searchCost = (doc: LoadedDoc) => (doc.kind === "word" || doc.kind === "excel" ? Math.max(doc.bytes, doc.pages.reduce((n, p) => n + p.length, 0)) : doc.bytes);
+
+/** A Word file that is only pictures: a scan pasted into it, most likely. */
+const onlyImages = (doc: LoadedDoc) => doc.kind === "word" && !doc.pages.some((p) => p.trim()) && !!doc.notes?.some((n) => /images?: what/.test(n));
 
 /** A PDF with no text at all, or none on half of its pages: a scan, most likely. */
 function noText(doc: LoadedDoc): boolean {
@@ -166,12 +252,44 @@ function headingOf(line: string): { title: string; level: number } | null {
   return null;
 }
 
+const ORDINAL = "primer|segund|tercer|cuart|quint|sext|s[ée]ptim|octav|noven|d[ée]cim|und[ée]cim|duod[ée]cim|vig[ée]sim|trig[ée]sim";
+/** "PRIMERA.- Objeto", "Cláusula décima segunda: …", "Clause 4. …", "Cláusula 3ª …". */
+const CLAUSE = new RegExp(String.raw`^\s{0,10}(?:(?:cl[áa]usula|clause|estipulaci[óo]n)\s+(?:\d{1,3}\b|(?:${ORDINAL}|decimo\w{4,8})[ao]\b)|(?:(?:${ORDINAL})[ao]|decimo\w{4,8})(?:\s+(?:${ORDINAL})[ao])?\s{0,3}(?:[.:]|[–—-]))`, "i");
+
+/**
+ * Headings of a Word file: the ones it marks, and the paragraphs that open an
+ * article or a clause. Many contracts mark nothing, and there the paragraph
+ * goes on after the title.
+ */
+function wordHeading(line: string, marked: boolean): { title: string; level: number } | null {
+  const m = /^(#{1,6}) (.+)$/.exec(line);
+  if (m) return { title: m[2], level: m[1].length };
+  if (headingId(line, true) !== null || CLAUSE.test(line)) return { title: line.trim().slice(0, 200), level: 7 };
+  return marked ? null : headingOf(line);
+}
+
 function headingsOf(doc: LoadedDoc): Heading[] {
   const out: Heading[] = [];
-  doc.pages.forEach((text, pi) => {
+  // Word says which paragraphs are headings: with a few of them, nothing has to be guessed.
+  const marked = doc.kind === "word" && (doc.pages[0].match(/^#{1,6} /gm)?.length ?? 0) >= 3;
+  const markdown = /\.(md|markdown)$/i.test(doc.path);
+  (doc.kind === "word" ? doc.pages.slice(0, 1) : doc.pages).forEach((text, pi) => {
     const lines = text.split("\n");
+    let fence = "";
     for (let li = 0; li < lines.length; li++) {
-      const h = headingOf(lines[li]);
+      if (markdown) {
+        // Inside a block of code, "# note" is a comment and not a heading.
+        const mark = /^ {0,3}(`{3,}|~{3,})/.exec(lines[li])?.[1];
+        if (fence) {
+          if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = "";
+          continue;
+        }
+        if (mark) {
+          fence = mark;
+          continue;
+        }
+      }
+      const h = doc.kind === "word" ? wordHeading(lines[li], marked) : headingOf(lines[li]);
       if (h) out.push({ ...h, page: pi + 1, line: li + 1 });
     }
   });
@@ -192,6 +310,7 @@ function inferType(values: string[]): string {
   if (v.every((x) => /^-?\d*\.?\d+(e[+-]?\d+)?$/i.test(x))) return "number";
   if (v.every((x) => /^\d{4}-\d{2}-\d{2}([T ]|$)/.test(x))) return "date";
   if (v.every((x) => /^(true|false)$/i.test(x))) return "boolean";
+  if (v.every((x) => /^-?\d*\.?\d+%$/.test(x))) return "percent";
   return "text";
 }
 
@@ -243,15 +362,57 @@ async function csvHead(reader: LocalReader, path: string, maxBytes: number): Pro
   return { rows, sampledAll: finished && rows.length < MAX_SAMPLE_ROWS, bytesSeen: seen };
 }
 
+/**
+ * The row of a sheet that names its columns: the first one, or the first that
+ * fills most of them, since many sheets start with a title or a logo.
+ */
+export function headerRowOf(sheet: OfficeSheet): number {
+  const full = sheet.rows.slice(0, 20).findIndex((r) => r.cells.filter((c) => c !== "").length >= Math.max(1, sheet.cols.length * 0.6));
+  return Math.max(0, full);
+}
+
+/** The names of the columns, as csv_query takes them: none empty, none twice. `at`: the header, as an index of `rows`. */
+export function columnNames(sheet: OfficeSheet, at: number): string[] {
+  const used = new Set<string>();
+  return sheet.cols.map((c, i) => {
+    const own = (sheet.rows[at].cells[i] ?? "").replace(/\s+/g, " ").trim() || `column_${columnName(c)}`;
+    let name = own;
+    for (let n = 2; used.has(name); n++) name = `${own} (${n})`;
+    used.add(name);
+    return name;
+  });
+}
+
+const MAX_SHEETS_SHOWN = 12;
+const MAX_COLUMNS_SHOWN = 25;
+
+function outlineSheet(s: OfficeSheet): Record<string, unknown> {
+  if (!s.rows.length) return { name: s.name, ...(s.hidden ? { hidden: true } : {}), ...(s.chart ? { chart: true } : { rows: 0 }) };
+  const at = headerRowOf(s);
+  const head = s.rows[at];
+  const sample = s.rows.slice(at + 1, at + 2001);
+  return {
+    name: s.name,
+    ...(s.hidden ? { hidden: true } : {}),
+    rows: s.rows.length - at - 1,
+    header_row: head.row,
+    ...(at ? { above_header: s.rows.slice(0, Math.min(at, 3)).map((r) => clip(rowText(r.cells.filter(Boolean)), 100)) } : {}),
+    columns: columnNames(s, at).slice(0, MAX_COLUMNS_SHOWN).map((name, i) => ({ name: clip(name, 60), type: inferType(sample.map((r) => r.cells[i] ?? "")) })),
+    ...(s.cols.length > MAX_COLUMNS_SHOWN ? { columns_total: s.cols.length } : {}),
+    ...(s.hidden_rows ? { hidden_rows: s.hidden_rows } : {}),
+    ...(s.merged ? { merged_ranges: s.merged } : {}),
+  };
+}
+
 export const docOutlineTool: McpTool = {
   name: "doc_outline",
   title: "Outline a local document",
   description:
-    "Free, read-only, local. Map a document on disk without reading it into context: type, size, pages and detected headings for PDF/Markdown/HTML/text; columns, inferred types and estimated rows for CSV; shape for JSON. About 200 tokens. Then use doc_search to find a passage and doc_read to read it. Local companion only.",
+    "Free, read-only, local. Map a document on disk without reading it into context: type, size, pages and detected headings for PDF/Markdown/HTML/text; columns, inferred types and estimated rows for CSV; headings of a Word file; sheets, columns, types and rows of an Excel one; shape for JSON. About 200 tokens. Then use doc_search to find a passage and doc_read to read it. Local companion only.",
   annotations: { title: "Outline a local document", readOnlyHint: true, openWorldHint: false },
   inputSchema: {
     type: "object",
-    properties: { path: { type: "string", description: "Local file path (pdf, csv, json, html, md, txt)." } },
+    properties: { path: { type: "string", description: "Local file path (pdf, docx, xlsx, csv, json, html, md, txt)." } },
     required: ["path"],
   },
   run() {
@@ -285,7 +446,7 @@ export const docOutlineTool: McpTool = {
       });
     }
 
-    const doc = await loadDoc(reader, path, limits);
+    const doc = await loadDoc(reader, path, limits, env);
     if (kind === "json") {
       let shape: unknown;
       try {
@@ -294,6 +455,16 @@ export const docOutlineTool: McpTool = {
         throw new Error(`Not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
       }
       return JSON.stringify({ type: "json", bytes: doc.bytes, shape });
+    }
+
+    if (doc.sheets) {
+      return JSON.stringify({
+        type: "excel",
+        bytes: doc.bytes,
+        sheets: doc.sheets.slice(0, MAX_SHEETS_SHOWN).map(outlineSheet),
+        ...(doc.sheets.length > MAX_SHEETS_SHOWN ? { sheets_total: doc.sheets.length, more_sheets: doc.sheets.slice(MAX_SHEETS_SHOWN, MAX_SHEETS_SHOWN + 40).map((s) => clip(s.name, 40)) } : {}),
+        ...(doc.notes?.length ? { note: doc.notes.slice(0, 6).join(" ") } : {}),
+      });
     }
 
     const heads = headingsOf(doc);
@@ -309,6 +480,8 @@ export const docOutlineTool: McpTool = {
       headings: shown.map((h) => ({ title: clip(h.title, 60), ...(doc.paged ? { page: h.page } : { line: h.line }) })),
       ...(heads.length > shown.length ? { headings_total: heads.length } : {}),
       ...(noText(doc) || (doc.paged && chars < 40 * doc.pages.length) ? { note: scanHint(env) ? `Little or no text layer. ${scanHint(env)}` : "Little or no text layer: this PDF may be scanned (no OCR)." } : {}),
+      ...(doc.parts?.length ? { also: doc.parts } : {}),
+      ...(doc.notes?.length ? { note: doc.notes.join(" ") } : {}),
     });
   },
 };
@@ -331,7 +504,16 @@ const MAX_PASSAGES = 500_000;
 export const REGEX_TOTAL_MS = 10_000;
 const REGEX_PASSAGE_MS = 2_000;
 
-interface Passage {
+/** Where in an Excel or Word file. */
+interface OfficePlace {
+  sheet?: string;
+  sheet_is_hidden?: boolean;
+  row?: number;
+  part?: string;
+}
+const officePlace = (u: OfficePlace): OfficePlace => ({ ...(u.sheet !== undefined ? { sheet: u.sheet, ...(u.sheet_is_hidden ? { sheet_is_hidden: true } : {}), row: u.row } : {}), ...(u.part !== undefined ? { part: u.part } : {}) });
+
+interface Passage extends OfficePlace {
   file: string;
   page?: number;
   line?: number;
@@ -343,12 +525,19 @@ const tokenize = (s: string) => fold(s).match(/[\p{L}\p{N}]+/gu) ?? [];
 
 function passagesOf(doc: LoadedDoc): Passage[] {
   if (doc.paged) return doc.pages.map((text, i) => ({ file: doc.path, page: i + 1, text }));
-  const lines = doc.pages[0].split("\n");
   const out: Passage[] = [];
-  for (let i = 0; i < lines.length; i += PASSAGE_LINES) {
-    const chunk = lines.slice(i, i + PASSAGE_LINES).join("\n");
-    if (chunk.trim()) out.push({ file: doc.path, ...(doc.kind === "pdf" ? { page: 1 } : {}), line: i + 1, text: chunk });
+  if (doc.sheets) {
+    // A row is what a search in a sheet looks for, and what its number leads back to.
+    for (const s of doc.sheets) for (const r of s.rows) out.push({ file: doc.path, sheet: s.name, sheet_is_hidden: s.hidden, row: r.row, text: rowText(r.cells) });
+    return out;
   }
+  doc.pages.forEach((text, p) => {
+    const lines = text.split("\n");
+    for (let i = 0; i < lines.length; i += PASSAGE_LINES) {
+      const chunk = lines.slice(i, i + PASSAGE_LINES).join("\n");
+      if (chunk.trim()) out.push({ file: doc.path, ...(doc.kind === "pdf" ? { page: 1 } : {}), ...(p ? { part: doc.parts![p - 1] } : {}), line: i + 1, text: chunk });
+    }
+  });
   return out;
 }
 
@@ -358,7 +547,7 @@ function snippetAround(text: string, at: number): string {
   return (start > 0 ? "…" : "") + s + (start + SNIPPET < text.length ? "…" : "");
 }
 
-interface Cand {
+interface Cand extends OfficePlace {
   file: string;
   page?: number;
   line?: number;
@@ -374,7 +563,7 @@ export const docSearchTool: McpTool = {
   name: "doc_search",
   title: "Search local documents",
   description:
-    "Free, read-only, local. Find passages in a document or a folder on disk without loading them into context. Ranked modes (top k only): bm25 (default) or regex; hits carry file, page (PDF) or line, score and a short snippet. Reads pdf, csv, tsv, json, html, md, txt, log, xml and yaml; the other files of a folder (Word, Excel, mail, images) are NOT searched and come back counted in not_read. Exhaustive modes (every match in the files it reads, not the best k; `complete` is false when part of the folder was not read; use them for questions like \"which sections mention X\" or \"which sections refer to § 1001\"): term = every section (or passage, if the document has no section headings) that contains the literal word or phrase, ignoring case and accents; refers_to = every section that cites the section in `query` (\"§ 1001\", \"section 501\", \"artículo 5\"), found in code from patterns for section/§/article/artículo (override with `ref_pattern`). Exhaustive modes return total_hits and next_offset: page with `offset` until it is null. Read a hit in full with doc_read. Local companion only.",
+    "Free, read-only, local. Find passages in a document or a folder on disk without loading them into context. Ranked modes (top k only): bm25 (default) or regex; hits carry file, page (PDF), sheet and row (Excel) or line, score and a short snippet. Reads pdf, docx, xlsx, csv, tsv, json, html, md, txt, log, xml and yaml; the other files of a folder (PowerPoint, mail, images, old .doc and .xls) are NOT searched and come back counted in not_read. Exhaustive modes (every match in the files it reads, not the best k; `complete` is false when part of the folder was not read; use them for questions like \"which sections mention X\" or \"which sections refer to § 1001\"): term = every section (or passage, if the document has no section headings) that contains the literal word or phrase, ignoring case and accents; refers_to = every section that cites the section in `query` (\"§ 1001\", \"section 501\", \"artículo 5\"), found in code from patterns for section/§/article/artículo (override with `ref_pattern`). Exhaustive modes return total_hits and next_offset: page with `offset` until it is null. Read a hit in full with doc_read. Local companion only.",
   annotations: { title: "Search local documents", readOnlyHint: true, openWorldHint: false },
   inputSchema: {
     type: "object",
@@ -424,9 +613,11 @@ export const docSearchTool: McpTool = {
     const skipped: string[] = [...listing.skipped];
     const notes: string[] = [];
     const noTextFiles: string[] = [];
+    const office = new OfficeNotes();
     if (listing.truncated) notes.push(`Folder has more than ${MAX_FILES} searchable files, or is too deep or large; only part of it was searched.`);
 
     const cands: Cand[] = [];
+    let matched = 0; // regex: `cands` is cut down when it grows too much
     const df = new Map<string, number>();
     let N = 0;
     let totalLen = 0;
@@ -449,14 +640,19 @@ export const docSearchTool: McpTool = {
         }
         let doc: LoadedDoc;
         try {
-          doc = await loadDoc(reader, f.path, limits);
+          doc = await loadDoc(reader, f.path, limits, env);
         } catch (err) {
           if (!listing.isDir) throw err;
           skipped.push(`${f.path} (${err instanceof Error ? err.message : String(err)})`);
           continue;
         }
-        budget -= f.bytes;
+        budget -= searchCost(doc);
+        if (onlyImages(doc)) {
+          skipped.push(`${f.path} (a Word file with images and no text)`);
+          continue;
+        }
         files++;
+        office.add(doc);
         if (noText(doc)) {
           noTextFiles.push(f.path);
           if (!doc.paged) continue; // the only "text" is our own notice
@@ -487,7 +683,8 @@ export const docSearchTool: McpTool = {
               }
               throw err;
             }
-            if (r.count) cands.push({ file: u.file, page: u.page, line: u.line, count: r.count, snippet: snippetAround(u.text, r.first) });
+            if (r.count) cands.push({ file: u.file, ...officePlace(u), page: u.page, line: u.line, count: r.count, snippet: snippetAround(u.text, r.first) });
+            if (r.count) matched++;
             if (cands.length > 20_000) {
               cands.sort((a, b) => (b.count ?? 0) - (a.count ?? 0));
               cands.length = 5000;
@@ -501,7 +698,7 @@ export const docSearchTool: McpTool = {
             for (const t of tf.keys()) df.set(t, (df.get(t) ?? 0) + 1);
             const folded = fold(u.text);
             const at = terms.map((t) => folded.indexOf(t)).filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? 0;
-            cands.push({ file: u.file, page: u.page, line: u.line, len: toks.length, tf, snippet: snippetAround(u.text, at) });
+            cands.push({ file: u.file, ...officePlace(u), page: u.page, line: u.line, len: toks.length, tf, snippet: snippetAround(u.text, at) });
           }
         }
       }
@@ -509,6 +706,7 @@ export const docSearchTool: McpTool = {
       runner?.close();
     }
     if (skipped.some((s) => s.includes("search budget"))) notes.push(`Search budget of ${SEARCH_BYTES_BUDGET / 1_000_000} MB reached: narrow the folder.`);
+    notes.push(...office.text());
 
     const avgLen = totalLen / (N || 1) || 1;
     const scored = cands.map((c) => {
@@ -532,12 +730,13 @@ export const docSearchTool: McpTool = {
       ...(skipped.length ? { skipped: skipped.slice(0, 10), ...(skipped.length > 10 ? { skipped_total: skipped.length } : {}) } : {}),
       results: scored.slice(0, k).map(({ c, score }) => ({
         file: c.file,
+        ...officePlace(c),
         ...(c.page !== undefined && c.line === undefined ? { page: c.page } : {}),
         ...(c.line !== undefined ? { line: c.line } : {}),
         score,
         snippet: c.snippet,
       })),
-      total_hits: scored.length,
+      total_hits: Math.max(matched, scored.length),
       ...(scored.length === 0 && N > 0 ? { hint: NO_HITS_HINT } : {}),
     });
   },
@@ -561,7 +760,7 @@ const NO_HITS_HINT =
 /** Matches counted per unit stop here (the count is then a floor). */
 const EXH_MAX_MATCHES_PER_UNIT = 10_000;
 
-interface Unit {
+interface Unit extends OfficePlace {
   file: string;
   /** Normalised section number ("1001", "501a", "5-2"), when the unit is a section. */
   id?: string;
@@ -576,25 +775,31 @@ const ID = String.raw`\d+[A-Za-z]?(?:-\d+)?`;
 // "§ 1001." / "§1001 Title": any text may follow. "Section 5." / "Artículo 5 -": the
 // number must end the line or be followed by punctuation, and the line stays short,
 // so a body sentence that merely starts with "Section 5 of this Act" is not a heading.
-const HEAD_SYMBOL = new RegExp(String.raw`^\s*§+\s*(${ID})(?![\w])`, "i");
-const HEAD_WORD = new RegExp(String.raw`^\s*(?:sec(?:tion|\.)?|art(?:[íi]culo|icle|\.)?)\s+(${ID})\s*(?:[.:–—-]|$)`, "i");
+// A Markdown "## " or "**" may come before.
+const MARKUP = String.raw`^\s{0,40}(?:#{1,6}\s{1,10})?(?:\*\*|__)?\s{0,10}`;
+const HEAD_SYMBOL = new RegExp(String.raw`${MARKUP}§+\s*(${ID})(?![\w])`, "i");
+const HEAD_WORD = new RegExp(String.raw`${MARKUP}(?:sec(?:tion|\.)?|art(?:[íi]culo|icle|\.)?)\s+(${ID})[º°]?(?:\*\*|__)?\s*(?:[.:–—-]|$)`, "i");
 
 const normId = (s: string) => s.toLowerCase().replace(/[º°\s]/g, "");
 
-function headingId(line: string): string | null {
+/** Longest line taken for a heading. In Word a paragraph is one line, and "Artículo 5. …" often opens it. */
+const HEAD_MAX = 120;
+
+function headingId(line: string, anyLength = false): string | null {
   const sym = HEAD_SYMBOL.exec(line);
   if (sym) return normId(sym[1]);
-  if (line.length > 120) return null;
+  if (line.length > HEAD_MAX && !anyLength) return null;
   const word = HEAD_WORD.exec(line);
   return word ? normId(word[1]) : null;
 }
 
 function unitsOf(doc: LoadedDoc): Unit[] {
+  if (doc.sheets) return passagesOf(doc);
   const lines: { text: string; page?: number; line: number }[] = [];
-  doc.pages.forEach((p, pi) => p.split("\n").forEach((text, li) => lines.push({ text, page: doc.paged ? pi + 1 : undefined, line: li + 1 })));
+  (doc.kind === "word" ? doc.pages.slice(0, 1) : doc.pages).forEach((p, pi) => p.split("\n").forEach((text, li) => lines.push({ text, page: doc.paged ? pi + 1 : undefined, line: li + 1 })));
   const starts: { at: number; id: string }[] = [];
   lines.forEach((l, i) => {
-    const id = headingId(l.text);
+    const id = headingId(l.text, doc.kind === "word");
     if (id) starts.push({ at: i, id });
   });
   if (starts.length === 0) return passagesOf(doc).map((u) => ({ ...u }));
@@ -612,6 +817,8 @@ function unitsOf(doc: LoadedDoc): Unit[] {
   };
   mk(0, starts[0].at);
   starts.forEach((st, i) => mk(st.at, i + 1 < starts.length ? starts[i + 1].at : lines.length, st.id));
+  // Footnotes, comments and page headers belong to no section.
+  if (doc.kind === "word") units.push(...passagesOf(doc).filter((u) => u.part !== undefined));
   return units;
 }
 
@@ -685,6 +892,7 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
   const skipped: string[] = [...listing.skipped];
   const notes: string[] = [];
   const noTextFiles: string[] = [];
+  const office = new OfficeNotes();
   // With files or subfolders that could not be read, the list is not complete.
   let complete = listing.skipped.length === 0 && listing.notAccepted.length === 0;
   if (listing.truncated) {
@@ -713,15 +921,21 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
     }
     let doc: LoadedDoc;
     try {
-      doc = await loadDoc(reader, f.path, limits);
+      doc = await loadDoc(reader, f.path, limits, env);
     } catch (err) {
       if (!listing.isDir) throw err;
       skipped.push(`${f.path} (${err instanceof Error ? err.message : String(err)})`);
       complete = false;
       continue;
     }
-    budget -= f.bytes;
+    budget -= searchCost(doc);
+    if (onlyImages(doc)) {
+      skipped.push(`${f.path} (a Word file with images and no text)`);
+      complete = false;
+      continue;
+    }
     files++;
+    office.add(doc);
     if (noText(doc)) {
       noTextFiles.push(f.path);
       complete = false;
@@ -747,7 +961,9 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
       } else {
         // The heading line is not a citation of the section itself.
         const nl = u.id ? u.text.indexOf("\n") : -1;
-        const skip = u.id ? (nl < 0 ? u.text.length : nl + 1) : 0;
+        const first = nl < 0 ? u.text.length : nl + 1;
+        // A long first line is the whole paragraph, not only its heading.
+        const skip = !u.id ? 0 : first > HEAD_MAX + 1 ? (HEAD_WORD.exec(u.text) ?? HEAD_SYMBOL.exec(u.text))?.[0].length ?? 0 : first;
         const body = u.text.slice(skip);
         let found: { id: string; at: number }[];
         if (custom) {
@@ -765,6 +981,7 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
     }
   }
   if (skipped.some((s) => s.includes("search budget"))) notes.push(`Search budget of ${SEARCH_BYTES_BUDGET / 1_000_000} MB reached: the list is NOT complete, narrow the folder.`);
+  notes.push(...office.text());
   if (mode === "refers_to" && !targetFound) notes.push(`No section numbered ${target} was found as a heading in the searched files, so these are citations of a number, not of a section that was located.`);
   if (mode === "refers_to" && sections === 0) notes.push("The files have no section headings (§ N, Section N, Artículo N): citations are still listed, per passage.");
 
@@ -784,6 +1001,7 @@ async function exhaustiveSearch(reader: LocalReader, args: Record<string, unknow
     next_offset: offset + page.length < hits.length ? offset + page.length : null,
     results: page.map(({ u, count, at }) => ({
       file: u.file,
+      ...officePlace(u),
       ...(u.id ? { section: u.id, heading: u.heading } : {}),
       ...(u.page !== undefined && u.line === undefined ? { page: u.page } : {}),
       ...(u.line !== undefined ? { line: u.line } : {}),
@@ -828,7 +1046,7 @@ export const docReadTool: McpTool = {
     if (!path) throw new Error("`path` is required.");
     const limits = limitsOf(env);
     const length = Math.min(Math.max(1, Math.floor(Number(args.length ?? READ_DEFAULT)) || READ_DEFAULT), READ_MAX);
-    const doc = await loadDoc(reader, path, limits);
+    const doc = await loadDoc(reader, path, limits, env);
     const hasPages = typeof args.pages === "string" && args.pages.trim() !== "";
     const hasSection = typeof args.section === "string" && args.section.trim() !== "";
     if (hasPages && hasSection) throw new Error("Use only one of `pages` and `section`.");
@@ -837,13 +1055,21 @@ export const docReadTool: McpTool = {
     let start = 0;
     let label: string | undefined;
     let hint = noText(doc) ? scanHint(env) : "";
+    const about = () => [hint, ...(doc.notes ?? [])].filter(Boolean).join(" ");
     if (hasPages) {
-      if (!doc.paged) throw new Error(hint ? `This PDF has no text to read. ${hint}` : "`pages` only applies to PDFs with a readable page structure. Use `offset` and `length`.");
+      if (!doc.paged) throw new Error(hint ? `This PDF has no text to read. ${hint}` : doc.sheets ? "`pages` only applies to PDFs. Use `section` with the name of a sheet." : "`pages` only applies to PDFs with a readable page structure. Use `offset` and `length`.");
       const wanted = parsePageSpec(String(args.pages));
       const bad = wanted.find((n) => n > doc.pages.length);
       if (bad !== undefined) throw new Error(`Page ${bad} is out of range: the document has ${doc.pages.length} page${doc.pages.length === 1 ? "" : "s"}.`);
       text = wanted.map((n) => `[Page ${n}]\n${doc.pages[n - 1] || NO_PAGE_TEXT}`).join("\n\n");
       hint ||= wanted.some((n) => !doc.pages[n - 1]) ? scanHint(env) : "";
+    } else if (hasSection && doc.sheets) {
+      const needle = fold(String(args.section).trim());
+      const at = [doc.sheets.findIndex((s) => fold(s.name) === needle), doc.sheets.findIndex((s) => fold(s.name).includes(needle))].find((i) => i >= 0);
+      if (at === undefined) throw new Error(`No sheet is called "${String(args.section)}". Sheets: ${doc.sheets.slice(0, 40).map((s) => s.name).join(", ")}.`);
+      text = doc.pages[at];
+      label = doc.sheets[at].name;
+      if (text.length > length) hint = `Only the first ${length} characters of the sheet: csv_query gives the rows and columns you ask for.`;
     } else if (hasSection) {
       const needle = fold(String(args.section).trim());
       const heads = headingsOf(doc);
@@ -851,23 +1077,18 @@ export const docReadTool: McpTool = {
       if (idx < 0) throw new Error(`No heading matches "${String(args.section)}". Run doc_outline to see the headings.`);
       const h = heads[idx];
       const next = heads.slice(idx + 1).find((x) => x.level <= h.level);
-      const all = doc.pages.map((p, i) => p.split("\n").map((l) => ({ l, page: i + 1 }))).flat();
-      const from = all.findIndex((x, i) => x.page === h.page && i >= 0 && headingOf(x.l)?.title === h.title);
-      let to = all.length;
-      if (next) {
-        const j = all.findIndex((x, i) => i > from && x.page === next.page && headingOf(x.l)?.title === next.title);
-        if (j > 0) to = j;
-      }
-      text = all.slice(from, to).map((x) => x.l).join("\n");
-      label = h.title;
+      const pages = (doc.kind === "word" ? doc.pages.slice(0, 1) : doc.pages).map((p) => p.split("\n"));
+      const indexOf = (x: Heading) => pages.slice(0, x.page - 1).reduce((n, p) => n + p.length, 0) + x.line - 1;
+      text = pages.flat().slice(indexOf(h), next ? indexOf(next) : undefined).join("\n");
+      label = clip(h.title, 120);
     } else {
-      const full = doc.paged ? doc.pages.map((p, i) => `[Page ${i + 1}]\n${p}`).join("\n\n") : doc.pages[0];
+      const full = fullText(doc);
       start = Math.max(0, Math.floor(Number(args.offset ?? 0)) || 0);
       const slice = full.slice(start, start + length);
-      return JSON.stringify({ path, offset: start, length: slice.length, total_chars: full.length, next_offset: start + slice.length < full.length ? start + slice.length : null, ...(hint ? { note: hint } : {}), text: slice });
+      return JSON.stringify({ path, offset: start, length: slice.length, total_chars: full.length, next_offset: start + slice.length < full.length ? start + slice.length : null, ...(about() ? { note: about() } : {}), text: slice });
     }
     const truncated = text.length > length;
-    return JSON.stringify({ path, ...(label ? { section: label } : {}), chars: Math.min(text.length, length), truncated, ...(hint ? { note: hint } : {}), text: text.slice(0, length) });
+    return JSON.stringify({ path, ...(label ? { section: label } : {}), chars: Math.min(text.length, length), truncated, ...(about() ? { note: about() } : {}), text: text.slice(0, length) });
   },
 };
 

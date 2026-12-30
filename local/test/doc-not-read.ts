@@ -1,4 +1,4 @@
-// doc_search on a folder with files it cannot read (Word, Excel, mail, photos,
+// doc_search on a folder with files it cannot read (old Word, PowerPoint, mail, photos,
 // links, a locked subfolder): it has to say so, and never call that list
 // complete. Measured on 30-12-2026 with 0.4.0: 40 Word contracts next to 40
 // text ones were left out in silence, and the answer was wrong 8 times of 8.
@@ -9,24 +9,24 @@ import { check, done, initialized, startClient, tmpDir } from "./_support.js";
 const dir = await tmpDir();
 const at = (...p: string[]) => path.join(dir, ...p);
 const text = "# Contract\n\nA lock-in clause of 6 months is agreed.\n";
-// The first bytes of a zip: what a .docx or .xlsx is.
+// The first bytes of a zip: what a .pptx is.
 const zip = Buffer.from("504b0304140000000800", "hex");
 
 await mkdir(at("mixed", "annex"), { recursive: true });
 await writeFile(at("mixed", "a.md"), text);
 await writeFile(at("mixed", "b.txt"), text);
-for (const n of ["c.docx", "d.DOCX", "e.xlsx", "annex/f.docx", "annex/g.eml", "annex/photo.jpg", "annex/README"]) await writeFile(at("mixed", ...n.split("/")), zip);
+for (const n of ["c.doc", "d.DOC", "e.pptx", "annex/f.doc", "annex/g.eml", "annex/photo.jpg", "annex/README"]) await writeFile(at("mixed", ...n.split("/")), zip);
 // Not documents: the lock file of an open Word document and what Windows leaves in a folder.
-for (const n of ["~$c.docx", "Thumbs.db", "desktop.ini"]) await writeFile(at("mixed", n), zip);
-await writeFile(at("mixed", ".hidden.docx"), zip);
+for (const n of ["~$c.doc", "Thumbs.db", "desktop.ini"]) await writeFile(at("mixed", n), zip);
+await writeFile(at("mixed", ".hidden.doc"), zip);
 await writeFile(at("mixed", "server.pem"), "PRIVATE");
 
 await mkdir(at("clean"));
 await writeFile(at("clean", "a.md"), text);
-await writeFile(at("clean", "~$a.docx"), zip);
+await writeFile(at("clean", "~$a.doc"), zip);
 
 await mkdir(at("word"));
-for (let i = 1; i <= 14; i++) await writeFile(at("word", `contract-${String(i).padStart(2, "0")}.docx`), zip);
+for (let i = 1; i <= 14; i++) await writeFile(at("word", `contract-${String(i).padStart(2, "0")}.doc`), zip);
 
 await mkdir(at("types"));
 await writeFile(at("types", "a.md"), text);
@@ -45,9 +45,9 @@ for (const [mode, query] of Object.entries(QUERY)) {
   const exhaustive = mode === "term" || mode === "refers_to";
   const m = await j({ path: at("mixed"), query, mode });
   const nr = m.json?.not_read;
-  check(nr?.total === 7 && nr.types[".docx"] === 3 && nr.types[".xlsx"] === 1 && nr.types[".eml"] === 1 && nr.types[".jpg"] === 1 && nr.types["(no extension)"] === 1, `${mode}: the files it cannot read are counted by type: ${JSON.stringify(nr)}`);
-  check(nr?.files.length === 7 && nr.files.every((f: string) => path.isAbsolute(f)) && nr.files.some((f: string) => f.endsWith("f.docx")), `${mode}: and named, those in subfolders too`);
-  check(/^7 files .*NOT searched/.test(nr?.note ?? "") && nr.note.includes(".docx 3"), `${mode}: with a note that says so: ${nr?.note}`);
+  check(nr?.total === 7 && nr.types[".doc"] === 3 && nr.types[".pptx"] === 1 && nr.types[".eml"] === 1 && nr.types[".jpg"] === 1 && nr.types["(no extension)"] === 1, `${mode}: the files it cannot read are counted by type: ${JSON.stringify(nr)}`);
+  check(nr?.files.length === 7 && nr.files.every((f: string) => path.isAbsolute(f)) && nr.files.some((f: string) => f.endsWith("f.doc")), `${mode}: and named, those in subfolders too`);
+  check(/^7 files .*NOT searched/.test(nr?.note ?? "") && nr.note.includes(".doc 3"), `${mode}: with a note that says so: ${nr?.note}`);
   check(!/hidden|server\.pem|~\$|Thumbs|desktop\.ini/.test(m.text), `${mode}: hidden files, keys and what the system leaves behind are not named`);
   check(m.json?.searched.files === 2 && (mode === "refers_to" || m.json.total_hits === 2), `${mode}: the readable files are searched as before`);
   check(m.text.indexOf('"not_read"') < m.text.indexOf('"results"'), `${mode}: it comes before the results`);
@@ -60,8 +60,8 @@ for (const [mode, query] of Object.entries(QUERY)) {
   check(word.json?.searched.files === 0 && word.json.not_read?.total === 14 && word.json.not_read.files.length === 10, `${mode}: a folder with only Word files is not "no matches": 14 counted, 10 named`);
   if (exhaustive) check(word.json?.complete === false, `${mode}: nor is that list complete`);
 
-  const one = await j({ path: at("mixed", "c.docx"), query, mode });
-  check(one.isError && /Unsupported file type: .*c\.docx\. Supported: pdf/.test(one.text), `${mode}: a single Word file is an error, not an empty result: ${one.text.slice(0, 120)}`);
+  const one = await j({ path: at("mixed", "c.doc"), query, mode });
+  check(one.isError && /Unsupported file type: .*c\.doc\. Supported: pdf/.test(one.text), `${mode}: a single Word file is an error, not an empty result: ${one.text.slice(0, 120)}`);
 }
 
 const types = await j({ path: at("types"), query: "lock-in", mode: "term" });

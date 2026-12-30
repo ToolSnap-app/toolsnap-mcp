@@ -5,4 +5,4 @@
  * version with that field to tell its user about an update. Raise it whenever
  * either text changes; test/skill-version.ts checks that the three agree.
  */
-export const SKILL_VERSION = "1.6.1";
+export const SKILL_VERSION = "1.7.0";

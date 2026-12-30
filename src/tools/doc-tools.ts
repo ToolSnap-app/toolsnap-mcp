@@ -7,7 +7,7 @@
 import type { McpTool } from "../mcp/types.js";
 import { extractPDFPages, NO_PAGE_TEXT, NO_TEXT, parsePageSpec } from "./pdf-text-extract.js";
 import { StreamingCSVParser } from "./csv-query.js";
-import { limitsOf, localPathError, scanHint, type InputEnv, type InputLimits, type LocalReader, type OfficeReader, type OfficeSheet, type RegexRunner } from "./input.js";
+import { limitsOf, localPathError, scanHint, type FileList, type InputEnv, type InputLimits, type LocalReader, type OfficeReader, type OfficeSheet, type RegexRunner } from "./input.js";
 
 type Kind = "pdf" | "csv" | "json" | "html" | "text" | "word" | "excel";
 
@@ -203,6 +203,17 @@ function typeOf(path: string): string {
   return /^\.[^\s]{1,12}$/.test(ext) ? ext : "other";
 }
 
+/** Files counted by type: the most frequent ones, and the rest added up. */
+function typesOf(paths: string[]): [string, number][] {
+  const count = new Map<string, number>();
+  for (const p of paths) count.set(typeOf(p), (count.get(typeOf(p)) ?? 0) + 1);
+  const named = [...count].filter(([t]) => t !== "other").sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const shown = named.slice(0, TYPES_SHOWN);
+  const rest = paths.length - shown.reduce((sum, [, n]) => sum + n, 0);
+  if (rest) shown.push(["other", rest]);
+  return shown;
+}
+
 /**
  * What a folder search says about the files it did not open because of their
  * type. Without it, 40 Word contracts next to 40 text ones are a folder of 40
@@ -210,12 +221,7 @@ function typeOf(path: string): string {
  */
 function notRead(paths: string[]): { not_read?: { total: number; types: Record<string, number>; files: string[]; note: string } } {
   if (paths.length === 0) return {};
-  const count = new Map<string, number>();
-  for (const p of paths) count.set(typeOf(p), (count.get(typeOf(p)) ?? 0) + 1);
-  const named = [...count].filter(([t]) => t !== "other").sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const shown = named.slice(0, TYPES_SHOWN);
-  const rest = paths.length - shown.reduce((sum, [, n]) => sum + n, 0);
-  if (rest) shown.push(["other", rest]);
+  const shown = typesOf(paths);
   const list = shown.map(([t, n]) => `${t} ${n}`).join(", ");
   return {
     not_read: {
@@ -404,15 +410,88 @@ function outlineSheet(s: OfficeSheet): Record<string, unknown> {
   };
 }
 
+/** Files looked at to describe a folder: names and sizes only, nothing is opened. */
+const MAX_LISTED = 20_000;
+/** Names shown of a long folder: its first ones and its last ones. */
+const NAMES = { first: { count: 30, chars: 2_250 }, last: { count: 10, chars: 750 } };
+const MAX_SUBFOLDERS = 20;
+
+/** A folder: how many files of each type, their names, and how to go on from there. */
+function outlineFolder(list: FileList, asked: string): string {
+  const dir = list.dir ?? asked;
+  const sep = dir.startsWith("/") ? "/" : "\\";
+  const relative = (p: string) => (p.startsWith(dir) ? p.slice(dir.endsWith(sep) ? dir.length : dir.length + 1) : p);
+  const names = list.files.map((f) => relative(f.path));
+  const inside = new Map<string, number>();
+  for (const n of names) if (n.includes(sep)) inside.set(n.split(sep)[0], (inside.get(n.split(sep)[0]) ?? 0) + 1);
+  const other = typesOf(list.notAccepted);
+  const notes = [
+    ...(names.length ? [] : ["There is no file here that these tools can read."]),
+    ...(list.truncated ? ["Too many files, or subfolders too deep: this is only part of the folder."] : []),
+  ];
+  return JSON.stringify({
+    type: "folder",
+    folder: dir,
+    files_total: names.length,
+    bytes: list.files.reduce((sum, f) => sum + f.bytes, 0),
+    types: Object.fromEntries(typesOf(names)),
+    ...(inside.size ? { subfolders: Object.fromEntries([...inside].slice(0, MAX_SUBFOLDERS)), ...(inside.size > MAX_SUBFOLDERS ? { subfolders_total: inside.size } : {}) } : {}),
+    ...(names.length ? { next: folderNext(names.length, inside.size > 0) } : {}),
+    ...(other.length
+      ? {
+          not_read: {
+            total: list.notAccepted.length,
+            types: Object.fromEntries(other),
+            files: list.notAccepted.slice(0, 10).map(relative),
+            note: "doc_search and doc_read do not read these types, so their results will say nothing about them: read them with another tool, or tell the user they were left out.",
+          },
+        }
+      : {}),
+    ...(notes.length ? { note: notes.join(" ") } : {}),
+    ...(list.skipped.length ? { skipped: list.skipped.slice(0, 10), ...(list.skipped.length > 10 ? { skipped_total: list.skipped.length } : {}) } : {}),
+    ...namesShown(names, sep),
+  });
+}
+
+/**
+ * The names, all of them or the two ends of the list. Cut after the first 40,
+ * a model took the last name it saw for the last one there is ("from
+ * contract-01 to contract-40", of 80): so the end is shown too, and each part
+ * says which one it is.
+ */
+function namesShown(names: string[], sep: string): Record<string, unknown> {
+  const { compare } = new Intl.Collator("en", { numeric: true });
+  // Those of the folder itself first: the others are at least counted by subfolder.
+  const all = [...names].sort((a, b) => Number(a.includes(sep)) - Number(b.includes(sep)) || compare(a, b));
+  const take = (list: string[], { count, chars }: { count: number; chars: number }) => {
+    let room = chars;
+    const end = list.slice(0, count).findIndex((n) => (room -= n.length) < 0);
+    return list.slice(0, end < 0 ? count : end);
+  };
+  const { first, last } = NAMES;
+  if (take(all, { count: first.count + last.count, chars: first.chars + last.chars }).length === all.length) return { files: all };
+  const head = take(all, first);
+  const tail = take([...all].reverse(), last).reverse();
+  return { first_files: head, files_not_shown: all.length - head.length - tail.length, last_files: tail };
+}
+
+/** The step that follows, said where the agent reads it: the files were only listed, not opened. */
+function folderNext(total: number, subfolders: boolean): string {
+  return (
+    'The files were listed, not opened. To find something in all of them, call doc_search with this folder as `path` (mode "term" returns every mention). For one file, `path` is `folder` plus its name.' +
+    (total > MAX_FILES ? ` doc_search reads ${MAX_FILES} files per call${subfolders ? ": search one subfolder at a time" : ""}.` : "")
+  );
+}
+
 export const docOutlineTool: McpTool = {
   name: "doc_outline",
-  title: "Outline a local document",
+  title: "Outline a local document or folder",
   description:
-    "Free, read-only, local. Map a document on disk without reading it into context: type, size, pages and detected headings for PDF/Markdown/HTML/text; columns, inferred types and estimated rows for CSV; headings of a Word file; sheets, columns, types and rows of an Excel one; shape for JSON. About 200 tokens. Then use doc_search to find a passage and doc_read to read it. Local companion only.",
-  annotations: { title: "Outline a local document", readOnlyHint: true, openWorldHint: false },
+    "Free, read-only, local. Map a document or a folder on disk without reading it into context: type, size, pages and detected headings for PDF/Markdown/HTML/text; columns, inferred types and estimated rows for CSV; headings of a Word file; sheets, columns, types and rows of an Excel one; shape for JSON; files by type, subfolders and names for a folder. About 200 tokens for a file. Then use doc_search to find a passage and doc_read to read it. Local companion only.",
+  annotations: { title: "Outline a local document or folder", readOnlyHint: true, openWorldHint: false },
   inputSchema: {
     type: "object",
-    properties: { path: { type: "string", description: "Local file path (pdf, docx, xlsx, csv, json, html, md, txt)." } },
+    properties: { path: { type: "string", description: "Local file (pdf, docx, xlsx, csv, json, html, md, txt) or folder." } },
     required: ["path"],
   },
   run() {
@@ -422,6 +501,9 @@ export const docOutlineTool: McpTool = {
     const reader = readerOf(env);
     const path = typeof args.path === "string" ? args.path : "";
     if (!path) throw new Error("`path` is required.");
+    // Asked first: a folder can be called "2024.pdf", and most have no ending at all.
+    const list = await reader.list?.(path, { maxFiles: MAX_LISTED, accept: (p) => kindOf(p) !== null });
+    if (list?.isDir) return outlineFolder(list, path);
     const kind = kindOf(path);
     if (!kind) throw unsupported(path);
     const limits = limitsOf(env);
@@ -430,8 +512,7 @@ export const docOutlineTool: McpTool = {
       const { rows, sampledAll, bytesSeen } = await csvHead(reader, path, 512 * 1024);
       const [header = [], ...body] = rows;
       const sample = body.slice(0, 2000);
-      const files = await reader.list?.(path, { maxFiles: 1 });
-      const size = files?.files[0]?.bytes ?? bytesSeen;
+      const size = list?.files[0]?.bytes ?? bytesSeen;
       // Bytes taken by the rows actually analysed (not the whole chunks read),
       // so the estimate holds however many rows one chunk carries.
       const enc = new TextEncoder();
@@ -1046,6 +1127,7 @@ export const docReadTool: McpTool = {
     if (!path) throw new Error("`path` is required.");
     const limits = limitsOf(env);
     const length = Math.min(Math.max(1, Math.floor(Number(args.length ?? READ_DEFAULT)) || READ_DEFAULT), READ_MAX);
+    if (!kindOf(path) && (await reader.list?.(path, { maxFiles: 0 }))?.isDir) throw new Error(`This is a folder: ${path}. doc_outline lists its files and doc_search searches all of them; doc_read takes one file.`);
     const doc = await loadDoc(reader, path, limits, env);
     const hasPages = typeof args.pages === "string" && args.pages.trim() !== "";
     const hasSection = typeof args.section === "string" && args.section.trim() !== "";

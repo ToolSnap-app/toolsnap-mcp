@@ -388,7 +388,7 @@ export function makeReader(guard: RootsGuard): LocalReader {
         }
       };
       await walk(real, 0, (await stat(real, { bigint: true })).dev);
-      return { files, truncated: truncated || tooDeep, isDir: true, skipped, notAccepted };
+      return { files, truncated: truncated || tooDeep, isDir: true, dir: real, skipped, notAccepted };
     },
   };
 }

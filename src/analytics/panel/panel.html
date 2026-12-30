@@ -1,185 +1,74 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light">
 <meta name="robots" content="noindex, nofollow">
-<title>toolsnap analytics</title>
+<title>ToolSnap Analytics</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" href="/img/favicon-32.png" sizes="32x32" type="image/png">
-<link rel="preload" href="/fonts/Supreme-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/RedditSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 /*__PANEL_CSS__*/
 </style>
 </head>
 <body>
+<!-- Iconos: Phosphor (MIT). i-line e i-bars son propios, con su misma rejilla y trazo. -->
 <svg hidden aria-hidden="true" focusable="false">
-  <symbol id="i-refresh" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.6 2.6v3.2h-3.2"/>
-  </symbol>
-  <symbol id="i-line" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M2 11.5l3.6-4 3 2.4L14 4.5"/>
-  </symbol>
-  <symbol id="i-bars" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-    <path d="M3 13.5V8M8 13.5V3.5M13 13.5V6.5"/>
-  </symbol>
-  <symbol id="i-prev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M10 3.5L5.5 8 10 12.5"/>
-  </symbol>
-  <symbol id="i-next" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M6 3.5L10.5 8 6 12.5"/>
-  </symbol>
+  <symbol id="i-wrench" viewBox="0 0 256 256"><path d="M226.76,69a8,8,0,0,0-12.84-2.88l-40.3,37.19-17.23-3.7-3.7-17.23,37.19-40.3A8,8,0,0,0,187,29.24,72,72,0,0,0,88,96,72.34,72.34,0,0,0,94,124.94L33.79,177c-.15.12-.29.26-.43.39a32,32,0,0,0,45.26,45.26c.13-.13.27-.28.39-.42L131.06,162A72,72,0,0,0,232,96,71.56,71.56,0,0,0,226.76,69ZM160,152a56.14,56.14,0,0,1-27.07-7,8,8,0,0,0-9.92,1.77L67.11,211.51a16,16,0,0,1-22.62-22.62L109.18,133a8,8,0,0,0,1.77-9.93,56,56,0,0,1,58.36-82.31l-31.2,33.81a8,8,0,0,0-1.94,7.1L141.83,108a8,8,0,0,0,6.14,6.14l26.35,5.66a8,8,0,0,0,7.1-1.94l33.81-31.2A56.06,56.06,0,0,1,160,152Z"/></symbol>
+  <symbol id="i-plugs-connected" viewBox="0 0 256 256"><path d="M237.66,18.34a8,8,0,0,0-11.32,0l-52.4,52.41-5.37-5.38a32.05,32.05,0,0,0-45.26,0L100,88.69l-6.34-6.35A8,8,0,0,0,82.34,93.66L88.69,100,65.37,123.31a32,32,0,0,0,0,45.26l5.38,5.37-52.41,52.4a8,8,0,0,0,11.32,11.32l52.4-52.41,5.37,5.38a32,32,0,0,0,45.26,0L156,167.31l6.34,6.35a8,8,0,0,0,11.32-11.32L167.31,156l23.32-23.31a32,32,0,0,0,0-45.26l-5.38-5.37,52.41-52.4A8,8,0,0,0,237.66,18.34Zm-116.29,161a16,16,0,0,1-22.62,0L76.69,157.25a16,16,0,0,1,0-22.62L100,111.31,144.69,156Zm57.94-57.94L156,144.69,111.31,100l23.32-23.31a16,16,0,0,1,22.62,0l22.06,22A16,16,0,0,1,179.31,121.37ZM88.57,35A8,8,0,0,1,103.43,29l8,20A8,8,0,0,1,96.57,55ZM24.57,93A8,8,0,0,1,35,88.57l20,8A8,8,0,0,1,49,111.43l-20-8A8,8,0,0,1,24.57,93ZM231.43,163a8,8,0,0,1-10.4,4.46l-20-8A8,8,0,1,1,207,144.57l20,8A8,8,0,0,1,231.43,163Zm-64,58.06A8,8,0,0,1,152.57,227l-8-20A8,8,0,0,1,159.43,201Z"/></symbol>
+  <symbol id="i-warning" viewBox="0 0 256 256"><path d="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z"/></symbol>
+  <symbol id="i-receipt" viewBox="0 0 256 256"><path d="M72,104a8,8,0,0,1,8-8h96a8,8,0,0,1,0,16H80A8,8,0,0,1,72,104Zm8,40h96a8,8,0,0,0,0-16H80a8,8,0,0,0,0,16ZM232,56V208a8,8,0,0,1-11.58,7.15L192,200.94l-28.42,14.21a8,8,0,0,1-7.16,0L128,200.94,99.58,215.15a8,8,0,0,1-7.16,0L64,200.94,35.58,215.15A8,8,0,0,1,24,208V56A16,16,0,0,1,40,40H216A16,16,0,0,1,232,56Zm-16,0H40V195.06l20.42-10.22a8,8,0,0,1,7.16,0L96,199.06l28.42-14.22a8,8,0,0,1,7.16,0L160,199.06l28.42-14.22a8,8,0,0,1,7.16,0L216,195.06Z"/></symbol>
+  <symbol id="i-binoculars" viewBox="0 0 256 256"><path d="M237.2,151.87v0a47.1,47.1,0,0,0-2.35-5.45L193.26,51.8a7.82,7.82,0,0,0-1.66-2.44,32,32,0,0,0-45.26,0A8,8,0,0,0,144,55V80H112V55a8,8,0,0,0-2.34-5.66,32,32,0,0,0-45.26,0,7.82,7.82,0,0,0-1.66,2.44L21.15,146.4a47.1,47.1,0,0,0-2.35,5.45v0A48,48,0,1,0,112,168V96h32v72a48,48,0,1,0,93.2-16.13ZM76.71,59.75a16,16,0,0,1,19.29-1v73.51a47.9,47.9,0,0,0-46.79-9.92ZM64,200a32,32,0,1,1,32-32A32,32,0,0,1,64,200ZM160,58.74a16,16,0,0,1,19.29,1l27.5,62.58A47.9,47.9,0,0,0,160,132.25ZM192,200a32,32,0,1,1,32-32A32,32,0,0,1,192,200Z"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 256 256"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></symbol>
+  <symbol id="i-warning-circle" viewBox="0 0 256 256"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm-8-80V80a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,172Z"/></symbol>
+  <symbol id="i-magnifying-glass" viewBox="0 0 256 256"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></symbol>
+  <symbol id="i-arrows-clockwise" viewBox="0 0 256 256"><path d="M224,48V96a8,8,0,0,1-8,8H168a8,8,0,0,1,0-16h28.69L182.06,73.37a79.56,79.56,0,0,0-56.13-23.43h-.45A79.52,79.52,0,0,0,69.59,72.71,8,8,0,0,1,58.41,61.27a96,96,0,0,1,135,.79L208,76.69V48a8,8,0,0,1,16,0ZM186.41,183.29a80,80,0,0,1-112.47-.66L59.31,168H88a8,8,0,0,0,0-16H40a8,8,0,0,0-8,8v48a8,8,0,0,0,16,0V179.31l14.63,14.63A95.43,95.43,0,0,0,130,222.06h.53a95.36,95.36,0,0,0,67.07-27.33,8,8,0,0,0-11.18-11.44Z"/></symbol>
+  <symbol id="i-arrow-down" viewBox="0 0 256 256"><path d="M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 256 256"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></symbol>
+  <symbol id="i-line" viewBox="0 0 256 256"><path fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" d="M32,184 L89.6,120 L137.6,158.4 L224,72"/></symbol>
+  <symbol id="i-bars" viewBox="0 0 256 256"><path fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" d="M48,208V128M128,208V48M208,208V96"/></symbol>
 </svg>
 
-<header class="top">
-  <h1 class="brand"><span>toolsnap</span><span class="brand-sub">analytics</span></h1>
-  <div class="top-right">
-    <span id="last-updated" class="updated" aria-live="polite">loading…</span>
-    <button type="button" id="refresh" class="btn" aria-busy="false" title="Reload now, skipping the 5-minute server cache">
-      <svg aria-hidden="true"><use href="#i-refresh"/></svg><span class="label">refresh</span>
-    </button>
-  </div>
-</header>
+<nav class="side" aria-label="Secciones">
+  <p class="brand">ToolSnap <span>Analytics</span></p>
+  <ul>
+    <li><a href="#herramientas" data-view="tools"><svg class="ico" aria-hidden="true"><use href="#i-wrench"/></svg>Herramientas</a></li>
+    <li><a href="#clientes" data-view="clients"><svg class="ico" aria-hidden="true"><use href="#i-plugs-connected"/></svg>Clientes</a></li>
+    <li><a href="#fallos" data-view="failures"><svg class="ico" aria-hidden="true"><use href="#i-warning"/></svg>Fallos</a></li>
+    <li><a href="#compras" data-view="purchases"><svg class="ico" aria-hidden="true"><use href="#i-receipt"/></svg>Compras</a></li>
+    <li><a href="#directorios" data-view="directories"><svg class="ico" aria-hidden="true"><use href="#i-binoculars"/></svg>Directorios</a></li>
+  </ul>
+  <div class="health" data-panel="health"></div>
+</nav>
 
-<main id="main" aria-busy="false">
-  <div id="notice" class="notice" role="alert" hidden></div>
-  <div id="health" class="health" role="status"></div>
+<div class="sheet" id="sheet">
+  <header class="head">
+    <h1 id="title">Herramientas</h1>
+    <div class="seg" id="period" role="group" aria-label="Periodo">
+      <button type="button" data-days="1" aria-pressed="false">24 h</button>
+      <button type="button" data-days="7" aria-pressed="false">7 días</button>
+      <button type="button" data-days="30" aria-pressed="true">30 días</button>
+      <button type="button" data-days="90" aria-pressed="false">90 días</button>
+      <button type="button" data-days="365" aria-pressed="false">1 año</button>
+    </div>
+    <div class="seg" id="traffic" role="group" aria-label="Tráfico">
+      <button type="button" data-internal="0" aria-pressed="true" title="Sin nuestras llamadas">Externo</button>
+      <button type="button" data-internal="1" aria-pressed="false" title="Contando también nuestras llamadas y los escáneres">Con lo interno</button>
+    </div>
+    <button type="button" class="act" id="refresh" aria-busy="false" title="Volver a cargar, sin usar los datos guardados"><svg class="ico" aria-hidden="true"><use href="#i-arrows-clockwise"/></svg><span id="updated">Cargando</span></button>
+  </header>
+  <main class="body" id="main" aria-busy="true">
+    <div class="notice" id="notice" role="alert" hidden></div>
+    <div data-panel="alerts"></div>
+    <section data-panel="overview" aria-label="Todas las herramientas juntas"><p class="state" role="status">Cargando los datos</p></section>
+    <section data-panel="money" aria-label="Saldo y cobros" hidden></section>
+    <section data-panel="table" aria-label="Detalle por filas" hidden></section>
+  </main>
+  <aside class="detail" data-panel="detail" aria-label="Ficha" hidden></aside>
+</div>
 
-  <nav class="bar" aria-label="Panel controls">
-    <div class="tabs" role="tablist" aria-label="Sections">
-      <button type="button" class="tab" role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="true" data-tab="overview">Overview</button>
-      <button type="button" class="tab" role="tab" id="tab-logs" aria-controls="view-logs" aria-selected="false" data-tab="logs">Registros</button>
-    </div>
-    <div class="controls">
-      <div class="seg" role="group" aria-label="Time range">
-        <button type="button" data-days="1" aria-pressed="false">24h</button>
-        <button type="button" data-days="7" aria-pressed="false">7d</button>
-        <button type="button" data-days="30" aria-pressed="true">30d</button>
-        <button type="button" data-days="90" aria-pressed="false">90d</button>
-        <button type="button" data-days="365" aria-pressed="false">1y</button>
-      </div>
-      <div class="seg" role="group" aria-label="Intraday granularity" id="gran" hidden>
-        <button type="button" data-granularity="30m" aria-pressed="false">30m</button>
-        <button type="button" data-granularity="1h" aria-pressed="true">1h</button>
-        <button type="button" data-granularity="4h" aria-pressed="false">4h</button>
-      </div>
-      <div class="seg" role="group" aria-label="Chart type">
-        <button type="button" data-view="line" aria-pressed="true"><svg aria-hidden="true"><use href="#i-line"/></svg>line</button>
-        <button type="button" data-view="bar" aria-pressed="false"><svg aria-hidden="true"><use href="#i-bars"/></svg>bars</button>
-      </div>
-      <div class="seg" role="group" aria-label="Traffic source" title="external = real demand only · + internal also counts our own dev and testing traffic">
-        <button type="button" data-internal="0" aria-pressed="true">external</button>
-        <button type="button" data-internal="1" aria-pressed="false">+ internal</button>
-      </div>
-    </div>
-  </nav>
-  <p id="retention" class="retention" hidden></p>
-
-  <section id="view-overview" role="tabpanel" aria-labelledby="tab-overview">
-    <div class="kpis">
-      <article class="kpi" data-kpi="calls" data-state="loading">
-        <p class="kpi-value"><span class="num">–</span><span class="delta"></span></p>
-        <p class="kpi-label">Calls <span class="win"></span></p>
-        <p class="kpi-sub">MCP tool calls</p>
-      </article>
-      <article class="kpi" data-kpi="revenue" data-state="loading">
-        <p class="kpi-value"><span class="num">–</span><span class="delta"></span></p>
-        <p class="kpi-label">Revenue <span class="win"></span></p>
-        <p class="kpi-sub">usage, USDC (credit purchases excluded)</p>
-      </article>
-      <article class="kpi" data-kpi="agents" data-state="loading">
-        <p class="kpi-value"><span class="num">–</span><span class="delta"></span></p>
-        <p class="kpi-label">Unique agents <span class="win"></span></p>
-        <p class="kpi-sub"></p>
-      </article>
-      <article class="kpi" data-kpi="paywall" data-state="loading">
-        <p class="kpi-value"><span class="num">–</span><span class="delta"></span></p>
-        <p class="kpi-label">Paywall → paid <span class="win"></span></p>
-        <p class="kpi-sub"></p>
-      </article>
-    </div>
-
-    <div class="grid grid-2">
-      <section class="panel" data-panel="calls-chart" data-state="loading" aria-labelledby="h-calls-chart">
-        <h2 id="h-calls-chart">Calls <span class="win"></span></h2>
-        <div class="panel-body"></div>
-      </section>
-      <section class="panel" data-panel="revenue-chart" data-state="loading" aria-labelledby="h-revenue-chart">
-        <h2 id="h-revenue-chart">Revenue <span class="win"></span><span class="note">USDC</span></h2>
-        <div class="panel-body"></div>
-      </section>
-    </div>
-
-    <div class="grid grid-3">
-      <section class="panel" data-panel="top-tools" data-state="loading" aria-labelledby="h-top-tools">
-        <h2 id="h-top-tools">Top tools <span class="win"></span></h2>
-        <div class="panel-body"></div>
-      </section>
-      <section class="panel" data-panel="payment-mix" data-state="loading" aria-labelledby="h-payment-mix">
-        <h2 id="h-payment-mix">Payment mix <span class="win"></span></h2>
-        <div class="panel-body"></div>
-      </section>
-      <section class="panel" data-panel="credits" data-state="loading" aria-labelledby="h-credits">
-        <h2 id="h-credits">Credits <span class="note">balances table</span></h2>
-        <div class="panel-body"></div>
-      </section>
-    </div>
-
-    <div class="grid grid-2">
-      <section class="panel" data-panel="surface" data-state="loading" aria-labelledby="h-surface">
-        <h2 id="h-surface">Calls by surface <span class="win"></span></h2>
-        <div class="panel-body"></div>
-      </section>
-      <section class="panel" data-panel="paywall" data-state="loading" aria-labelledby="h-paywall">
-        <h2 id="h-paywall">Paywall → conversion <span class="win"></span><span class="note">agents</span></h2>
-        <div class="panel-body"></div>
-      </section>
-    </div>
-
-    <div class="grid grid-wide">
-      <section class="panel" data-panel="errors" data-state="loading" aria-labelledby="h-errors">
-        <h2 id="h-errors">Tool errors <span class="win"></span></h2>
-        <div class="panel-body"></div>
-      </section>
-      <section class="panel" data-panel="latency" data-state="loading" aria-labelledby="h-latency">
-        <h2 id="h-latency">Latency by tool <span class="win"></span></h2>
-        <div class="panel-body"></div>
-      </section>
-    </div>
-  </section>
-
-  <section id="view-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
-    <div class="grid grid-wide">
-      <section class="panel" data-panel="funnel" data-state="loading" aria-labelledby="h-funnel">
-        <h2 id="h-funnel">Surface funnel <span class="note">connects 7d · sessions 30d</span></h2>
-        <div class="panel-body"></div>
-      </section>
-      <section class="panel" data-panel="directory" data-state="loading" aria-labelledby="h-directory">
-        <h2 id="h-directory">Directory coverage <span class="win">7d</span></h2>
-        <div class="panel-body"></div>
-      </section>
-    </div>
-    <div class="grid">
-      <section class="panel" data-panel="listings" data-state="loading" aria-labelledby="h-listings">
-        <h2 id="h-listings">Directory listings</h2>
-        <div class="panel-body"></div>
-      </section>
-    </div>
-    <div class="grid">
-      <section class="panel" data-panel="failures" data-state="loading" aria-labelledby="h-failures">
-        <h2 id="h-failures">Recent failures <span class="win">30d</span><span class="note">402 handshakes excluded</span></h2>
-        <div class="panel-body"></div>
-      </section>
-    </div>
-    <div class="grid">
-      <section class="panel" data-panel="purchases" data-state="loading" aria-labelledby="h-purchases">
-        <h2 id="h-purchases">Credit purchases <span class="win">365d</span></h2>
-        <div class="panel-body"></div>
-      </section>
-    </div>
-  </section>
-</main>
 <script type="module">
 /*__PANEL_JS__*/
 </script>

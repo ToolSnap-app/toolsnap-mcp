@@ -14,6 +14,11 @@ const spy = { nodeArgs: ["--import", pathToFileURL(path.join(here, "net-spy.mjs"
 const netAttempts = (lines: string[]) => lines.join("").split("\n").filter((l) => l.startsWith("NETATTEMPT"));
 const c = startClient(["--offline", "--root", dir], spy);
 const init = await c.call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+{
+  const how = String(init.result?.instructions ?? "");
+  check(["doc_outline", "doc_search", "doc_read", "pdf_ocr", "csv_query", "output_path"].every((t) => how.includes(t)), "the instructions name what to use for each kind of file");
+  check(/words, not meaning/.test(how) && how.length < 1500 && !/tool_catalog/.test(how), `and say how to search, briefly, without the server's tools (${how.length} characters)`);
+}
 check(JSON.stringify(init.result.capabilities) === '{"tools":{}}', "offline the list never changes: tools.listChanged is not declared");
 c.notify("notifications/initialized");
 

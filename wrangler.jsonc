@@ -128,7 +128,8 @@
     // checks its ETH balance on Base against Unai's $5 floor / $50 cap.
     "RELAYER_ADDRESS": "0xd5F96b537A05f196091502bCde038C572f88efba",
     // Fase 19.1: payer identifiers flagged as internal traffic in analytics
-    // (own relay wallet used by Hermes + admin-key traffic).
+    // (own relay wallet used by Hermes + admin-key traffic). This repo is public:
+    // any other wallet or account of ours goes in the INTERNAL_PAYERS secret.
     "INTERNAL_WALLETS": "0xd5F96b537A05f196091502bCde038C572f88efba,admin",
     // screenshot_url (Fase 11.2): public base URL for the R2 screenshots bucket.
     // r2.dev managed public URL (enabled 2026-06-25). Swap for a custom domain later.

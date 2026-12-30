@@ -4,6 +4,7 @@
  *
  *   npx tsx scripts/panel-preview.ts            # http://127.0.0.1:8798/analytics
  *   PORT=9000 npx tsx scripts/panel-preview.ts
+ *   PAYLOAD=fichero.json npx tsx scripts/panel-preview.ts   # un DashboardData guardado en el disco (nunca en el repo)
  *
  * Escenarios para probar estados (cookie o query, se recuerda por proceso):
  *   /analytics/data?scenario=ok|problems|empty  · /analytics/data?status=502
@@ -64,6 +65,11 @@ const server = createServer(async (req, res) => {
         return;
       }
       await new Promise((r) => setTimeout(r, 350)); // latencia visible para ver los esqueletos
+      if (process.env.PAYLOAD && scenario === "ok") {
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        res.end(await readFile(process.env.PAYLOAD, "utf8"));
+        return;
+      }
       const data = buildDashboardFixture(Date.now(), { scenario, seed: url.searchParams.get("include_internal") === "1" ? 11 : 7 });
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
       res.end(JSON.stringify(data));

@@ -21,6 +21,8 @@ import { makeRegexRunner } from "./regex-runner.js";
 import { newQuota, checkOutput, writeOutput } from "./output.js";
 import { VERSION } from "./version.js";
 import { decide, PAGES_TOOLS, type Decision } from "./routing.js";
+import { EXCEL_PROPS, excelQuery, officeRefusal } from "./excel-query.js";
+import { officeReader } from "./office.js";
 import { documentPages, fitPages, sentLine, type PagesResult } from "./pages.js";
 import type { Remote, RpcResponse } from "./remote.js";
 import type { Payer } from "./payments.js";
@@ -41,6 +43,19 @@ const FAST_RETRY_LIMIT_MS = 2000;
 // waiting twice as long each time.
 const RETRY_FIRST_MS = 1000;
 const RETRY_MAX_MS = 300_000;
+
+/**
+ * The one text every client gets with the tools (a skill or a rules file may
+ * not be there): how to read, how to search, and what these tools do not do.
+ */
+const HOW_TO =
+  "Long document or folder: doc_outline, then doc_search, then doc_read, instead of loading it. " +
+  "doc_search compares words, not meaning: use the words of the document, in its own language, and try others before saying something is not there; for every mention, mode \"term\". It reads Word and Excel too, but not PowerPoint, mail or images: files under not_read were left out, so read them another way or say so. " +
+  "A PDF without text is a scan: read it with pdf_ocr. " +
+  "csv_query filters and sorts the rows of a CSV or an Excel sheet but does not add up or join: for totals, use code if you can run it. " +
+  "output_path writes a long result to a file in toolsnap-out/.";
+const INSTRUCTIONS_OFFLINE = `ToolSnap local companion (offline). Reads files only inside the shared folders (--root, or your client's roots). ${HOW_TO}`;
+const INSTRUCTIONS_ONLINE = `ToolSnap, with a local companion. Tools given a local path run on this machine, inside the shared folders (--root, or your client's roots); everything else runs on mcp.toolsnap.app. ${HOW_TO} More tools: tool_catalog, then use_tool.`;
 
 const FILE_TOOLS: McpTool[] = [pdfTextExtractTool, csvQueryTool, jsonQueryTool, htmlToMarkdownTool, htmlTableExtractTool];
 
@@ -67,6 +82,7 @@ function definition(t: McpTool, offline: boolean) {
   const props: Record<string, unknown> = { ...t.inputSchema.properties };
   if ((PATH_TOOLS as readonly string[]).includes(t.name)) {
     props.path = PATH_SCHEMA_PROPERTY;
+    if (t.name === csvQueryTool.name) Object.assign(props, { path: { ...PATH_SCHEMA_PROPERTY, description: "Local CSV, or Excel workbook (.xlsx, .xlsm). Not with url or the inline argument." } }, EXCEL_PROPS);
     // Offline: a URL can only fail, so it is not advertised. Online it is
     // forwarded to the server, which fetches it.
     if (offline) {
@@ -81,7 +97,7 @@ function definition(t: McpTool, offline: boolean) {
   return {
     name: t.name,
     ...(title ? { title } : {}),
-    description: t.description,
+    description: t.name === csvQueryTool.name ? `${t.description} With \`path\`, also the sheets of an Excel workbook (.xlsx, .xlsm).` : t.description,
     inputSchema: { ...t.inputSchema, properties: props },
     ...(annotations ? { annotations } : {}),
   };
@@ -117,7 +133,7 @@ const ok = (r: unknown): Outcome => ({ result: r });
 /** Path schema added to a remote tool that turns a local file into pages. */
 const PAGES_PATH_PROPERTY = {
   type: "string",
-  description: "Local file (pdf, html, md, txt) on this machine. The companion extracts its text here and sends only the text as pages; the file is not uploaded. Not with pages.",
+  description: "Local file (pdf, docx, xlsx, html, md, txt) on this machine. The companion extracts its text here and sends only the text as pages; the file is not uploaded. Not with pages.",
 } as const;
 
 /** A remote tool as listed, with `path` added where the companion can turn it into pages. */
@@ -150,6 +166,7 @@ export function createServer(opts: ServerOptions) {
     limits: { localFileBytes: LOCAL_FILE_BYTES, localPdfBytes: LOCAL_PDF_BYTES },
     regexRunner: () => makeRegexRunner(regexPattern),
     ocrTool: pdfOcrTool.name,
+    office: officeReader,
   };
   const byName = new Map(localTools().map((t) => [t.name, t]));
   const quota = newQuota();
@@ -231,7 +248,14 @@ export function createServer(opts: ServerOptions) {
         if (args.page_images === true) return { content: await runPagePictures(args, deps) };
         return text(await runPdfOcr({ ...rest, ...(output_path !== undefined ? { output_path } : {}), ...(overwrite !== undefined ? { overwrite } : {}) }, deps));
       }
-      const result = tool.runWithEnv ? await tool.runWithEnv(rest, env) : await tool.run(rest);
+      let result: string;
+      const file = (PATH_TOOLS as readonly string[]).includes(name) && typeof rest.path === "string" ? rest.path : "";
+      const refusal = file ? officeRefusal(name, file) : null;
+      if (name === csvQueryTool.name && /\.xls[xm]$/i.test(file)) {
+        if (rest.url || rest.csv) throw new Error("Provide only one of `url`, `csv` or `path`.");
+        result = await excelQuery(rest, env);
+      } else if (refusal) throw new Error(refusal);
+      else result = tool.runWithEnv ? await tool.runWithEnv(rest, env) : await tool.run(rest);
       if (typeof output_path === "string" && output_path) {
         return text(await writeOutput(guard, opts.outDir, output_path, result, overwrite === true, quota));
       }
@@ -395,9 +419,7 @@ export function createServer(opts: ServerOptions) {
             // Offline the list never changes.
             capabilities: { tools: offline ? {} : { listChanged: true } },
             serverInfo: { name: "toolsnap", version: VERSION },
-            instructions: offline
-              ? "ToolSnap local companion (offline). Reads files only inside the shared folders (--root, or your client's roots). Use doc_outline, then doc_search, then doc_read on large documents instead of loading them; pass output_path to write a result to a file in toolsnap-out/."
-              : "ToolSnap, with a local companion. Tools given a local path run on this machine, inside the shared folders (--root, or your client's roots); everything else runs on mcp.toolsnap.app. Use doc_outline, then doc_search, then doc_read on large documents instead of loading them. More tools: tool_catalog, then use_tool.",
+            instructions: offline ? INSTRUCTIONS_OFFLINE : INSTRUCTIONS_ONLINE,
           }),
         );
         return;

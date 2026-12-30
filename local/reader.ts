@@ -295,6 +295,9 @@ async function openRegular(real: string, p: string) {
   return { fh, st };
 }
 
+/** Not documents: the lock file Office keeps next to an open one, and what Windows leaves in a folder. */
+const systemLeftover = (name: string) => name.startsWith("~$") || /^(thumbs\.db|desktop\.ini)$/i.test(name);
+
 const MAX_DEPTH = 12;
 const MAX_VISITED = 20_000;
 
@@ -332,10 +335,11 @@ export function makeReader(guard: RootsGuard): LocalReader {
     async list(p, { maxFiles, accept }) {
       const real = await guard.resolveExisting(p);
       const st = await stat(real);
-      if (st.isFile()) return { files: [{ path: real, bytes: st.size }], truncated: false, isDir: false, skipped: [] };
+      if (st.isFile()) return { files: [{ path: real, bytes: st.size }], truncated: false, isDir: false, skipped: [], notAccepted: [] };
       if (!st.isDirectory()) throw notRegular(p);
       const files: { path: string; bytes: number }[] = [];
       const skipped: string[] = [];
+      const notAccepted: string[] = [];
       const never = await neverUsed();
       let truncated = false; // stop: too many files or entries
       let tooDeep = false; // keep going, but say part was not searched
@@ -366,7 +370,10 @@ export function makeReader(guard: RootsGuard): LocalReader {
             }
             await walk(full, depth + 1, st?.dev);
           } else if (e.isFile()) {
-            if (accept && !accept(full)) continue;
+            if (accept && !accept(full)) {
+              if (!systemLeftover(e.name) && !forbiddenText(full, never)) notAccepted.push(full);
+              continue;
+            }
             const st = await stat(full, { bigint: true }).catch(() => null);
             if (st && (await forbiddenEntry(full, st, dev, never))) continue;
             if (files.length >= maxFiles) {
@@ -375,11 +382,13 @@ export function makeReader(guard: RootsGuard): LocalReader {
             }
             if (st) files.push({ path: full, bytes: Number(st.size) });
             else skipped.push(`${full} (unreadable)`);
+          } else if (e.isSymbolicLink() && !forbiddenText(full, never)) {
+            skipped.push(`${full} (symbolic link, not followed)`);
           }
         }
       };
       await walk(real, 0, (await stat(real, { bigint: true })).dev);
-      return { files, truncated: truncated || tooDeep, isDir: true, skipped };
+      return { files, truncated: truncated || tooDeep, isDir: true, dir: real, skipped, notAccepted };
     },
   };
 }

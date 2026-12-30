@@ -63,7 +63,7 @@ options, transport stdio. To keep everything on your machine, add `--offline`.
 Check it from a terminal: `npx -y toolsnap --version`.
 
 `npx -y toolsnap` takes the latest version each time it starts. To stay on one
-version (it can sign payments if you give it a wallet), write `toolsnap@0.3.0`
+version (it can sign payments if you give it a wallet), write `toolsnap@0.5.1`
 instead and update on purpose. Every version is published from this
 repository's workflow with npm provenance: `npm audit signatures` checks it.
 
@@ -216,7 +216,8 @@ fail here. `output_path` works only with the tools that run here. The table is
 
 For `doc_find`, `doc_ask` and `doc_extract`, the companion extracts the text
 here and sends `pages: [{page, text}]`: one entry per PDF page, or chunks of
-about 3,000 characters for text, markdown and HTML. At most 2 MB of text: above
+about 3,000 characters for text, markdown, HTML, Word (with its footnotes,
+comments and page headers) and Excel. At most 2 MB of text: above
 that, the 60 pages or chunks that best match the question (`about` or
 `question`, by BM25) are picked here and sent with their original numbers;
 `doc_extract`, which has no question, refuses. Every answer for which local
@@ -239,12 +240,21 @@ needs and `npx -y toolsnap@latest`.
 
 | Tool | Does |
 |---|---|
-| `pdf_text_extract`, `csv_query`, `json_query`, `html_to_markdown`, `html_table_extract` | The same tools as the remote server, with `path` instead of `url` or inline data. CSV is read as a stream (no size cap; one field or row stops at 10 MB). PDF up to 200 MB; JSON, HTML and text up to 50 MB. |
-| `doc_outline` | Type, size, pages and headings (or columns and types for CSV, shape for JSON), about 200 tokens. |
-| `doc_search` | BM25 or regex over a file or a folder: file, page or line, score and a short snippet. Reads at most 100 MB per search. `mode: "term"` and `mode: "refers_to"` are exhaustive: the complete list of sections that contain a literal term, or that cite a given section (`§ N`, `section N`, `artículo N`, or your own `ref_pattern`), in document order, paged with `limit` (max 200) and `offset`, with `total_hits`, `next_offset` and `complete`. No model is involved. A regex that takes over 2 s on one passage is stopped with an error; a regex search as a whole stops at 10 s and returns the hits found so far. |
-| `doc_read` | A page range, a section by heading, or a character window. |
+| `pdf_text_extract`, `csv_query`, `json_query`, `html_to_markdown`, `html_table_extract` | The same tools as the remote server, with `path` instead of `url` or inline data. CSV is read as a stream (no size cap; one field or row stops at 10 MB). PDF up to 200 MB; JSON, HTML and text up to 50 MB. `csv_query` also takes an Excel workbook: `sheet` picks one by name or number (needed when several have data), `header_row` says which row names the columns, and the answer says which ones were used. |
+| `doc_outline` | Type, size, pages and headings (or columns and types for CSV, the same for each sheet of an Excel workbook, shape for JSON), about 200 tokens. For a folder: how many files of each type, its subfolders and the names of its files (the first 30 and the last 10 when there are more than 40), without opening any; the types that are not read are counted apart. |
+| `doc_search` | BM25 or regex over a file or a folder: file, page, line or sheet and row, score and a short snippet. Reads at most 100 MB per search. `mode: "term"` and `mode: "refers_to"` are exhaustive: every section, in the files it can read, that contain a literal term, or that cite a given section (`§ N`, `section N`, `artículo N`, or your own `ref_pattern`), in document order, paged with `limit` (max 200) and `offset`, with `total_hits`, `next_offset` and `complete`. No model is involved. A regex that takes over 2 s on one passage is stopped with an error; a regex search as a whole stops at 10 s and returns the hits found so far. PDFs without text (scans) are listed in `no_text`, because their pages were not searched, and an exhaustive list with one of them is not `complete`: read them with `pdf_ocr`. Files of other types in the folder (PowerPoint, mail, images, old `.doc` and `.xls`) are not searched either: they come back in `not_read`, counted by type, and the list is not `complete`. Symbolic links and subfolders that cannot be opened are named in `skipped`. |
+| `doc_read` | A page range, a section by heading, a sheet by its name, or a character window. |
 | `pdf_ocr` | OCR for a **scanned** PDF (a photocopy, fax or phone scan with no text layer): the text of each page, and with `output_path` a searchable copy (`.pdf`) in the output folder. See below. |
 | `output_path` (on every tool) | Write the result to a file and return a receipt (absolute path, bytes, sha256, first lines). See below. |
+
+### Word and Excel files
+
+`doc_outline`, `doc_search`, `doc_read` and `csv_query` read `.docx`, `.docm`, `.xlsx` and `.xlsm` with no other program and no extra package. They only read: nothing is written back and no macro runs.
+
+- **Word:** the text in order, a table row per line, the headings, and the numbers that Word draws and does not keep in the text ("4.2", "Article 5."). Footnotes, comments and page headers come after the text. Text deleted with tracked changes and hidden text are left out, and a `note` says so. Pictures are counted, not read. There are no page numbers: Word works them out when it prints.
+- **Excel:** every sheet, hidden ones included and marked. Dates come as `2026-03-01`, percentages as `21%`, and codes with leading zeros keep them. A formula gives the result saved in the file; when there is none, the formula itself, and the answer says how many. Charts and pictures are not read.
+- **Not read:** `.doc`, `.xls`, `.xlsb`, PowerPoint, OpenDocument, and files with a password. The error says to save a copy as `.docx` or `.xlsx`.
+- **Limits:** 50 MB per file, 200 MB once unpacked, 5 million cells and 100 million characters per workbook. A workbook at that limit takes about 4 seconds and 900 MB of memory.
 
 ### OCR of scanned PDFs (`pdf_ocr`)
 

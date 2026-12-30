@@ -695,10 +695,13 @@ export async function dispatch(
   // for unique_payers_30d and any per-agent metric. This resolves a stable
   // salted-hash pseudonym once per request instead (see anonPayerId).
   const anonPayer = await anonPayerId(env.ANALYTICS_HASH_SALT, clientIp);
+  // Our own account counts as internal whichever key or token it uses. An API
+  // key is only known once verified, further down.
+  let callerAccount: string | null = oauthIdentity?.accountId ?? null;
   const log = (event: Omit<AnalyticsEvent, "clientName" | "clientVersion" | "sessionId">) =>
     writeEvent(
       env,
-      { ...event, clientName: surface.name, clientVersion: surface.version, sessionId: sessionId || null },
+      { ...event, accountId: callerAccount, clientName: surface.name, clientVersion: surface.version, sessionId: sessionId || null },
       ctx
     );
 
@@ -736,6 +739,7 @@ export async function dispatch(
             latencyMs: 0,
             client: clientUA,
             internal: isInternal,
+            accountId: callerAccount,
             clientName: connectSurface.name,
             clientVersion: connectSurface.version,
             sessionId: sessionId || null,
@@ -908,6 +912,7 @@ export async function dispatch(
       }
       if (apiKeyAccount) {
         ctx.waitUntil(touchKey(env.PREPAID_DB, apiKeyAccount.keyId));
+        callerAccount = apiKeyAccount.accountId;
       }
 
       // -----------------------------------------------------------------------

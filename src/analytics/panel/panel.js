@@ -1,563 +1,581 @@
-// Fase 25.18 — app del panel /analytics (DOM). Las funciones puras viven en
-// panel-lib.js; panel.ts concatena ambos ficheros en un script inline (type module)
-// y retira esta linea de import al ensamblar (test/analytics-panel.ts lo comprueba).
+// App del panel /analytics (DOM), diseno «Mesa, una grafica». Las funciones
+// puras viven en panel-lib.js; panel.ts concatena ambos ficheros en un script
+// inline (type module) y retira esta linea de import al ensamblar
+// (test/analytics-panel.ts lo comprueba).
 import {
-  PAGE_SIZES, fmt, fmtUsd, fmtPct, fmtMs, esc, timeLabel, truncatePayer, tfLabel, winKey, winLabel,
-  seriesForTimeframe, niceMax, formatXLabel, formatFullDate, paginate, paywallRate,
-  groupSurface, cogsSummary, partialLabel, funnelRows, healthSummary, retentionParts, sanitizeState, classifyDataResponse,
+  SECTIONS, DETAIL_DAYS, fmt, fmtUsd, fmtMs, fmtPct, plural, esc, clock, madridDay, when, shortId, listEs, periodLabel, detailDays,
+  buildModel, dailyOf, weekTrend, trendLabel, pointsFor, detailPoints, niceTop, periodTotal, changeLabel, sanitizeState, classifyDataResponse,
 } from './panel-lib.js';
 
 // ---------------------------------------------------------------------------
 // Estado
 // ---------------------------------------------------------------------------
 const LS_KEY = 'ts_panel';
-// Fase 25.20 — marca de una recarga pedida por el boton refresh con la sesion
+// Fase 25.20 — marca de una recarga pedida por el boton de cargar con la sesion
 // de Access caducada: al volver, la primera carga salta la cache del servidor.
 const RELOAD_FRESH_KEY = 'ts_panel_reload_fresh';
 // true mientras esta carga venga de esa recarga: si Access sigue sin sesion, no
 // se recarga otra vez (evita un bucle si el login de Access no se completa).
 let reloadedForSession = false;
-const DEFAULTS = {
-  days: 30,
-  view: 'line',
-  internal: false,
-  tab: 'overview',
-  granularity: '1h',
-  pagers: { funnel: { page: 0, size: 15 }, errors: { page: 0, size: 15 }, purchases: { page: 0, size: 15 } },
-};
-let state = DEFAULTS;
-try { state = sanitizeState(JSON.parse(localStorage.getItem(LS_KEY) || '{}'), DEFAULTS); } catch (e) { state = sanitizeState(null, DEFAULTS); }
-let lastData = null;
-let lastLoad = Date.now();
 const STALE_MS = 15 * 60 * 1000;
+const PAGE = 50;
+const DEFAULTS = { days: 30, chart: 'bar', metric: 'calls', internal: false };
+let state = DEFAULTS;
+try { state = sanitizeState(JSON.parse(localStorage.getItem(LS_KEY) || '{}'), DEFAULTS); } catch (e) { state = { ...DEFAULTS }; }
+
+let model = null; // buildModel del ultimo payload; null = aun no hay datos
+let shownInternal = state.internal; // el trafico que ensenan los datos de `model`
+let lastLoad = Date.now();
+let loadSeq = 0;
+let view = 'tools';
+let selected = null;
+let query = '';
+let limit = PAGE;
+let sort = { key: 'calls', dir: -1 };
 
 function saveState() {
   try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) { /* private mode */ }
 }
 
-// Color por entidad (nunca por posicion): el mismo tipo de pago lleva siempre el mismo swatch.
-const PAY_SLOT = {
-  x402_paid: 's1', prepaid: 's2', api_key: 's3', oauth: 's4', x402_free_first: 's5',
-  free_tool: 'grey', '402_no_wallet': 'grey-2',
-  '402_pay_failed': 'danger', settle_failed: 'danger', tool_error: 'danger', deposit_failed: 'danger', fiat_deposit_failed: 'danger',
-  prepaid_insufficient: 'warn', prepaid_rejected: 'warn', api_key_rejected: 'warn', api_key_insufficient: 'warn', oauth_insufficient: 'warn',
-  deposit_success: 's2', fiat_deposit_success: 's1', fiat_webhook_ignored: 'grey',
-};
-const CLASS_SLOT = { paged: 'danger', upstream: 'warn', caller: 'grey', muted: 'grey-2', payment: 'warn', money: 'danger' };
-
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const icon = (name) => '<svg class="ico" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
+const panelEl = (name) => $('[data-panel="' + name + '"]');
+/** Lo que suman los clientes, sin escaneres: la base de todos los repartos. Con lo interno, el total del periodo si los cuenta. */
+const fromClients = (metric) => win().clients.reduce((s, c) => s + c[metric], 0);
+const isPick = () => view === 'tools' || view === 'clients';
+const win = () => model.windows[detailDays(state.days)];
+const inPeriod = () => 'en ' + periodLabel(detailDays(state.days));
+const money = () => state.metric === 'revenue';
+const fmtMetric = (v) => (money() ? fmtUsd(v) : fmt(v));
 
-// ---------------------------------------------------------------------------
-// Paneles: un contenedor por tarjeta, con estado propio
-// ---------------------------------------------------------------------------
-function panelEl(name) { return $('[data-panel="' + name + '"]'); }
-
-function setPanel(name, html, state = 'ready') {
+/** Anchos desde data-w y repartos desde data-grow: el markup no lleva estilos inline, los aplica el DOM. */
+function applySizes(root) {
+  $$('[data-w]', root).forEach((el) => { el.style.width = el.dataset.w; });
+  $$('[data-grow]', root).forEach((el) => { el.style.flexGrow = el.dataset.grow; });
+}
+function setPanel(name, html) {
   const el = panelEl(name);
-  if (!el) return;
-  const body = $('.panel-body', el);
-  body.innerHTML = html;
-  el.dataset.state = state;
-  applyWidths(body);
+  el.innerHTML = html;
+  el.hidden = html === '';
+  applySizes(el);
 }
-function setEmpty(name, text) { setPanel(name, '<p class="state">' + esc(text) + '</p>', 'empty'); }
-function setError(name, message) {
-  setPanel(name, '<p class="state state-error"><span class="mark danger"></span><span>' + esc(message) + '</span></p>', 'error');
+/** Cada parte se pinta por separado: un fallo en una no tumba las demas. */
+function safely(name, fn) {
+  try { fn(); } catch (e) { setPanel(name, '<p class="state">Esta parte no se ha podido pintar: ' + esc(e && e.message ? e.message : String(e)) + '</p>'); }
 }
-/** Aviso de arriba del panel. `signIn` anade el boton que vuelve a entrar por Access. */
+
+/** Aviso de arriba. `signIn` anade el boton que vuelve a entrar por Access. */
 function showNotice(level, text, signIn) {
   const notice = $('#notice');
-  notice.innerHTML = '<span class="mark ' + (level === 'info' ? 'muted' : 'danger') + '"></span><span>' + esc(text) + '</span>'
-    + (signIn ? '<button type="button" class="btn" data-signin="1">sign in again</button>' : '');
+  notice.className = 'notice' + (level === 'info' ? ' info' : '');
+  notice.innerHTML = icon(level === 'info' ? 'arrows-clockwise' : 'warning-circle') + '<p>' + esc(text) + '</p>'
+    + (signIn ? '<button type="button" data-signin="1">Volver a entrar</button>' : '');
   notice.hidden = false;
 }
-/** Sin datos previos: cada tarjeta dice que no tiene datos; el detalle va en el aviso de arriba. */
+/** Sin datos previos no hay nada que ensenar: el motivo va en el aviso de arriba. */
 function markNotLoaded() {
-  $$('[data-panel]').forEach((p) => setError(p.dataset.panel, 'not loaded'));
-  $$('[data-kpi]').forEach((k) => { k.dataset.state = 'error'; $('.num', k).textContent = '–'; });
+  ['alerts', 'health', 'overview', 'money', 'table', 'detail'].forEach((name) => setPanel(name, ''));
 }
 /** Recarga la pagina: la navegacion pasa por el login de Access y vuelve aqui. */
 function signInAgain(fresh) {
   if (fresh) { try { sessionStorage.setItem(RELOAD_FRESH_KEY, '1'); } catch (e) { /* private mode */ } }
   location.reload();
 }
-/** Anchos de barras desde data-w: el markup no lleva estilos inline, los aplica el DOM. */
-function applyWidths(root) {
-  $$('[data-w]', root).forEach((el) => { el.style.flex = '0 1 ' + el.dataset.w + '%'; });
-}
-function setWin(label) {
-  $$('.win').forEach((el) => { if (!el.closest('[data-panel="directory"], [data-panel="failures"], [data-panel="purchases"]')) el.textContent = label; });
-}
 
 // ---------------------------------------------------------------------------
-// Fragmentos
+// Grafica (SVG propio, ancho medido para que el texto no escale)
 // ---------------------------------------------------------------------------
-function legend(items) {
-  return '<div class="legend" aria-label="Legend">' + items.map((it) =>
-    '<span class="legend-item"><span class="key ' + it.slot + '"></span>' + esc(it.label) + (it.n !== undefined ? ' <span class="n">' + esc(it.n) + '</span>' : '') + '</span>'
-  ).join('') + '</div>';
-}
+const cadence = (points) => (state.days === 1 ? 'cada media hora' : state.days === 7 ? 'cada 6 horas' : points === 'week' ? 'por semana' : 'al día');
 
-/** Barras horizontales apiladas: rows = [{label, title?, segs:[{slot, value, title}], valueHtml, max?}]; `max` global o por fila. */
-function hBars(rows, max) {
-  return '<div class="bars">' + rows.map((r) => {
-    const rowMax = r.max || max;
-    const segs = r.segs.filter((s) => s.value > 0).map((s) =>
-      '<span class="bar-seg ' + s.slot + '" data-w="' + ((s.value / rowMax) * 100).toFixed(2) + '" title="' + esc(s.title) + '"></span>'
-    ).join('');
-    return '<div class="bar-row"><span class="bar-label" title="' + esc(r.title || r.label) + '">' + esc(r.label) + '</span>'
-      + '<span class="bar-track" role="img" aria-label="' + esc(r.aria || '') + '">' + segs + '</span>'
-      + '<span class="bar-val">' + r.valueHtml + '</span></div>';
-  }).join('') + '</div>';
-}
-
-function pager(key, total) {
-  const p = state.pagers[key];
-  if (total <= PAGE_SIZES[0]) return ''; // cabe en una pagina con cualquier tamano: no hay nada que paginar
-  const maxPage = Math.max(0, Math.ceil(total / p.size) - 1);
-  const page = Math.min(p.page, maxPage);
-  const start = page * p.size + 1, end = Math.min(total, start + p.size - 1);
-  return '<nav class="pager" aria-label="Pagination" data-pager="' + key + '">'
-    + '<button type="button" class="btn" data-page="-1"' + (page === 0 ? ' disabled' : '') + ' aria-label="Previous page"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>'
-    + '<span class="info">' + start + '–' + end + ' of ' + total + '</span>'
-    + '<button type="button" class="btn" data-page="1"' + (page >= maxPage ? ' disabled' : '') + ' aria-label="Next page"><svg aria-hidden="true"><use href="#i-next"/></svg></button>'
-    + '<span class="seg sizes" role="group" aria-label="Rows per page">' + PAGE_SIZES.map((n) =>
-      '<button type="button" data-size="' + n + '" aria-pressed="' + (p.size === n) + '">' + n + '</button>').join('') + '</span>'
-    + '</nav>';
-}
-
-function table(cols, rowsHtml) {
-  return '<div class="table-scroll"><table class="tbl"><thead><tr>'
-    + cols.map((c) => '<th scope="col"' + (c.num ? ' class="num"' : '') + '>' + esc(c.label) + '</th>').join('')
-    + '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
-}
-
-function deltaHtml(delta) {
-  if (!delta) return '';
-  const sign = delta.up ? '+' : '−';
-  return '<span class="sr">' + (delta.up ? 'up' : 'down') + ' </span>' + sign + Math.abs(delta.pct) + '%';
-}
-
-// ---------------------------------------------------------------------------
-// Chart temporal (SVG propio, ancho medido para que el texto no escale)
-// ---------------------------------------------------------------------------
-function timeChart(series, opts) {
-  const fmtV = opts.kind === 'usd' ? fmtUsd : (v) => fmt(v, 0);
-  if (!series || series.length === 0 || series.every((s) => s.value === 0)) {
-    return '<p class="state">no activity in this period</p>';
-  }
-  const W = Math.max(260, opts.width || 560), H = 210, ML = 48, MR = 14, MT = 14, MB = 26;
-  const plotW = W - ML - MR, plotH = H - MT - MB;
+function drawChart(box, series, opts) {
   const n = series.length;
-  // Fase 25.21: el ultimo punto puede ser el dia UTC en curso (parcial). El "ultimo valor"
-  // anotado es el del ultimo punto completo; el parcial se dibuja aparte, a su derecha.
+  if (series.every((p) => p.value === 0)) {
+    box.innerHTML = '<p class="state">' + (money() ? 'Sin ingresos' : 'Sin llamadas') + ' en este periodo.</p>';
+    return;
+  }
+  const W = box.clientWidth, H = opts.height, ML = opts.left, MB = 24, MT = 22, plotH = H - MB - MT;
+  // El ultimo punto esta en curso (a rayas, sin numero). El numero escrito es
+  // el del ultimo tramo completo: el dato real y no una suposicion.
   const hasPartial = !!series[n - 1].partial;
   const lastIdx = hasPartial ? n - 2 : n - 1;
-  const maxVal = Math.max(...series.map((s) => s.value));
-  const top = niceMax(maxVal);
-  const xAt = (i) => (n === 1 ? ML + plotW / 2 : ML + (i / (n - 1)) * plotW);
-  const yAt = (v) => MT + plotH - (v / top) * plotH;
-  const r2 = (v) => Math.round(v * 100) / 100;
+  const top = niceTop(Math.max(...series.map((p) => p.value)), !money());
+  const step = (W - ML) / n, bar = Math.max(1, step - (step > 8 ? 3 : 1));
+  const xAt = (i) => ML + i * step, mid = (i) => xAt(i) + bar / 2;
+  const yAt = (v) => H - MB - (v / top) * plotH;
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const axisValue = (v) => (money() ? v.toLocaleString('es-ES', { maximumFractionDigits: 4 }) : fmt(v));
 
-  // Ticks redondos: 5 pasos (10/20/50/100 -> 2/4/10/20), 4 cuando el tope es 2·10^k;
-  // con pocas llamadas, un tick por entero.
-  const norm = top / Math.pow(10, Math.floor(Math.log10(top)));
-  const steps = opts.kind !== 'usd' && top < 5 ? top : norm === 2 ? 4 : 5;
-  let grid = '';
-  for (let g = 0; g <= steps; g++) {
-    const v = (top * g) / steps, y = r2(yAt(v));
-    grid += '<line class="' + (g === 0 ? 'base-line' : 'grid-line') + '" x1="' + ML + '" y1="' + y + '" x2="' + (W - MR) + '" y2="' + y + '"/>';
-    grid += '<text x="' + (ML - 8) + '" y="' + (y + 3.5) + '" text-anchor="end">' + esc(fmtV(v)) + '</text>';
-  }
-  const every = Math.max(1, Math.ceil(n / Math.max(3, Math.floor(plotW / 90))));
-  let xLabels = '';
-  for (let i = 0; i < n; i++) {
-    if (i !== n - 1 && i % every !== 0) continue;
-    if (i !== n - 1 && n - 1 - i < every / 2) continue; // no pisar la ultima etiqueta
-    xLabels += '<text x="' + r2(xAt(i)) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(formatXLabel(series[i].day, opts.granularity)) + '</text>';
-  }
+  let svg = [0, 0.5, 1].map((g) => '<line class="grid" x1="' + ML + '" x2="' + W + '" y1="' + r1(yAt(top * g)) + '" y2="' + r1(yAt(top * g)) + '"/>'
+    + '<text x="' + (ML - 10) + '" y="' + r1(yAt(top * g) + 4) + '" text-anchor="end">' + axisValue(top * g) + '</text>').join('');
 
-  let viz = '';
-  const slot = opts.slot;
-  if (opts.view === 'bar') {
-    const band = n === 1 ? plotW : plotW / (n - 1);
-    const bw = Math.min(24, Math.max(2, band - 2));
-    viz = series.map((s, i) => {
-      const y = yAt(s.value), h = Math.max(MT + plotH - y, 0);
-      if (h <= 0) return '';
-      const x = xAt(i) - bw / 2, rr = Math.min(4, bw / 2, h);
-      // esquinas redondeadas solo arriba (extremo del dato); base recta
-      const d = 'M' + r2(x) + ' ' + r2(MT + plotH) + 'V' + r2(y + rr) + 'Q' + r2(x) + ' ' + r2(y) + ' ' + r2(x + rr) + ' ' + r2(y) + 'H' + r2(x + bw - rr) + 'Q' + r2(x + bw) + ' ' + r2(y) + ' ' + r2(x + bw) + ' ' + r2(y + rr) + 'V' + r2(MT + plotH) + 'Z';
-      return '<path class="bar-mark ' + slot + (s.partial ? ' partial' : '') + '" data-i="' + i + '" d="' + d + '"/>';
+  if (state.chart === 'bar') {
+    svg += series.map((p, i) => {
+      const h = p.value ? Math.max(2, (p.value / top) * plotH) : 0;
+      return '<rect class="bar-mark' + (p.partial ? ' partial' : '') + (bar <= 4 ? ' thin' : '') + '" x="' + r1(xAt(i)) + '" y="' + r1(H - MB - h) + '" width="' + r1(bar) + '" height="' + r1(h) + '" rx="' + (bar > 6 ? 2 : 0) + '"/>';
     }).join('');
   } else {
-    const full = series.slice(0, lastIdx + 1);
-    const pts = full.map((s, i) => r2(xAt(i)) + ',' + r2(yAt(s.value))).join(' ');
-    if (lastIdx >= 0) {
-      const area = r2(xAt(0)) + ',' + (MT + plotH) + ' ' + pts + ' ' + r2(xAt(lastIdx)) + ',' + (MT + plotH);
-      const lastX = r2(xAt(lastIdx)), lastY = r2(yAt(series[lastIdx].value));
-      viz = '<polygon class="area ' + slot + '" points="' + area + '"/>'
-        + '<polyline class="line ' + slot + '" points="' + pts + '"/>'
-        + '<circle class="end-dot ' + slot + '" cx="' + lastX + '" cy="' + lastY + '" r="4"/>'
-        + '<text class="end-label" x="' + lastX + '" y="' + (lastY - 10) + '" text-anchor="' + (lastIdx > 0 ? 'end' : 'middle') + '">' + esc(fmtV(series[lastIdx].value)) + '</text>';
-    }
+    const path = (from, to) => series.slice(from, to).map((p, i) => (i ? 'L' : 'M') + r1(mid(from + i)) + ' ' + r1(yAt(p.value))).join('');
+    svg += '<path class="line" d="' + path(0, lastIdx + 1) + '"/>';
     if (hasPartial) {
-      const px = r2(xAt(n - 1)), py = r2(yAt(series[n - 1].value));
-      if (lastIdx >= 0) viz += '<line class="line-partial ' + slot + '" x1="' + r2(xAt(lastIdx)) + '" y1="' + r2(yAt(series[lastIdx].value)) + '" x2="' + px + '" y2="' + py + '"/>'
-        ;
-      viz += '<circle class="partial-dot ' + slot + '" cx="' + px + '" cy="' + py + '" r="4"/>';
+      svg += '<path class="line-partial" d="' + path(n - 2, n) + '"/>'
+        + '<circle class="partial-dot" cx="' + r1(mid(n - 1)) + '" cy="' + r1(yAt(series[n - 1].value)) + '" r="3.5"/>';
     }
   }
 
-  const data = esc(JSON.stringify({ s: series.map((s) => (s.partial ? [s.day, s.value, 1] : [s.day, s.value])), k: opts.kind, g: opts.granularity, W, H, ML, MR, MT, MB, view: opts.view }));
-  return '<figure class="chart" aria-label="' + esc(opts.label) + '">'
-    + '<div class="chart-hit" tabindex="0" role="img" aria-label="' + esc(opts.label + ', ' + n + ' points, latest ' + (hasPartial && lastIdx >= 0 ? fmtV(series[lastIdx].value) + ' complete, ' + fmtV(series[n - 1].value) + ' so far today' : fmtV(series[n - 1].value))) + '" data-chart="' + data + '">'
-    + '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" aria-hidden="true">'
-    + grid + viz + xLabels
-    + '<line class="guide" x1="0" y1="' + MT + '" x2="0" y2="' + (MT + plotH) + '" visibility="hidden"/>'
-    + '<circle class="hover-dot ' + slot + '" r="4" visibility="hidden"/>'
-    + '</svg></div><div class="tip" role="tooltip" hidden></div></figure>';
-}
+  // El numero va encima de todo lo que queda debajo de su texto; si sube mucho, una linea lo une a su punto.
+  const text = fmtMetric(series[lastIdx].value), pointY = yAt(series[lastIdx].value);
+  const right = state.chart === 'bar' ? xAt(lastIdx) + bar - (bar < 10 ? 4 : 0) : mid(lastIdx) - 5, width = text.length * 7.6;
+  const highest = Math.min(...series.slice(0, lastIdx + 1).filter((p, i) => xAt(i) + bar > right - width).map((p) => yAt(p.value)));
+  const labelY = Math.max(12, highest - 9);
+  svg += '<g class="last">'
+    + (state.chart === 'line' ? '<circle class="end-dot" cx="' + r1(mid(lastIdx)) + '" cy="' + r1(pointY) + '" r="4"/>' : '')
+    + (pointY - labelY > 16 ? '<line class="lead" x1="' + r1(mid(lastIdx)) + '" x2="' + r1(mid(lastIdx)) + '" y1="' + r1(labelY + 4) + '" y2="' + r1(pointY - 5) + '"/>' : '')
+    + '<text class="end-label" x="' + r1(right) + '" y="' + r1(labelY) + '" text-anchor="end">' + text + '</text></g>';
 
-function chartPoint(hit, idx) {
-  const c = JSON.parse(hit.dataset.chart);
-  const n = c.s.length;
-  const i = Math.max(0, Math.min(n - 1, idx));
-  const plotW = c.W - c.ML - c.MR, plotH = c.H - c.MT - c.MB;
-  const top = niceMax(Math.max(...c.s.map((p) => p[1])));
-  const x = n === 1 ? c.ML + plotW / 2 : c.ML + (i / (n - 1)) * plotW;
-  const y = c.MT + plotH - (c.s[i][1] / top) * plotH;
-  const svg = $('svg', hit);
-  const guide = $('.guide', svg), dot = $('.hover-dot', svg);
-  guide.setAttribute('x1', x); guide.setAttribute('x2', x); guide.removeAttribute('visibility');
-  if (c.view === 'bar') { dot.setAttribute('visibility', 'hidden'); } else { dot.setAttribute('cx', x); dot.setAttribute('cy', y); dot.removeAttribute('visibility'); }
-  $$('.bar-mark', svg).forEach((b) => b.classList.toggle('lit', Number(b.dataset.i) === i));
-  const tip = $('.tip', hit.parentElement);
-  const fmtV = c.k === 'usd' ? fmtUsd : (v) => fmt(v, 0);
-  tip.textContent = '';
-  const v = document.createElement('div'); v.className = 'tip-v'; v.textContent = fmtV(c.s[i][1]) + (c.k === 'usd' ? '' : ' calls');
-  const d = document.createElement('div'); d.className = 'tip-d'; d.textContent = formatFullDate(c.s[i][0], c.g);
-  tip.append(v, d);
-  const pl = partialLabel({ partial: c.s[i][2] === 1 }, c.g);
-  if (pl) { const p = document.createElement('div'); p.className = 'tip-p'; p.textContent = pl; tip.append(p); }
-  tip.hidden = false;
-  const leftPct = (x / c.W) * 100;
-  tip.style.left = leftPct + '%';
-  tip.style.transform = leftPct > 62 ? 'translateX(calc(-100% - 8px))' : 'translateX(8px)';
-  hit.dataset.idx = String(i);
-  return { n, i };
-}
-function chartLeave(hit) {
-  const svg = $('svg', hit);
-  $('.guide', svg).setAttribute('visibility', 'hidden');
-  $('.hover-dot', svg).setAttribute('visibility', 'hidden');
-  $$('.bar-mark.lit', svg).forEach((b) => b.classList.remove('lit'));
-  const tip = $('.tip', hit.parentElement);
-  if (tip) tip.hidden = true;
-}
-document.addEventListener('pointermove', (ev) => {
-  const hit = ev.target.closest && ev.target.closest('.chart-hit');
-  if (!hit) return;
-  const c = JSON.parse(hit.dataset.chart);
-  const rect = hit.getBoundingClientRect();
-  const xUser = ((ev.clientX - rect.left) / rect.width) * c.W;
-  const plotW = c.W - c.ML - c.MR, n = c.s.length;
-  chartPoint(hit, n === 1 ? 0 : Math.round(((xUser - c.ML) / plotW) * (n - 1)));
-});
-document.addEventListener('pointerout', (ev) => {
-  const hit = ev.target.closest && ev.target.closest('.chart-hit');
-  if (hit && !(ev.relatedTarget && hit.contains(ev.relatedTarget))) chartLeave(hit);
-});
-document.addEventListener('focusin', (ev) => {
-  const hit = ev.target.closest && ev.target.closest('.chart-hit');
-  if (hit) chartPoint(hit, JSON.parse(hit.dataset.chart).s.length - 1);
-});
-document.addEventListener('focusout', (ev) => {
-  const hit = ev.target.closest && ev.target.closest('.chart-hit');
-  if (hit) chartLeave(hit);
-});
-document.addEventListener('keydown', (ev) => {
-  const hit = ev.target.closest && ev.target.closest('.chart-hit');
-  if (!hit || (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight' && ev.key !== 'Home' && ev.key !== 'End')) return;
-  ev.preventDefault();
-  const n = JSON.parse(hit.dataset.chart).s.length;
-  const cur = Number(hit.dataset.idx ?? n - 1);
-  const next = ev.key === 'ArrowLeft' ? cur - 1 : ev.key === 'ArrowRight' ? cur + 1 : ev.key === 'Home' ? 0 : n - 1;
-  chartPoint(hit, next);
-});
+  const slots = opts.slots; // 7 dias: la fecha se escribe al empezar cada dia, no bajo cada tramo
+  let previous = Infinity;
+  for (let i = n - 1; i >= 0; i--) {
+    const now = i === n - 1 && !slots;
+    const x = slots ? Math.min(xAt(i), W - 42) : Math.min(mid(i), W - (opts.nowText === 'ahora' ? 20 : 12));
+    if ((!series[i].tick && !now) || previous - x < 54) continue;
+    previous = x;
+    svg += '<text x="' + r1(x) + '" y="' + (H - 5) + '" text-anchor="' + (slots || i === 0 ? 'start' : 'middle') + '">' + (now ? opts.nowText : series[i].axis) + '</text>';
+  }
+  svg += '<line class="guide" y1="' + (MT - 6) + '" y2="' + (H - MB) + '" visibility="hidden"/>';
 
-// ---------------------------------------------------------------------------
-// Render por tarjeta
-// ---------------------------------------------------------------------------
-function chartWidth(name) {
-  const el = panelEl(name);
-  return el ? $('.panel-body', el).clientWidth : 560;
-}
-
-function renderCharts(d) {
-  const s = seriesForTimeframe(d, state.days, state.granularity);
-  setPanel('calls-chart', timeChart(s.calls, { slot: 's1', kind: 'num', granularity: s.granularity, view: state.view, width: chartWidth('calls-chart'), label: 'Calls over time' }));
-  setPanel('revenue-chart', timeChart(s.revenue, { slot: 's3', kind: 'usd', granularity: s.granularity, view: state.view, width: chartWidth('revenue-chart'), label: 'Revenue over time, USDC' }));
-  return s;
-}
-
-function renderKpis(d, w, s) {
-  const tf = tfLabel(state.days), wl = winLabel(state.days);
-  const kpi = (name, value, delta, sub, label) => {
-    const el = $('[data-kpi="' + name + '"]');
-    $('.num', el).textContent = value;
-    $('.delta', el).innerHTML = deltaHtml(delta);
-    // Fase 25.21: el delta compara dias completos (sin hoy); la cifra grande si suma hoy.
-    if (delta && delta.through) $('.delta', el).title = 'Last ' + state.days + ' full days to ' + formatFullDate(delta.through, 'day') + ' vs the ' + state.days + ' before. Today is left out until it ends.';
-    else $('.delta', el).removeAttribute('title');
-    $('.delta', el).className = 'delta' + (delta ? (delta.up ? ' up' : ' down') : '');
-    $('.win', el).textContent = label;
-    if (sub !== undefined) $('.kpi-sub', el).textContent = sub;
-    el.dataset.state = 'ready';
+  box.innerHTML = '<div class="chart-hit" tabindex="0" role="img" aria-label="' + esc(opts.label + '. Último dato completo, ' + series[lastIdx].label + ': ' + text + '. Flechas para recorrer.') + '">'
+    + '<svg viewBox="0 0 ' + W + ' ' + H + '" height="' + H + '" aria-hidden="true">' + svg + '</svg></div><div class="tip" aria-live="polite" hidden></div>';
+  const hit = $('.chart-hit', box), tip = $('.tip', box), guide = $('.guide', box), bars = $$('.bar-mark', box);
+  let at = n - 1;
+  const show = (i) => {
+    at = Math.max(0, Math.min(n - 1, i));
+    const p = series[at];
+    box.classList.add('reading');
+    bars.forEach((b, j) => b.classList.toggle('lit', j === at));
+    if (state.chart === 'line') { guide.setAttribute('x1', mid(at)); guide.setAttribute('x2', mid(at)); guide.setAttribute('visibility', 'visible'); }
+    tip.innerHTML = '<b>' + fmtMetric(p.value) + '</b> ' + esc(p.label) + (p.partial ? ', hasta las ' + clock(model.now) : '');
+    tip.hidden = false;
+    const half = tip.offsetWidth / 2;
+    tip.style.left = Math.max(half, Math.min(W - half, mid(at))) + 'px';
+    tip.style.top = Math.max(26, yAt(p.value) - 8) + 'px';
   };
-  kpi('calls', fmt(s.callsSum, 0), s.callsDelta, 'MCP tool calls' + (s.callsDelta ? ' · change on full days, today left out' : ''), tf);
-  kpi('revenue', fmtUsd(s.revenueSum), s.revenueDelta, 'usage, USDC (credit purchases excluded)' + (s.revenueDelta ? ' · change on full days' : ''), tf);
-  const anon = w.unique_anon_agents || 0;
-  kpi('agents', fmt(w.unique_payers + anon, 0), null,
-    fmt(w.unique_payers, 0) + ' identified · ' + fmt(anon, 0) + ' anonymous · ' + fmt(d.summary.returning_agents_7d || 0, 0) + ' returning in 7d', wl);
-  const pf = w.paywall_funnel || { hit_payers: 0, converted_payers: 0 };
-  const rate = paywallRate(pf);
-  kpi('paywall', rate === null ? '–' : rate + '%', null,
-    rate === null ? 'no agent hit a 402 in ' + wl : fmt(pf.converted_payers, 0) + ' of ' + fmt(pf.hit_payers, 0) + ' agents that saw a 402 paid within 7d', wl);
+  const hide = () => { box.classList.remove('reading'); guide.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+  const follow = (ev) => show(Math.floor((ev.clientX - hit.getBoundingClientRect().left - ML) / step));
+  hit.addEventListener('pointermove', follow);
+  hit.addEventListener('pointerdown', follow);
+  hit.addEventListener('pointerleave', (ev) => { if (ev.pointerType !== 'touch') hide(); }); // con el dedo, el dato se queda hasta tocar fuera
+  hit.addEventListener('focus', () => { if (hit.matches(':focus-visible')) show(at); });
+  hit.addEventListener('blur', hide);
+  hit.addEventListener('keydown', (ev) => {
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: n - 1 }[ev.key];
+    if (to === undefined) return;
+    ev.preventDefault();
+    show(to);
+  });
 }
 
-function renderTopTools(w) {
-  const items = w.top_tools || [];
-  if (items.length === 0) return setEmpty('top-tools', 'no tool calls yet');
-  const max = Math.max(...items.map((i) => i.calls), 1);
-  setPanel('top-tools', hBars(items.map((it) => ({
-    label: it.tool, aria: it.tool + ': ' + it.calls + ' calls',
-    segs: [{ slot: 's1', value: it.calls, title: it.tool + ': ' + it.calls }],
-    valueHtml: fmt(it.calls, 0),
-  })), max));
-}
-
-function renderPaymentMix(w) {
-  const items = (w.payment_breakdown || []).slice().sort((a, b) => b.calls - a.calls);
-  if (items.length === 0) return setEmpty('payment-mix', 'no calls yet');
-  const total = items.reduce((s, b) => s + (b.calls || 0), 0);
-  const track = '<div class="mix-track" role="img" aria-label="Share of calls by payment outcome">' + items.map((b) =>
-    '<span class="mix-seg bar-seg ' + (PAY_SLOT[b.type] || 'grey') + '" data-w="' + ((b.calls / total) * 100).toFixed(2) + '" data-type="' + esc(b.type) + '" title="' + esc(b.type + ': ' + b.calls) + '"></span>'
-  ).join('') + '</div>';
-  const list = '<div class="mix-list">' + items.map((b) =>
-    '<div class="mix-row" data-type="' + esc(b.type) + '"><span class="key ' + (PAY_SLOT[b.type] || 'grey') + '"></span><span class="name" title="' + esc(b.type) + '">' + esc(b.type) + '</span><span class="n">' + fmt(b.calls, 0) + '</span><span class="pct">' + fmtPct(b.calls, total) + '</span></div>'
-  ).join('') + '</div>';
-  setPanel('payment-mix', track + list);
-}
-
-function renderCredits(d, w) {
-  const c = d.credits;
-  if (!c) return setEmpty('credits', 'no balances yet');
-  const p = c.purchased_30d || { crypto: { count: 0, total_usdc: 0 }, fiat: { count: 0, total_usdc: 0 } };
-  const row = (k, v, dim) => '<div class="row"><span class="k">' + esc(k) + '</span><span class="v">' + v + (dim ? ' <span class="dim">' + esc(dim) + '</span>' : '') + '</span></div>';
-  let html = '<div class="rows">'
-    + row('Purchased 30d, crypto', fmtUsd(p.crypto.total_usdc), p.crypto.count + (p.crypto.count === 1 ? ' purchase' : ' purchases'))
-    + row('Purchased 30d, fiat', fmtUsd(p.fiat.total_usdc), p.fiat.count + (p.fiat.count === 1 ? ' purchase' : ' purchases'))
-    + row('Lifetime purchased / consumed', fmtUsd(c.lifetime_purchased_usdc) + ' <span class="dim">/</span> ' + fmtUsd(c.lifetime_consumed_usdc))
-    + row('Outstanding liability', fmtUsd(c.outstanding_usdc), 'in ' + c.accounts + (c.accounts === 1 ? ' account' : ' accounts'));
-  const cg = cogsSummary(w);
-  if (cg) {
-    const wl = winLabel(state.days);
-    html += '<div class="row total"><span class="k">Estimated COGS ' + wl + '</span><span class="v">' + fmtUsd(cg.total) + '</span></div>'
-      + row('Margin ' + wl + ' (revenue − COGS)', fmtUsd(cg.margin), cg.marginPct === null ? '' : cg.marginPct + '%')
-      + '</div><p class="rows-sub">' + cg.rows.map((r) => '<span class="mono">' + esc(r.tool) + '</span> ' + fmt(r.calls, 0) + ' × ' + fmtUsd(r.cogs_usdc / r.calls) + ' = ' + fmtUsd(r.cogs_usdc)).join(' · ') + '</p>';
-  } else {
-    html += '</div>';
+function drawCharts() {
+  const big = $('#chart');
+  if (big) {
+    const series = pointsFor(model, state.days, state.metric, Math.floor((big.clientWidth - 48) / 2.2));
+    const unit = cadence(series[0].label.startsWith('semana') ? 'week' : 'day');
+    $('#chart-unit').textContent = (money() ? 'Ingresos en dólares ' : 'Llamadas ') + unit;
+    drawChart(big, series, {
+      height: innerWidth < 760 ? 190 : 240, left: 48, slots: state.days === 7, nowText: state.days === 1 ? 'ahora' : 'hoy',
+      label: (money() ? 'Ingresos ' : 'Llamadas ') + unit + ', ' + periodLabel(state.days),
+    });
   }
-  setPanel('credits', html);
-}
-
-function renderSurface(w) {
-  const rows = groupSurface(w.calls_by_client);
-  if (rows.length === 0) return setEmpty('surface', 'no calls by surface yet');
-  const max = Math.max(...rows.map((r) => r.real + r.scanner), 1);
-  const bars = hBars(rows.map((r) => ({
-    label: r.client, aria: r.client + ': ' + r.real + ' real calls, ' + r.scanner + ' from scanners',
-    segs: [{ slot: 's1', value: r.real, title: 'real calls: ' + r.real }, { slot: 'grey-2', value: r.scanner, title: 'scanners and directory probes: ' + r.scanner }],
-    valueHtml: fmt(r.real, 0) + (r.scanner > 0 ? ' <span class="dim">+' + fmt(r.scanner, 0) + '</span>' : ''),
-  })), max);
-  setPanel('surface', legend([{ slot: 's1', label: 'real calls' }, { slot: 'grey-2', label: 'scanners and directory probes' }]) + bars);
-}
-
-function renderPaywall(w) {
-  const pf = w.paywall_funnel;
-  const wl = winLabel(state.days);
-  if (!pf || pf.hit_payers === 0) return setEmpty('paywall', 'no paywall hits in ' + wl);
-  const rate = paywallRate(pf);
-  setPanel('paywall', '<div class="rows">'
-    + '<div class="row"><span class="k">Agents that hit the paywall</span><span class="v">' + fmt(pf.hit_payers, 0) + '</span></div>'
-    + '<div class="row"><span class="k">Converted within 7d</span><span class="v">' + fmt(pf.converted_payers, 0) + '</span></div>'
-    + '<div class="row total"><span class="k">Conversion rate</span><span class="v">' + rate + '%</span></div>'
-    + '</div>');
-}
-
-function renderErrors(w) {
-  const items = w.error_rate_by_tool || [];
-  if (items.length === 0) return setEmpty('errors', 'no tool errors in this window');
-  // Cada barra es el 100 % de las llamadas de SU tool: lo que se lee es la tasa de fallo por clase.
-  const bars = hBars(items.map((it) => {
-    const caller = it.caller_errors || 0, muted = it.muted_errors || 0;
-    return {
-      label: it.tool, aria: it.tool + ': ' + it.errors + ' of ' + it.total + ' calls failed', max: Math.max(it.total, 1),
-      segs: [
-        { slot: 'danger', value: it.our_errors, title: 'paged (our error): ' + it.our_errors },
-        { slot: 'warn', value: it.upstream_errors, title: 'upstream site failed: ' + it.upstream_errors },
-        { slot: 'grey', value: caller, title: 'caller error: ' + caller },
-        { slot: 'grey-2', value: muted, title: 'internal, not paged (probe or admin): ' + muted },
-      ],
-      valueHtml: fmt(it.errors, 0) + ' <span class="dim">/ ' + fmt(it.total, 0) + '</span>',
-    };
-  }), 1);
-  setPanel('errors', legend([
-    { slot: 'danger', label: 'paged' }, { slot: 'warn', label: 'upstream' }, { slot: 'grey', label: 'caller' }, { slot: 'grey-2', label: 'muted' },
-  ]) + bars);
-}
-
-function renderLatency(w) {
-  const items = w.latency_by_tool || [];
-  if (items.length === 0) return setEmpty('latency', 'no latency data in this window');
-  const rows = items.map((r) => '<tr><td class="mono">' + esc(r.tool) + '</td><td class="num">' + fmt(r.calls, 0) + '</td><td class="num">' + fmtMs(r.p50_latency_ms) + '</td><td class="num">' + fmtMs(r.p95_latency_ms) + '</td></tr>').join('');
-  setPanel('latency', table([{ label: 'Tool' }, { label: 'Calls', num: true }, { label: 'p50', num: true }, { label: 'p95', num: true }], rows)
-    + '<div class="rows"><div class="row total"><span class="k">All tools · avg / p50 / p95</span><span class="v">' + fmtMs(w.avg_latency_ms) + ' <span class="dim">/</span> ' + fmtMs(w.p50_latency_ms) + ' <span class="dim">/</span> ' + fmtMs(w.p95_latency_ms) + '</span></div></div>');
-}
-
-function renderFunnel(d) {
-  const all = funnelRows(d.surface);
-  if (all.length === 0) return setEmpty('funnel', 'no connections yet');
-  const pg = paginate(all, state.pagers.funnel.page, state.pagers.funnel.size);
-  state.pagers.funnel.page = pg.page;
-  const cell = (n, den) => fmt(n, 0) + ' <span class="dim">' + fmtPct(n, den) + '</span>';
-  const rows = pg.pageItems.map((f) => '<tr><td class="mono">' + esc(f.client) + '</td><td class="num">' + fmt(f.connects, 0) + '</td><td class="num">' + cell(f.sessions_with_call, f.sessions) + '</td><td class="num">' + cell(f.sessions_family_complete, f.sessions) + '</td><td class="num">' + cell(f.sessions_paid, f.sessions) + '</td><td class="num">' + fmtUsd(f.revenue) + '</td></tr>').join('');
-  setPanel('funnel', table([{ label: 'Surface' }, { label: 'Connects 7d', num: true }, { label: '≥1 call', num: true }, { label: '≥3 same family', num: true }, { label: 'Paid', num: true }, { label: 'Revenue', num: true }], rows) + pager('funnel', pg.total));
-}
-
-function renderDirectory(d) {
-  const items = d.directory_coverage || [];
-  if (items.length === 0) return setEmpty('directory', 'no scanner traffic in 7d');
-  const rows = items.map((r) => '<tr><td class="mono">' + esc(r.client) + '</td><td class="num">' + fmt(r.hits, 0) + '</td><td class="mono dim">' + timeLabel(r.last_seen) + '</td></tr>').join('');
-  setPanel('directory', table([{ label: 'Directory' }, { label: 'Connects 7d', num: true }, { label: 'Last seen (UTC)' }], rows));
-}
-
-function renderListings(d) {
-  const stats = d.directory_stats || [];
-  if (stats.length === 0) return setEmpty('listings', 'no directory snapshots yet');
-  const rows = stats.map((r) => {
-    return '<tr><td class="mono">' + esc(r.source) + '</td><td class="num">' + (r.use_count !== null && r.use_count !== undefined ? fmt(r.use_count, 0) : '<span class="dim">listed</span>') + '</td><td class="mono dim">' + timeLabel(r.ts) + '</td></tr>';
-  }).join('');
-  setPanel('listings', table([{ label: 'Source' }, { label: 'useCount', num: true }, { label: 'Last snapshot (UTC)' }], rows));
-}
-
-function renderFailures(d) {
-  const items = d.recent_errors || [];
-  if (items.length === 0) return setEmpty('failures', 'no failures logged in 30d');
-  const pg = paginate(items, state.pagers.errors.page, state.pagers.errors.size);
-  state.pagers.errors.page = pg.page;
-  const rows = pg.pageItems.map((e) => {
-    const cls = e.paged ? 'paged' : e.class === 'internal' ? 'muted' : e.class;
-    const label = e.paged ? 'paged' : e.class === 'internal' ? 'internal · muted' : e.class;
-    return '<tr><td class="mono dim">' + timeLabel(e.ts) + '</td><td class="mono">' + esc(e.tool) + '</td>'
-      + '<td><span class="cell-mark" title="' + esc(e.type) + '"><span class="mark ' + (CLASS_SLOT[cls] || 'grey') + '"></span>' + esc(label) + '</span></td>'
-      + '<td title="' + esc(e.client || '') + '">' + esc(e.client_name || (e.client || '').slice(0, 24) || '–') + '</td>'
-      + '<td class="mono" title="' + esc(e.payer) + '">' + esc(truncatePayer(e.payer)) + '</td>'
-      + '<td><span class="detail mono" title="' + esc(e.detail || '') + '">' + (esc(e.detail) || '–') + '</span></td></tr>';
-  }).join('');
-  setPanel('failures', table([{ label: 'Time (UTC)' }, { label: 'Tool' }, { label: 'Class' }, { label: 'Client' }, { label: 'Payer' }, { label: 'Detail' }], rows) + pager('errors', pg.total));
-}
-
-function renderPurchases(d) {
-  const items = d.credit_purchases || [];
-  if (items.length === 0) return setEmpty('purchases', 'no credit purchases yet');
-  const pg = paginate(items, state.pagers.purchases.page, state.pagers.purchases.size);
-  state.pagers.purchases.page = pg.page;
-  const rows = pg.pageItems.map((p) => {
-    const rail = p.type === 'fiat_deposit_success' ? 'fiat' : 'crypto';
-    const replay = (p.detail || '').startsWith('replay');
-    return '<tr' + (replay ? ' class="faded"' : '') + '><td class="mono dim">' + timeLabel(p.ts) + '</td>'
-      + '<td><span class="cell-mark"><span class="mark ' + (rail === 'fiat' ? 's1' : 's2') + '"></span>' + rail + '</span></td>'
-      + '<td class="mono" title="' + esc(p.payer) + '">' + esc(truncatePayer(p.payer)) + '</td><td class="num">' + fmtUsd(p.amount) + '</td>'
-      + '<td><span class="detail mono" title="' + esc(p.detail || '') + '">' + (esc(p.detail) || '–') + '</span></td></tr>';
-  }).join('');
-  setPanel('purchases', table([{ label: 'Time (UTC)' }, { label: 'Rail' }, { label: 'Account' }, { label: 'Amount', num: true }, { label: 'Note' }], rows) + pager('purchases', pg.total));
-}
-
-function renderHealth(h) {
-  const el = $('#health');
-  const s = healthSummary(h);
-  if (!s) { el.innerHTML = ''; return; }
-  let html;
-  if (s.ok) {
-    html = '<p class="health-line" title="' + esc('last ok (5-min crons refresh hourly): ' + s.cronOk) + '"><span class="mark good"></span><span>all clear · last event ' + esc(timeLabel(s.lastEvent)) + ' UTC</span></p>';
-  } else {
-    html = '<ul>' + s.problems.map((p) => '<li><span class="mark danger"></span><span>' + esc(p) + '</span></li>').join('') + '</ul>';
+  const small = $('#detail-chart');
+  if (small) {
+    drawChart(small, detailPoints(model, view, selected, state.metric), {
+      height: 150, left: 44, slots: false, nowText: 'hoy', label: (money() ? 'Ingresos' : 'Llamadas') + ' al día de ' + selected + ', 30 días',
+    });
   }
-  if (s.notes.length) html += '<p class="notes">' + s.notes.map(esc).join(' · ') + '</p>';
-  el.innerHTML = html;
+}
+
+// ---------------------------------------------------------------------------
+// Perspectiva global
+// ---------------------------------------------------------------------------
+const GROUPS = { script: 'python-script', assistant: 'Claude, Gemini, ChatGPT y otros asistentes', other: 'Otros programas', own: 'toolsnap-… (puede ser uso nuestro)' };
+
+function strip(rows) {
+  return '<div class="strip" aria-hidden="true">' + rows.map((r) => '<i class="c-' + r.tone + '" data-grow="' + r.value + '"></i>').join('') + '</div>'
+    + '<ul class="keys">' + rows.map((r) => '<li' + (r.title ? ' title="' + esc(r.title) + '"' : '') + '><span class="key c-' + r.tone + '"></span>' + esc(r.label) + ' <b>' + r.text + '</b></li>').join('') + '</ul>';
+}
+
+function whoCalls() {
+  const clients = win().clients, total = fromClients('calls');
+  if (!total) return '';
+  const rows = Object.keys(GROUPS).map((g) => ({ tone: g, label: GROUPS[g], value: clients.filter((c) => c.group === g).reduce((s, c) => s + c.calls, 0) })).filter((r) => r.value);
+  rows.forEach((r) => { r.text = fmt(r.value); });
+  const script = rows.find((r) => r.tone === 'script');
+  return '<section class="split"><h2>Quién llama, ' + inPeriod() + '</h2>'
+    + (script ? '<p><b>El ' + fmtPct(script.value, total) + ' llega con el nombre python-script.</b> Es genérico: puede ser un programa o varios. Sin él quedan ' + plural(total - script.value, 'llamada', 'llamadas') + '.</p>' : '')
+    + strip(rows) + '</section>';
+}
+
+function whoPays() {
+  const paying = win().clients.filter((c) => c.revenue > 0).sort((a, b) => b.revenue - a.revenue);
+  if (!paying.length) return '';
+  const total = paying.reduce((s, c) => s + c.revenue, 0), own = paying.filter((c) => c.group === 'own');
+  const rows = paying.slice(0, 7).map((c) => ({ tone: c.group, label: clientName(c.id), value: c.revenue * 1000, text: fmtUsd(c.revenue) }));
+  const rest = paying.slice(7).reduce((s, c) => s + c.revenue, 0);
+  if (rest) rows.push({ tone: 'other', label: 'Otros ' + (paying.length - 7), value: rest * 1000, text: fmtUsd(rest) });
+  return '<section class="split"><h2>Quién paga, ' + inPeriod() + '</h2>'
+    + (own.length ? '<p><b>El ' + fmtPct(own.reduce((s, c) => s + c.revenue, 0), total) + ' entra por ' + esc(listEs(own.map((c) => c.id))) + '.</b> Puede ser uso nuestro.</p>' : '')
+    + strip(rows) + '</section>';
+}
+
+function renderOverview() {
+  if (!isPick()) { setPanel('overview', ''); return; }
+  const figure = (metric, label, format) => {
+    const total = periodTotal(model, state.days, metric), change = changeLabel(total, metric);
+    return '<button type="button" class="fig" data-metric="' + metric + '" aria-pressed="' + (state.metric === metric) + '"><b>' + format(total.value) + '</b><span>' + label + '</span>'
+      + '<span' + (state.days > 1 && total.base ? ' title="Compara días enteros, sin contar hoy"' : '') + '>' + (change.strong ? '<i>' + change.strong + '</i> ' : '') + esc(change.text) + '</span></button>';
+  };
+  const chartButton = (kind, name, text) => '<button type="button" data-chart="' + kind + '" aria-pressed="' + (state.chart === kind) + '">' + icon(name) + text + '</button>';
+  setPanel('overview', '<div class="figures">' + figure('calls', 'llamadas', fmt) + figure('revenue', 'de ingresos', fmtUsd)
+    + '<div class="fig"><b>' + fmt(win().agents) + '</b><span>agentes distintos</span><span>' + inPeriod() + '</span></div></div>'
+    + '<div class="chart-head"><p class="chart-title"><b id="chart-unit"></b> <span>de todas las herramientas</span></p>'
+    + '<div class="seg" role="group" aria-label="Tipo de gráfica">' + chartButton('line', 'line', 'Línea') + chartButton('bar', 'bars', 'Barras') + '</div></div>'
+    + '<figure class="chart" id="chart"></figure>'
+    + (view === 'tools' ? (money() ? whoPays() : whoCalls()) : ''));
+}
+
+const OUTCOMES = { free: 'Gratis', paid: 'Pagadas', unpaid: 'Vieron el precio y no pagaron', failed: 'Con fallo', credit: 'Recargas de saldo', other: 'Otras' };
+
+function renderMoney() {
+  if (view !== 'purchases') { setPanel('money', ''); return; }
+  const w = win(), c = model.credits, wall = w.paywall;
+  const figure = (value, label, sub) => '<div class="fig"><b>' + value + '</b><span>' + label + '</span><span>' + sub + '</span></div>';
+  const bought = c ? c.purchased_30d : null;
+  setPanel('money', '<div class="figures">'
+    + (c ? figure(fmtUsd(c.outstanding_usdc), 'sin gastar', 'en ' + plural(c.accounts, 'cuenta', 'cuentas'))
+      + figure(fmtUsd(bought.crypto.total_usdc + bought.fiat.total_usdc), 'comprado en 30 días', bought.crypto.count + ' con cripto, ' + bought.fiat.count + ' con tarjeta') : '')
+    + figure(fmtUsd(w.revenue - w.cost), 'de margen ' + inPeriod(), fmtUsd(w.revenue) + ' de ingresos, ' + fmtUsd(w.cost) + ' de coste estimado')
+    + figure(wall.hit_payers ? wall.converted_payers + ' de ' + wall.hit_payers : '0', wall.hit_payers ? 'agentes pagaron tras ver el precio' : 'agentes vieron el precio', inPeriod())
+    + '</div>'
+    + (state.days > DETAIL_DAYS ? '<p class="note">El detalle llega hasta 30 días.</p>' : '')
+    + (c ? '<p class="note">Desde el principio, contando nuestras cuentas: ' + fmtUsd(c.lifetime_purchased_usdc) + ' comprados y ' + fmtUsd(c.lifetime_consumed_usdc) + ' gastados.</p>' : '')
+    + (w.outcomes.length ? '<section class="split"><h2>Cómo acaban las llamadas, ' + inPeriod() + '</h2>'
+      + strip(w.outcomes.map((o) => ({ tone: o.id, label: OUTCOMES[o.id], value: o.calls, text: fmt(o.calls), title: o.types.join(', ') }))) + '</section>' : ''));
+}
+
+// ---------------------------------------------------------------------------
+// Tabla
+// ---------------------------------------------------------------------------
+const KINDS = {
+  internal: ['Nuestro', 'ours'], muted: ['Nuestro, sin aviso', 'muted'], upstream: ['La web de destino', 'site'], caller: ['El agente', 'agent'],
+  payment: ['El pago', 'agent'], money: ['El dinero', 'ours'],
+};
+const GROUP_NAME = { script: 'Programa', assistant: 'Asistente', other: 'Programa', own: 'Puede ser nuestro' };
+const VIEWS = {
+  tools: { title: 'Herramientas', search: 'Buscar herramienta', sort: ['calls', -1] },
+  clients: { title: 'Clientes', search: 'Buscar cliente', sort: ['calls', -1] },
+  failures: { title: 'Fallos', search: 'Buscar en los fallos', sort: ['ts', -1], empty: 'Ningún fallo en 30 días.' },
+  purchases: { title: 'Compras', search: 'Buscar cuenta', sort: ['ts', -1], empty: 'Aún no hay compras de saldo.' },
+  directories: { title: 'Directorios', search: 'Buscar directorio', sort: ['connects', -1], empty: 'Ningún directorio se ha conectado en 7 días.' },
+};
+const clientName = (id) => (id === 'unknown' ? 'Sin nombre' : id);
+const cut = (text, max) => (text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text);
+const failed = (t) => t.ours + t.site + t.agent;
+const keyTag = (tone, text) => '<span class="tag"><span class="key c-' + tone + '"></span>' + text + '</span>';
+
+/** Fallos nuestros de una herramienta: texto, tono e icono. */
+function ownFaults(t) {
+  if (model.broken.has(t.id)) return { text: 'Rota', tone: 'down', icon: 'warning-circle' };
+  if (t.ours / t.calls >= 0.01) return { text: fmt(t.ours), tone: 'look', icon: 'warning' };
+  return { text: t.ours ? fmt(t.ours) : 'Ninguno', tone: t.ours ? '' : 'good', icon: '' };
+}
+function mini(series) {
+  const max = Math.max(...series);
+  return '<svg class="mini" width="90" height="22" viewBox="0 0 90 22" aria-hidden="true">' + series.map((v, i) => {
+    if (!v) return '';
+    const h = Math.max(1, (v / max) * 22);
+    return '<rect' + (i === series.length - 1 ? ' class="now"' : '') + ' x="' + i * 3 + '" y="' + (22 - h).toFixed(1) + '" width="2" height="' + h.toFixed(1) + '"/>';
+  }).join('') + '</svg>';
+}
+function failRate(t) {
+  const n = failed(t);
+  const part = (tone, v) => (v ? '<s class="c-' + tone + '" data-w="' + Math.max(1, Math.min(56, (v / t.calls / 0.4) * 56)).toFixed(1) + 'px"></s>' : '');
+  return '<span class="rate" title="' + esc(t.ours + ' nuestros, ' + t.site + ' de la web de destino, ' + t.agent + ' del agente') + '"><i>' + part('ours', t.ours) + part('site', t.site) + part('agent', t.agent) + '</i>'
+    + '<span' + (n ? '' : ' class="soft"') + '>' + (n ? fmtPct(n, t.calls) : '0') + '</span></span>';
+}
+function trendCell(row) {
+  const t = trendLabel(row.trend);
+  return t.strong ? t.text : '<span class="soft">' + t.text + '</span>';
+}
+
+// Columna: [clave, titulo, celda, clases, valor para ordenar (null = no se ordena), ayuda]. `lo`, `mid` y `xs` se van, por ese orden, segun se estrecha.
+function columns() {
+  const daily = ['daily', '30 días', (r) => mini(r.daily), 'lo', null];
+  const trend = ['trend', 'Última semana', trendCell, 'num mid', (r) => (r.trend.ratio === null ? (r.trend.recent || r.trend.today ? 1e9 : 1) : r.trend.ratio), 'Media diaria de los últimos 7 días completos frente a los 22 anteriores'];
+  const calls = ['calls', 'Llamadas', (r) => '<b>' + fmt(r.calls) + '</b>', 'num'];
+  const revenue = ['revenue', 'Ingresos', (r) => (r.revenue ? '<b>' + fmtUsd(r.revenue) + '</b>' : '<span class="soft">0</span>'), 'num'];
+  if (view === 'tools') {
+    return [
+      ['id', 'Herramienta', (r) => '<code class="name" title="' + esc(r.id) + '">' + esc(r.id) + '</code>'],
+      ['ours', 'Fallos nuestros', (r) => { const f = ownFaults(r); return '<span class="tag ' + f.tone + '">' + (f.icon ? icon(f.icon) : '') + f.text + '</span>'; }, 'mid', (r) => (model.broken.has(r.id) ? 1e9 : r.ours), 'En ámbar desde el 1 % de las llamadas'],
+      daily, calls, ...(money() ? [revenue] : []), trend,
+      ['fail', 'Fallan', failRate, money() ? 'num xs' : 'num', (r) => failed(r) / r.calls],
+      ...(money() ? [] : [['p50', 'Respuesta', (r) => (r.p50 === null ? '<span class="soft">sin dato</span>' : '<span title="La mitad en ' + fmtMs(r.p50) + ', casi todas en ' + fmtMs(r.p95) + '">' + fmtMs(r.p50) + '</span>'), 'num lo', (r) => r.p50 ?? -1]]),
+    ];
+  }
+  if (view === 'clients') {
+    const total = fromClients(state.metric);
+    return [
+      ['id', 'Cliente', (r) => '<b class="name" title="' + esc(r.id) + '">' + esc(clientName(r.id)) + '</b>'],
+      ['group', 'Qué es', (r) => keyTag(r.group, GROUP_NAME[r.group]), 'mid'],
+      daily, calls, ...(money() ? [revenue] : []),
+      ['share', 'Parte', (r) => '<span class="soft">' + fmtPct(r[state.metric], total) + '</span>', money() ? 'num xs' : 'num', (r) => r[state.metric]],
+      trend,
+    ];
+  }
+  if (view === 'failures') {
+    return [
+      ['ts', 'Cuándo', (r) => '<span class="soft">' + when(r.ts, model.now) + '</span>'],
+      ['tool', 'Herramienta', (r) => '<code>' + esc(r.tool) + '</code><span class="under">' + esc(cut(r.detail, 90)) + '</span>', 'wrap'],
+      ['kind', 'De quién es', (r) => keyTag((KINDS[r.kind] || KINDS.caller)[1], (KINDS[r.kind] || [r.kind])[0]), 'fold'],
+      ['detail', 'Qué dijo', (r) => '<span title="' + esc(r.type + ': ' + r.detail) + '">' + esc(cut(r.detail, 160)) + '</span>', 'mid wrap'],
+      ['client', 'Cliente', (r) => '<span class="name" title="' + esc(r.clientLabel) + '">' + esc(r.clientLabel) + '</span>', 'mid'],
+      ['payer', 'Quién', (r) => '<code title="' + esc(r.payer) + '">' + esc(shortId(r.payer)) + '</code>', 'lo'],
+    ];
+  }
+  if (view === 'purchases') {
+    return [
+      ['ts', 'Cuándo', (r) => when(r.ts, model.now)],
+      ['via', 'Con qué', (r) => r.via],
+      ['payer', 'Cuenta', (r) => '<code title="' + esc(r.payer) + '">' + esc(shortId(r.payer)) + '</code>', 'mid'],
+      ['note', 'Nota', (r) => '<span class="name soft" title="' + esc(r.note) + '">' + esc(r.note) + '</span>', 'lo'],
+      ['amount', 'Importe', (r) => (r.replay || !r.amount ? '<span class="soft">repetida, no suma</span>' : '<b>' + fmtUsd(r.amount) + '</b>'), 'num'],
+    ];
+  }
+  return [
+    ['id', 'Directorio', (r) => '<b class="name" title="' + esc(r.id) + '">' + esc(clientName(r.id)) + '</b>'],
+    ['connects', 'Conexiones en 7 días', (r) => fmt(r.connects), 'num'],
+    ['seen', 'Última visita', (r) => when(r.seen, model.now), 'num mid'],
+  ];
+}
+
+const baseRows = () => (isPick() ? win()[view] : model[view]);
+const withDaily = (r) => { const daily = dailyOf(model, view, r.id, state.metric); return { ...r, daily, trend: weekTrend(daily) }; };
+
+function rowsNow(cols) {
+  const words = query.trim().toLowerCase();
+  let rows = isPick() ? baseRows().map(withDaily) : baseRows();
+  // «Ver sus fallos» trae el nombre exacto: los que solo lo mencionan en su texto no son suyos.
+  const own = view === 'failures' && words ? rows.filter((r) => [r.tool, r.client].some((name) => name.toLowerCase() === words)) : [];
+  if (own.length) rows = own;
+  else if (words) {
+    rows = rows.filter((r) => [r.id, r.id && clientName(r.id), r.tool, r.detail, r.clientLabel, r.client, r.payer, r.via, r.note, r.group && GROUP_NAME[r.group], r.kind && (KINDS[r.kind] || [''])[0]].join(' ').toLowerCase().includes(words));
+  }
+  const col = cols.find((c) => c[0] === sort.key), valueOf = (col && col[4]) || ((r) => r[sort.key]);
+  return rows.slice().sort((a, b) => { const x = valueOf(a), y = valueOf(b); return (typeof x === 'string' ? x.localeCompare(y, 'es') : x - y) * sort.dir || 0; });
+}
+
+function footer() {
+  const w = win();
+  if (view === 'tools') {
+    return '<p class="legend"><span><span class="key c-ours"></span>Fallo nuestro</span><span><span class="key c-site"></span>La web de destino</span><span><span class="key c-agent"></span>La petición del agente</span></p>'
+      + (w.p50 ? '<p class="note">Entre todas, la mitad de las llamadas responde en ' + fmtMs(w.p50) + ' y casi todas en ' + fmtMs(w.p95) + '.</p>' : '');
+  }
+  if (view === 'clients') {
+    const calling = new Set(model.windows[30].clients.map((c) => c.id)), idle = Array.from(model.connects).filter(([id]) => !calling.has(id)).sort((a, b) => b[1] - a[1]).map(([id]) => clientName(id));
+    return (w.scanners ? '<p class="note">' + (shownInternal ? 'El total suma también ' : 'Fuera quedan ') + plural(w.scanners, 'llamada', 'llamadas') + ' de directorios y escáneres conocidos.</p>' : '')
+      + (model.returning ? '<p class="note">' + plural(model.returning, 'agente de la semana pasada ha vuelto', 'agentes de la semana pasada han vuelto') + ' en los últimos 7 días.</p>' : '')
+      + (idle.length ? '<p class="note">' + plural(idle.length, 'cliente se conectó', 'clientes se conectaron') + ' en 7 días sin llamar a nada: ' + esc(listEs(idle.length > 7 ? [...idle.slice(0, 6), (idle.length - 6) + ' más'] : idle)) + '.</p>' : '');
+  }
+  if (view === 'failures') {
+    return model.failures.length ? '<p class="note">' + (model.failures.length >= 200 ? 'Los 200 fallos más recientes, desde ' : 'Todos los fallos desde ') + when(model.failures[model.failures.length - 1].ts, model.now) + '. Los nuestros avisan por Telegram; los demás, no.</p>' : '';
+  }
+  if (view === 'directories') {
+    return '<p class="note">Conexiones automáticas que comprueban que seguimos vivos. No son demanda.</p>'
+      + model.listings.map((l) => '<p class="note">Ficha en ' + esc(l.source) + ', comprobada ' + when(l.ts, model.now) + (l.use_count === null || l.use_count === undefined ? '' : ': ' + plural(l.use_count, 'uso', 'usos')) + '.</p>').join('');
+  }
+  return '';
+}
+
+/** La cabecera y el buscador se pintan al cambiar de vista; renderRows, en cada cambio, para no perder el foco del buscador. */
+function renderTable() {
+  if (isPick() && !baseRows().length && state.days <= DETAIL_DAYS) { setPanel('table', ''); return; } // ya lo dice la grafica
+  const v = VIEWS[view];
+  setPanel('table', '<div class="table-head">'
+    + (isPick() ? '<h2>' + v.title + ', ' + inPeriod() + '</h2>' + (state.days > DETAIL_DAYS ? '<p>El detalle llega hasta 30 días.</p>' : '') : view === 'purchases' ? '<h2>Compras de saldo</h2>' : '')
+    + '<label class="search">' + icon('magnifying-glass') + '<input id="search" type="search" autocomplete="off" placeholder="' + v.search + '" aria-label="' + v.search + '"></label></div>'
+    + '<div class="table-scroll"><table' + (isPick() ? ' role="grid"' : '') + '><thead id="thead"></thead><tbody id="tbody"' + (isPick() ? ' class="pick"' : '') + '></tbody></table></div><div id="tfoot"></div>');
+  $('#search').value = query;
+  renderRows(false);
+}
+
+function renderRows(animate) {
+  const body = $('#tbody');
+  if (!body) return;
+  const before = new Map(animate ? $$('tr', body).map((r) => [r.dataset.id, r.getBoundingClientRect().top]) : []);
+  const cols = columns(), rows = rowsNow(cols), shown = rows.slice(0, limit);
+  const tabStop = shown.some((r) => r.id === selected) ? selected : shown[0] && shown[0].id;
+  $('#thead').innerHTML = '<tr>' + cols.map(([key, title, , cls = '', value, hint]) => '<th scope="col" class="' + cls + '"' + (hint ? ' title="' + esc(hint) + '"' : '')
+    + (sort.key === key ? ' aria-sort="' + (sort.dir < 0 ? 'descending' : 'ascending') + '"' : '') + '>'
+    + (value === null ? title : '<button type="button" data-sort="' + key + '">' + title + icon('arrow-down') + '</button>') + '</th>').join('') + '</tr>';
+  body.innerHTML = shown.map((r) => '<tr' + (isPick() ? ' data-id="' + esc(r.id) + '" tabindex="' + (tabStop === r.id ? 0 : -1) + '" aria-selected="' + (selected === r.id) + '"' : '') + (r.replay ? ' class="void"' : '') + '>'
+    + cols.map(([, , cell, cls = '']) => '<td class="' + cls + '">' + cell(r) + '</td>').join('') + '</tr>').join('')
+    || '<tr><td colspan="' + cols.length + '"><p class="state">' + (query.trim() ? 'Nada con «' + esc(query) + '». <button type="button" data-clear="1">Quitar la búsqueda</button>' : VIEWS[view].empty || 'Sin llamadas en este periodo.') + '</p></td></tr>';
+  applySizes(body);
+  if (animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    $$('tr[data-id]', body).forEach((r) => {
+      const d = before.get(r.dataset.id) - r.getBoundingClientRect().top;
+      if (!d) return;
+      r.style.translate = '0 ' + d + 'px';
+      r.getBoundingClientRect(); // fija la salida antes de animar
+      r.classList.add('moving');
+      r.style.translate = '';
+      r.addEventListener('transitionend', () => r.classList.remove('moving'), { once: true });
+    });
+  }
+  const left = rows.length - shown.length;
+  $('#tfoot').innerHTML = (left > 0 ? '<button type="button" class="more" data-more="1">Ver ' + Math.min(left, PAGE) + ' más</button>' : '') + footer();
+}
+
+// ---------------------------------------------------------------------------
+// Ficha
+// ---------------------------------------------------------------------------
+const CAUSES = [
+  ['ours', 'Nuestro', 'Fallo de ToolSnap o de un proveedor. Avisa por Telegram.'],
+  ['site', 'La web de destino', 'La herramienta funcionó, pero la web no respondió o la bloqueó.'],
+  ['agent', 'El agente', 'La petición llegó mal: falta un dato o la dirección no vale.'],
+  ['muted', 'Nuestro, sin aviso', 'Venía de una prueba o de un escáner.'],
+];
+const facts = (rows) => '<dl class="facts">' + rows.filter(Boolean).map(([k, v]) => '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>').join('') + '</dl>';
+function tally(rows, keyOf) {
+  const out = new Map();
+  rows.forEach((r) => out.set(keyOf(r), (out.get(keyOf(r)) || 0) + 1));
+  return Array.from(out).sort((a, b) => b[1] - a[1]);
+}
+
+function toolDetail(t) {
+  const f = ownFaults(t), list = model.failures.filter((e) => e.tool === t.id), said = tally(list, (e) => cut(e.detail, 80)).slice(0, 4), from = tally(list, (e) => e.clientLabel).map(([name]) => name);
+  return '<p class="tag ' + f.tone + '">' + (f.icon ? icon(f.icon) : '') + (f.tone === 'down' ? 'Rota ahora' : t.ours ? plural(t.ours, 'fallo nuestro', 'fallos nuestros') + ' ' + inPeriod() : 'Ningún fallo nuestro ' + inPeriod()) + '</p>'
+    + detailChart()
+    + facts([['Llamadas', fmt(t.calls)], ['Respuesta típica', fmtMs(t.p50)], ['Las más lentas', fmtMs(t.p95)], t.revenue && ['Ingresos', fmtUsd(t.revenue)], t.cost && ['Coste estimado', fmtUsd(t.cost)]])
+    + '<h3>Por qué falla, ' + inPeriod() + '</h3>'
+    + (failed(t) + t.muted ? CAUSES.filter(([k]) => k !== 'muted' || t.muted).map(([k, name, text]) => '<div class="cause"><span class="key c-' + k + '"></span><span>' + name + '</span><b>' + fmt(t[k]) + '</b>' + (t[k] ? '<p>' + text + '</p>' : '') + '</div>').join('') : '<p class="soft">Sin fallos registrados.</p>')
+    + (said.length ? '<h3>Qué ha dicho últimamente</h3>' + said.map(([text, n]) => '<p class="said"><span>' + esc(text) + '</span><b>' + fmt(n) + '</b></p>').join('')
+      + '<p class="note">' + (from.length === 1 ? 'Todos de ' + esc(from[0]) + '.' : 'De ' + esc(listEs(from.length > 3 ? [...from.slice(0, 3), (from.length - 3) + ' más'] : from)) + '.') + ' De los últimos ' + fmt(model.failures.length) + ' fallos.</p>'
+      + '<button type="button" class="wide" data-failures="' + esc(t.id) + '">Ver sus fallos</button>' : '');
+}
+
+function clientDetail(c) {
+  const s = model.sessions.get(c.id), connects = model.connects.get(c.id), fails = model.failures.some((e) => e.client === c.id);
+  return '<p class="sub soft">' + fmtPct(c.calls, fromClients('calls')) + ' de las llamadas ' + inPeriod() + '</p>'
+    + detailChart()
+    + facts([['Llamadas', fmt(c.calls)], ['Conexiones en 7 días', connects === undefined ? 'ninguna' : fmt(connects)], ['Ingresos', fmtUsd(c.revenue)]])
+    + (s && s.sessions ? '<h3>Qué hace, en 30 días</h3>'
+      + [['Sesiones con llamadas', s.sessions_with_call], ['Repiten tres llamadas parecidas', s.sessions_family_complete], ['Pagan', s.sessions_paid]].map(([k, v]) =>
+        '<div class="step"><span>' + k + '</span><i data-w="' + (v ? Math.max(2, (v / s.sessions) * 100).toFixed(1) : 0) + '%"></i><b>' + fmt(v) + '</b></div>').join('')
+      + (s.sessions > 100 && s.sessions_family_complete / s.sessions < 0.01 ? '<p class="note">Abre una sesión nueva casi para cada llamada: se comporta como un proceso automático.</p>' : '') : '')
+    + (fails ? '<button type="button" class="wide" data-failures="' + esc(c.id) + '">Ver sus fallos</button>' : '');
+}
+const detailChart = () => '<p class="chart-title">' + (money() ? 'Ingresos' : 'Llamadas') + ' al día <span>en 30 días</span></p><figure class="chart" id="detail-chart"></figure>';
+
+/** En ventanas estrechas la ficha tapa el resto: lo de debajo no recibe ni foco ni toques. */
+const overlay = matchMedia('(max-width: 1264px)');
+function syncOverlay() {
+  const on = overlay.matches && selected !== null;
+  $$('.side, .head, #main').forEach((el) => { el.inert = on; });
+}
+
+function renderDetail() {
+  const row = isPick() && selected !== null && baseRows().find((r) => r.id === selected);
+  $('#sheet').classList.toggle('with-detail', !!row);
+  if (!row) selected = null;
+  syncOverlay();
+  if (!row) { setPanel('detail', ''); return; }
+  setPanel('detail', '<div><header><h2' + (view === 'tools' ? ' class="mono"' : '') + '>' + esc(clientName(row.id)) + '</h2><button type="button" class="close" data-close="1" aria-label="Cerrar la ficha">' + icon('x') + '</button></header>'
+    + (view === 'tools' ? toolDetail(row) : clientDetail(row)) + '</div>');
+}
+
+// ---------------------------------------------------------------------------
+// Salud y avisos
+// ---------------------------------------------------------------------------
+function renderHealth() {
+  const h = model.health;
+  setPanel('alerts', h.problems.map((p) => '<div class="alert" role="alert">' + icon('warning-circle') + '<p><b>' + esc(p.title) + '.</b> ' + esc(p.detail) + '</p>'
+    + (p.tool ? '<button type="button" data-failures="' + esc(p.tool) + '">Ver sus fallos</button>' : '') + '</div>').join(''));
+  setPanel('health', (h.ok ? icon('check-circle') + '<b>Ninguna rota ahora</b>' : '<span class="bad">' + icon('warning-circle') + '</span><b>' + plural(h.problems.length, 'aviso', 'avisos') + '</b>')
+    + (h.lastEvent ? '<p title="' + esc(h.cronOk) + '">Última señal, ' + when(h.lastEvent, model.now) + '.</p>' : '')
+    + h.notes.map((note) => '<p>' + esc(note) + '</p>').join(''));
 }
 
 function renderControls() {
+  $('#title').textContent = VIEWS[view].title;
+  $$('[data-view]').forEach((a) => { if (a.dataset.view === view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   $$('[data-days]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.days) === state.days)));
-  $$('[data-granularity]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.granularity === state.granularity)));
-  $$('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
   $$('[data-internal]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.internal === '1') === state.internal)));
-  $('#gran').hidden = state.days !== 1;
-  $$('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === state.tab)));
-  $('#view-overview').hidden = state.tab !== 'overview';
-  $('#view-logs').hidden = state.tab !== 'logs';
+  const here = $('.side a[aria-current]'), bar = here.closest('ul'); // en el movil las secciones se deslizan de lado
+  bar.scrollLeft = here.offsetLeft - (bar.clientWidth - here.offsetWidth) / 2;
+  $('#period').hidden = !(isPick() || view === 'purchases');
+  $('#traffic').hidden = view === 'directories';
 }
 
-/** Cada tarjeta se pinta por separado: un fallo en una no tumba las demas. */
-function safely(name, fn) {
-  try { fn(); } catch (e) { setError(name, 'could not render: ' + (e && e.message ? e.message : String(e))); }
-}
-
-function render(d) {
-  lastData = d;
-  const w = (d.by_window && d.by_window[winKey(state.days)]) || {
-    calls: 0, revenue: 0, unique_payers: 0, unique_anon_agents: 0, avg_latency_ms: 0, p50_latency_ms: 0, p95_latency_ms: 0,
-    top_tools: [], payment_breakdown: [], calls_by_client: [], paywall_funnel: { hit_payers: 0, converted_payers: 0 }, error_rate_by_tool: [], latency_by_tool: [], cogs: [],
-  };
+/** Pinta la vista entera con los datos que haya. */
+function render() {
   renderControls();
-  setWin(winLabel(state.days));
-  const parts = retentionParts(d.retention, state.days);
-  const ret = $('#retention');
-  ret.textContent = parts.join(' · ');
-  ret.hidden = parts.length === 0;
-  safely('health', () => renderHealth(d.health));
-  let s = null;
-  safely('calls-chart', () => { s = renderCharts(d); });
-  if (s) renderKpis(d, w, s);
-  safely('top-tools', () => renderTopTools(w));
-  safely('payment-mix', () => renderPaymentMix(w));
-  safely('credits', () => renderCredits(d, w));
-  safely('surface', () => renderSurface(w));
-  safely('paywall', () => renderPaywall(w));
-  safely('errors', () => renderErrors(w));
-  safely('latency', () => renderLatency(w));
-  safely('funnel', () => renderFunnel(d));
-  safely('directory', () => renderDirectory(d));
-  safely('listings', () => renderListings(d));
-  safely('failures', () => renderFailures(d));
-  safely('purchases', () => renderPurchases(d));
+  if (!model) return;
+  safely('alerts', renderHealth);
+  safely('overview', renderOverview);
+  safely('money', renderMoney);
+  safely('table', renderTable);
+  safely('detail', renderDetail);
+  safely('overview', drawCharts);
 }
 
 // ---------------------------------------------------------------------------
 // Eventos (delegados)
 // ---------------------------------------------------------------------------
-$('#main').addEventListener('click', (ev) => {
+const rowOf = (id) => $('#tbody tr[data-id="' + CSS.escape(id) + '"]');
+
+/** Abre la ficha sin que la tabla se mueva de sitio: al estrecharse la hoja, la grafica cambia de alto. */
+function openRow(id, focus) {
+  const top = $('.table-scroll').getBoundingClientRect().top;
+  selected = id;
+  renderDetail(); renderRows(false); drawCharts();
+  scrollBy(0, $('.table-scroll').getBoundingClientRect().top - top);
+  if (overlay.matches) $('.close').focus({ preventScroll: true });
+  else if (focus) rowOf(id)?.focus({ preventScroll: true });
+}
+function closeDetail() {
+  const id = selected;
+  selected = null;
+  renderDetail(); renderRows(false); drawCharts();
+  rowOf(id)?.focus({ preventScroll: true });
+}
+function sortBy(key) {
+  const text = ['id', 'tool', 'kind', 'detail', 'client', 'payer', 'via', 'note', 'group'].includes(key);
+  sort = sort.key === key ? { key, dir: -sort.dir } : { key, dir: text ? 1 : -1 };
+}
+/** Cambia de seccion desde la direccion (#clientes): asi funcionan «atrás» y abrir en otra pestana. */
+let pendingQuery = '';
+function readHash() {
+  view = SECTIONS[location.hash.slice(1)] || 'tools';
+  query = pendingQuery; pendingQuery = '';
+  selected = null; limit = PAGE;
+  const [key, dir] = VIEWS[view].sort;
+  sort = { key: isPick() ? state.metric : key, dir };
+}
+window.addEventListener('hashchange', () => { readHash(); render(); scrollTo(0, 0); });
+
+overlay.addEventListener('change', syncOverlay);
+document.addEventListener('click', (ev) => {
+  if (overlay.matches && selected !== null && !ev.target.closest('.detail')) { closeDetail(); return; }
   const btn = ev.target.closest('button');
-  if (!btn || btn.disabled) return;
+  if (!btn) {
+    const row = ev.target.closest('tbody.pick tr[data-id]');
+    if (row && model) openRow(row.dataset.id, true);
+    return;
+  }
   const ds = btn.dataset;
   if (ds.signin) { signInAgain(true); return; }
-  if (ds.tab) { state.tab = ds.tab; saveState(); renderControls(); if (lastData) render(lastData); return; }
-  if (ds.days) { state.days = Number(ds.days); saveState(); if (lastData) render(lastData); else renderControls(); return; }
-  if (ds.granularity) { state.granularity = ds.granularity; saveState(); if (lastData) render(lastData); else renderControls(); return; }
-  if (ds.view) { state.view = ds.view; saveState(); if (lastData) render(lastData); else renderControls(); return; }
+  if (btn.id === 'refresh') { if (btn.getAttribute('aria-disabled') !== 'true') load(true); return; }
   if (ds.internal !== undefined) {
     const on = ds.internal === '1';
     if (state.internal === on) return;
@@ -565,81 +583,115 @@ $('#main').addEventListener('click', (ev) => {
     load(); // filtro del servidor: hay que volver a pedir
     return;
   }
-  const pg = btn.closest('[data-pager]');
-  if (pg) {
-    const key = pg.dataset.pager;
-    if (ds.page) state.pagers[key].page = Math.max(0, state.pagers[key].page + Number(ds.page));
-    if (ds.size) state.pagers[key] = { page: 0, size: Number(ds.size) };
-    saveState();
-    if (lastData) render(lastData);
-  }
+  if (ds.days) { state.days = Number(ds.days); limit = PAGE; saveState(); render(); return; }
+  if (!model) return;
+  if (ds.metric) {
+    if (state.metric === ds.metric) return;
+    if (sort.key === state.metric) sort = { key: ds.metric, dir: -1 };
+    else if (sort.key === 'revenue' || sort.key === 'p50') sort = { key: ds.metric, dir: -1 };
+    state.metric = ds.metric; saveState(); render();
+    $('[data-metric="' + ds.metric + '"]').focus({ preventScroll: true });
+  } else if (ds.chart) {
+    state.chart = ds.chart; saveState();
+    $$('[data-chart]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.chart === state.chart)));
+    drawCharts();
+  } else if (ds.sort) {
+    sortBy(ds.sort); renderRows(true);
+    $('[data-sort="' + ds.sort + '"]').focus({ preventScroll: true });
+  } else if (ds.failures) {
+    if (view === 'failures') { query = ds.failures; limit = PAGE; $('#search').value = query; renderRows(false); } else { pendingQuery = ds.failures; location.hash = '#fallos'; }
+  } else if (ds.more) {
+    const first = $$('#tbody tr').length;
+    limit += PAGE; renderRows(false);
+    const next = $$('#tbody tr')[first];
+    if (next) { if (!next.hasAttribute('tabindex')) next.tabIndex = -1; next.focus({ preventScroll: true }); }
+  } else if (ds.clear) { query = ''; $('#search').value = ''; renderRows(false); $('#search').focus(); } else if (ds.close) closeDetail();
 });
-$('#refresh').addEventListener('click', () => load(true));
+document.addEventListener('input', (ev) => {
+  if (ev.target.id !== 'search') return;
+  query = ev.target.value; limit = PAGE; renderRows(false);
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && selected !== null) { closeDetail(); return; }
+  const row = ev.target.closest && ev.target.closest('tbody.pick tr[data-id]');
+  if (!row) return;
+  if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openRow(row.dataset.id, true); return; }
+  const next = ev.key === 'ArrowDown' ? row.nextElementSibling : ev.key === 'ArrowUp' ? row.previousElementSibling : null;
+  if (!next || !next.dataset.id) return;
+  ev.preventDefault();
+  if (selected !== null) { openRow(next.dataset.id, true); rowOf(selected)?.scrollIntoView({ block: 'nearest' }); return; }
+  row.tabIndex = -1; next.tabIndex = 0; next.focus();
+});
 
-// Los charts se miden al pintarse: al cambiar el ancho se vuelven a pintar solos.
-let resizeTimer = 0;
+// Las graficas se miden al pintarse: al cambiar el ancho se vuelven a pintar solas.
+let resizeTimer = 0, lastWidth = innerWidth;
 window.addEventListener('resize', () => {
+  if (innerWidth === lastWidth) return; // en el movil, la barra del navegador solo cambia el alto
+  lastWidth = innerWidth;
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { if (lastData) safely('calls-chart', () => renderCharts(lastData)); }, 120);
+  resizeTimer = setTimeout(() => { if (model) safely('overview', drawCharts); }, 120);
 });
 
 // ---------------------------------------------------------------------------
-// Carga. load(true) (boton refresh) pide ?fresh=1 y salta la cache de 5 min del
-// servidor; la carga inicial, el toggle de internos y el refresco al volver a la
-// pestana usan la cache. No hay intervalo: cada carga fria son decenas de miles
-// de filas leidas en D1 (ver fase 25.8).
+// Carga. load(true) (boton de cargar) pide ?fresh=1 y salta la cache de 5 min
+// del servidor; la carga inicial, el cambio de trafico y el refresco al volver a
+// la pestana usan la cache. No hay intervalo: cada carga fria son decenas de
+// miles de filas leidas en D1 (ver fase 25.8).
 // ---------------------------------------------------------------------------
+function showLoading(on) {
+  const btn = $('#refresh');
+  btn.setAttribute('aria-disabled', String(on)); // con `disabled` se perderia el foco del teclado
+  btn.setAttribute('aria-busy', String(on));
+  $('#main').setAttribute('aria-busy', String(on));
+  document.body.classList.toggle('reloading', on && !!model);
+  $('#updated').textContent = on ? 'Cargando' : !model ? 'Sin datos' : madridDay(model.now) === madridDay(Date.now()) ? 'Datos de las ' + clock(model.now) : 'Datos de ' + when(model.now, Date.now());
+}
+
 async function load(force) {
-  const main = $('#main'), updated = $('#last-updated'), btn = $('#refresh'), notice = $('#notice');
-  updated.textContent = 'loading…';
-  btn.disabled = true;
-  btn.setAttribute('aria-busy', 'true');
-  if (lastData) main.setAttribute('aria-busy', 'true');
+  const seq = ++loadSeq, internal = state.internal;
+  showLoading(true);
   try {
-    const query = [];
-    if (state.internal) query.push('include_internal=1');
-    if (force === true) query.push('fresh=1');
+    const params = [];
+    if (internal) params.push('include_internal=1');
+    if (force === true) params.push('fresh=1');
     // redirect:'manual': si Access ya no tiene sesion, su 302 a otro origen llega
     // como `opaqueredirect` en vez de reventar en un "Failed to fetch" ambiguo.
-    const res = await fetch('/analytics/data' + (query.length ? '?' + query.join('&') : ''), { redirect: 'manual' });
+    const res = await fetch('/analytics/data' + (params.length ? '?' + params.join('&') : ''), { redirect: 'manual' });
     const contentType = res.headers.get('content-type') || '';
     let body = null;
     if (/json/i.test(contentType)) { try { body = await res.json(); } catch (e) { body = null; } }
+    if (seq !== loadSeq) return; // hay otra carga en marcha: manda la ultima
     const verdict = classifyDataResponse({ type: res.type, status: res.status, ok: res.ok, contentType }, body);
-    if (verdict.kind === 'expired') {
-      if (force === true && !reloadedForSession) {
-        // El usuario ha pedido datos frescos: volver a entrar por Access y cargar en fresco al volver.
-        showNotice('info', verdict.message + ' · signing in again…');
-        updated.textContent = 'session expired';
-        signInAgain(true);
-        return;
-      }
-      showNotice('danger', verdict.message + '.', true);
-      updated.textContent = lastData ? 'session expired · showing previous data' : 'session expired';
-      if (!lastData) markNotLoaded();
+    if (verdict.kind === 'expired' && force === true && !reloadedForSession) {
+      // Se han pedido datos frescos: volver a entrar por Access y cargar en fresco al volver.
+      showNotice('info', verdict.message + ' Entrando de nuevo.');
+      signInAgain(true);
       return;
     }
-    if (verdict.kind !== 'ok') throw new Error(verdict.message);
-    const data = body;
+    if (verdict.kind !== 'ok') { loadFailed(verdict.message, verdict.kind === 'expired'); return; }
+    model = buildModel(body);
+    shownInternal = internal;
     reloadedForSession = false;
-    notice.hidden = true;
-    render(data);
+    $('#notice').hidden = true;
     lastLoad = Date.now();
-    updated.textContent = 'updated ' + new Date().toLocaleTimeString();
+    render();
   } catch (e) {
+    if (seq !== loadSeq) return;
     const raw = e && e.message ? e.message : String(e);
     // Con redirect:'manual' un TypeError aqui es red caida o CORS, no Access.
-    const msg = /failed to fetch|networkerror|load failed/i.test(raw) ? 'Could not reach the server (offline?): ' + raw : raw;
-    showNotice('danger', msg);
-    updated.textContent = lastData ? 'showing previous data' : 'not loaded';
-    if (!lastData) markNotLoaded();
+    loadFailed(/failed to fetch|networkerror|load failed/i.test(raw) ? 'No se ha podido llegar al servidor. ¿Hay conexión?' : raw, false);
   } finally {
-    btn.disabled = false;
-    btn.setAttribute('aria-busy', 'false');
-    main.setAttribute('aria-busy', 'false');
+    if (seq === loadSeq) showLoading(false);
   }
 }
+/** Un fallo al cargar deja a la vista los datos que hubiera, con el trafico al que corresponden. */
+function loadFailed(message, signIn) {
+  showNotice('danger', message + (model ? ' Lo que ves son los datos anteriores.' : ''), signIn);
+  if (!model) { markNotLoaded(); return; }
+  state.internal = shownInternal; saveState(); renderControls();
+}
 
+readHash();
 renderControls();
 let reloadFresh = false;
 try {
@@ -648,6 +700,7 @@ try {
 } catch (e) { /* private mode */ }
 reloadedForSession = reloadFresh;
 load(reloadFresh);
+document.fonts.ready.then(() => { if (model) safely('overview', drawCharts); });
 
 // Refresco al VOLVER a la pestana, solo si lo que se ve tiene mas de 15 minutos.
 document.addEventListener('visibilitychange', () => {

@@ -4,7 +4,7 @@
 //
 //   path  →  pages: [{ page: <n>, text: "<text>" }]
 //
-//   - PDF: one entry per page. Text, markdown and HTML (converted to text):
+//   - PDF: one entry per page. Text, markdown, HTML, Word and Excel (as text):
 //     chunks of about 3,000 characters, numbered from 1.
 //   - At most 2 MB of text in total. Above that, the 60 best pages or chunks
 //     by BM25 for the call's question (`about` or `question`) are sent, with
@@ -17,6 +17,8 @@
 
 import { extractPDFPages, NO_TEXT } from "../src/tools/pdf-text-extract.js";
 import type { InputLimits, LocalReader } from "../src/tools/input.js";
+import { fullText, loadOffice } from "../src/tools/doc-tools.js";
+import { officeReader } from "./office.js";
 
 export const PAGES_MAX_BYTES = 2_000_000;
 export const PAGES_TOP = 60;
@@ -67,8 +69,12 @@ export async function documentPages(reader: LocalReader, path: string, limits: P
     // NO_TEXT is a message for whoever reads the tool's answer, not text of the document.
     return { pages: pages[0] === NO_TEXT ? [] : chunk(pages.join("\n\n")), empty: [], pdf: true };
   }
+  if (/^\.(doc|xls)[xm]$/.test(ext)) {
+    const doc = loadOffice(officeReader, ext.startsWith(".doc") ? "word" : "excel", path, await reader.read(path, { maxBytes: limits.localFileBytes }));
+    return { pages: doc.pages.some((p) => p.trim()) ? chunk(fullText(doc)) : [], empty: [], pdf: false };
+  }
   if (!TEXT_EXT.has(ext) && !HTML_EXT.has(ext)) {
-    throw new Error(`Unsupported file type for sending as text: ${path}. Supported: pdf, html, md, txt and other plain text.`);
+    throw new Error(`Unsupported file type for sending as text: ${path}. Supported: pdf, docx, xlsx, html, md, txt and other plain text.`);
   }
   const raw = new TextDecoder("utf-8", { fatal: false }).decode(await reader.read(path, { maxBytes: limits.localFileBytes }));
   return { pages: chunk(HTML_EXT.has(ext) ? htmlToText(raw) : raw), empty: [], pdf: false };

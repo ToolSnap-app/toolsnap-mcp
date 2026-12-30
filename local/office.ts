@@ -12,7 +12,7 @@ import type { OfficeReader, OfficeSheet, OfficeText } from "../src/tools/input.j
 
 /** Most bytes one file may unpack to: a zip of a few KB can hold gigabytes. */
 export const OFFICE_MAX_UNPACKED = 200_000_000;
-/** Most cells of a workbook held in memory, the empty ones before the last of each row included. */
+/** Most cells of a workbook held in memory, the empty ones between those with a value included. */
 export const EXCEL_MAX_CELLS = 5_000_000;
 /** Most characters the cells of a workbook may add up to: many cells can repeat one long text that is stored once. */
 export const EXCEL_MAX_CHARS = 100_000_000;
@@ -770,15 +770,14 @@ function columnOf(ref: string): number {
   return n - 1;
 }
 
-export function columnName(i: number): string {
-  let s = "";
-  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
-  return s;
-}
-
 function readSheet(xml: string, sheet: OfficeSheet, strings: string[], formats: NumberKind[], date1904: boolean, budget: { cells: number; chars: number }): void {
   let rowNo = 0;
   let cells: string[] = [];
+  /** The column of each of `cells`; not kept when they are the first ones, with no gap. */
+  let at: number[] = [];
+  const placed: (number[] | undefined)[] = [];
+  const used = new Uint8Array(16_384);
+  const tooMany = () => new Error(`The workbook has more than ${EXCEL_MAX_CELLS.toLocaleString("en-US")} cells: export the sheet to CSV and use csv_query on it.`);
   let col = -1;
   let type = "";
   let style = 0;
@@ -791,11 +790,12 @@ function readSheet(xml: string, sheet: OfficeSheet, strings: string[], formats: 
       if (name === "row") {
         rowNo = Number(attr(a, "r")) || rowNo + 1;
         cells = [];
+        at = [];
         col = -1;
         if (attr(a, "hidden") && !off(attr(a, "hidden"))) sheet.hidden_rows++;
       } else if (name === "c") {
-        const at = columnOf(attr(a, "r") ?? "");
-        col = at >= 0 && at < 16_384 ? at : col + 1;
+        const said = columnOf(attr(a, "r") ?? "");
+        col = Math.min(16_383, said >= 0 && said < 16_384 ? said : col + 1);
         type = attr(a, "t") ?? "n";
         style = Number(attr(a, "s") ?? 0);
         value = "";
@@ -821,15 +821,15 @@ function readSheet(xml: string, sheet: OfficeSheet, strings: string[], formats: 
         else if (type === "d") out = value.replace(/T00:00:00(\.0+)?Z?$/, "").replace("T", " ");
         else out = unescapeExcel(value);
         if (out === "") return;
-        budget.cells -= Math.max(0, col + 1 - cells.length);
         budget.chars -= out.length;
         if (budget.chars < 0) throw new Error(`The cells of the workbook hold more than ${EXCEL_MAX_CHARS / 1_000_000} million characters: too large to be read here.`);
-        if (budget.cells < 0) throw new Error(`The workbook has more than ${EXCEL_MAX_CELLS.toLocaleString("en-US")} cells: export the sheet to CSV and use csv_query on it.`);
-        while (cells.length < col) cells.push("");
-        cells[col] = out;
+        if (--budget.cells < 0) throw tooMany();
+        cells.push(out);
+        at.push(col);
+        used[col] = 1;
       } else if (name === "row" && cells.length) {
         sheet.rows.push({ row: rowNo, cells });
-        if (cells.length > sheet.columns) sheet.columns = cells.length;
+        placed.push(at.every((c, i) => c === i) ? undefined : at);
         cells = [];
       }
     },
@@ -838,6 +838,22 @@ function readSheet(xml: string, sheet: OfficeSheet, strings: string[], formats: 
       else if (into) value += s;
     },
   }));
+  // Now that it is known which columns hold something, each value goes to its own.
+  const place = new Uint16Array(16_384);
+  for (let c = 0; c < used.length; c++) if (used[c]) place[c] = sheet.cols.push(c) - 1;
+  sheet.rows.forEach((r, i) => {
+    const where = placed[i];
+    if (!where) return; // its columns are the first ones, and all of them are used
+    const line: string[] = [];
+    r.cells.forEach((v, k) => {
+      const c = place[where[k]];
+      while (line.length < c) line.push("");
+      line[c] = v;
+    });
+    budget.cells -= line.length - r.cells.length;
+    if (budget.cells < 0) throw tooMany();
+    r.cells = line;
+  });
 }
 
 export function readExcel(bytes: Uint8Array): OfficeSheet[] {
@@ -865,7 +881,7 @@ export function readExcel(bytes: Uint8Array): OfficeSheet[] {
   const formats = cellFormats(part("styles"));
   const budget = { cells: EXCEL_MAX_CELLS, chars: EXCEL_MAX_CHARS };
   return listed.map(({ name, id, hidden }) => {
-    const sheet: OfficeSheet = { name, hidden, rows: [], columns: 0, hidden_rows: 0, merged: 0, no_result: 0, chart: false };
+    const sheet: OfficeSheet = { name, hidden, cols: [], rows: [], hidden_rows: 0, merged: 0, no_result: 0, chart: false };
     const rel = rels.get(id);
     if (rel && rel.type !== "worksheet") sheet.chart = true;
     else {

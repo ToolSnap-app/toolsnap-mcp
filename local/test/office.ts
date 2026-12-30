@@ -100,7 +100,8 @@ quick(() => word(`<w:p ${"a='b' ".repeat(200_000)}/>`.repeat(3)), 3000, "a tag w
 quick(() => word("<w:tbl><w:tr><w:tc>".repeat(100_000)), 3000, "100,000 tables one inside another");
 quick(() => word(p("·", n(1, 0)).repeat(50_000), { numbering: `<w:abstractNum w:abstractNumId="0">${lvl(0, "decimal", "%1".repeat(100_000))}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>` }), 5000, "50,000 paragraphs with an endless number");
 fails(() => readExcel(xlsx([{ name: "a", rows: `<row>${'<c t="s"><v>0</v></c>'.repeat(3000)}</row>` }], { strings: `<si><t>${"x".repeat(50_000)}</t></si>` })), /million characters/, "one long text repeated in thousands of cells");
-fails(() => readExcel(xlsx([{ name: "a", rows: Array.from({ length: 400 }, (_, i) => `<row r="${i + 1}">${num(`XFD${i + 1}`, 1)}</row>`).join("") }])), /more than 5,000,000 cells/, "a sheet with the last column of each row");
+const letters = (i: number): string => (i < 0 ? "" : letters(Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26)));
+fails(() => readExcel(xlsx([{ name: "a", rows: Array.from({ length: 4000 }, (_, i) => `<row r="${i + 1}">${num(`${letters(i)}${i + 1}`, 1)}</row>`).join("") }])), /more than 5,000,000 cells/, "a diagonal, which fills a square of 16 million cells");
 
 // --- Excel -------------------------------------------------------------------------------
 const fmt = (code: string, v: string, d1904 = false) => formatNumber(v, formatKind(code), d1904);
@@ -167,7 +168,7 @@ await writeFile(at("largo.docx"), docx(p(long, st("Ttulo1")) + p("texto"), { sty
 const lo = await call("doc_outline", { path: at("largo.docx") });
 check(lo.json?.headings?.length === 1, `a long heading is still one: ${lo.text}`);
 const ox = await call("doc_outline", { path: at("mix", "ventas.xlsx") });
-same(ox.json?.sheets, [{ name: "Ventas", rows: 3, header_row: 3, above_header: ["Informe de ventas"], columns: [{ name: "Cliente", type: "text" }, { name: "Importe", type: "integer" }, { name: "Importe", type: "integer" }, { name: "", type: "integer" }] }, { name: "Vacía", rows: 0 }], "outline of a workbook: the header is not the title above it");
+same(ox.json?.sheets, [{ name: "Ventas", rows: 3, header_row: 3, above_header: ["Informe de ventas"], columns: [{ name: "Cliente", type: "text" }, { name: "Importe", type: "integer" }, { name: "Importe (2)", type: "integer" }, { name: "column_D", type: "integer" }] }, { name: "Vacía", rows: 0 }], "outline of a workbook: the header is not the title above it");
 const om = await call("doc_outline", { path: at("mix", "nota.md") });
 check(!/no es un título/.test(om.text) && /Artículo 12/.test(om.text), `a comment in a block of code is not a heading: ${om.text.slice(0, 200)}`);
 
@@ -204,6 +205,14 @@ check(hid.json?.results?.some((x: any) => x.sheet === "2" && x.sheet_is_hidden =
 await writeFile(at("muchas.xlsx"), xlsx([{ name: "a", rows: `<row><c><v>7</v></c></row>`.repeat(25_000) }]));
 const many = await call("doc_search", { path: at("muchas.xlsx"), query: "7", mode: "regex", k: 1 });
 check(many.json?.total_hits === 25_000, `all the rows that match are counted: ${many.json?.total_hits}`);
+// As saved by Excel for Mac in a real sheet: one value left in the last column there is.
+const far = xlsx([{ name: "Plan", rows: `<row r="1">${text("B1", "Lunes")}${text("C1", "Martes")}${text("D1", "Jueves")}</row><row r="2">${text("A2", "Bach")}${num("B2", 45)}${num("XFD2", 30)}</row><row r="3">${text("A3", "Jazz")}${num("D3", 20)}</row>` }]);
+same(readExcel(far)[0].rows, [{ row: 1, cells: ["", "Lunes", "Martes", "Jueves"] }, { row: 2, cells: ["Bach", "45", "", "", "30"] }, { row: 3, cells: ["Jazz", "", "", "20"] }], "a value in the last column does not fill the row with 16,000 empty cells");
+await writeFile(at("lejos.xlsx"), far);
+const fo = await call("doc_outline", { path: at("lejos.xlsx") });
+check(fo.json?.sheets?.[0].header_row === 1 && fo.json.sheets[0].columns.length === 5 && fo.json.sheets[0].columns[4].name === "column_XFD" && /from column XFD on/.test(fo.json.note), `it is counted, named and mentioned: ${fo.text.slice(0, 400)}`);
+const fq = await call("csv_query", { path: at("lejos.xlsx"), select: "column_A,Lunes,column_XFD", limit: 1 });
+check(fq.json?.rows?.[0]?.column_XFD === "30" && fq.json.rows[0].Lunes === "45" && /column XFD/.test(fq.json.meta.note), `and csv_query can ask for it: ${fq.text.replace(/\s+/g, " ").slice(0, 300)}`);
 const row = await call("csv_query", { path: at("dos.xlsx"), sheet: "Uno", header_row: 1, format: "csv" });
 check(/^"?Informe de ventas/.test(row.text) && /column names from row 1/.test(row.text), `another header row, as CSV: ${row.text.slice(0, 200)}`);
 const none = await call("csv_query", { path: at("dos.xlsx"), sheet: "Uno", header_row: 2 });

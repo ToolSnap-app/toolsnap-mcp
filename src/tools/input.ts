@@ -81,9 +81,10 @@ export interface OfficeText {
 export interface OfficeSheet {
   name: string;
   hidden: boolean;
-  /** Rows with something in them, with their number in Excel. Cells as Excel shows them, dates as ISO. */
+  /** The columns with something in them, from 0 (A). One value left by accident at the end of a sheet does not make 16,384. */
+  cols: number[];
+  /** Rows with something in them, with their number in Excel. A cell for each of `cols`, up to the last one with a value, as Excel shows them, dates as ISO. */
   rows: { row: number; cells: string[] }[];
-  columns: number;
   hidden_rows: number;
   merged: number;
   /** Formulas saved without their result: the cell holds the formula itself. */

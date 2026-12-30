@@ -86,10 +86,23 @@ export interface LoadedDoc {
 const oneLine = (s: string) => (s.includes("\n") ? s.split("\n").map((l) => l.trim()).filter(Boolean).join(" ") : s);
 const rowText = (cells: string[]) => cells.map(oneLine).join(" | ");
 
+export function columnName(i: number): string {
+  let s = "";
+  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s;
+}
+
+/** Values far to the right of the rest, most often left there by accident: who reads the sheet may not know of them. */
+export function farNote(s: OfficeSheet): string[] {
+  const i = s.cols.findIndex((c, k) => c - (k ? s.cols[k - 1] : -1) > 50);
+  return i < 0 ? [] : [`Sheet "${s.name}" has values far from the others, from column ${columnName(s.cols[i])} on.`];
+}
+
 function sheetNotes(s: OfficeSheet): string[] {
   const of = `Sheet "${s.name}"`;
   return [
     ...(s.hidden && s.rows.length ? [`${of} is hidden: Excel does not show it.`] : []),
+    ...farNote(s),
     ...(s.chart ? [`${of} is only a chart: it was not read.`] : []),
     ...(s.no_result ? [`${of} has ${s.no_result} formula${s.no_result === 1 ? "" : "s"} saved without a result: the formula itself is shown. Opening and saving the file in Excel fills them in.`] : []),
   ];
@@ -354,8 +367,20 @@ async function csvHead(reader: LocalReader, path: string, maxBytes: number): Pro
  * fills most of them, since many sheets start with a title or a logo.
  */
 export function headerRowOf(sheet: OfficeSheet): number {
-  const full = sheet.rows.slice(0, 20).findIndex((r) => r.cells.filter((c) => c !== "").length >= Math.max(1, sheet.columns * 0.6));
+  const full = sheet.rows.slice(0, 20).findIndex((r) => r.cells.filter((c) => c !== "").length >= Math.max(1, sheet.cols.length * 0.6));
   return Math.max(0, full);
+}
+
+/** The names of the columns, as csv_query takes them: none empty, none twice. `at`: the header, as an index of `rows`. */
+export function columnNames(sheet: OfficeSheet, at: number): string[] {
+  const used = new Set<string>();
+  return sheet.cols.map((c, i) => {
+    const own = (sheet.rows[at].cells[i] ?? "").replace(/\s+/g, " ").trim() || `column_${columnName(c)}`;
+    let name = own;
+    for (let n = 2; used.has(name); n++) name = `${own} (${n})`;
+    used.add(name);
+    return name;
+  });
 }
 
 const MAX_SHEETS_SHOWN = 12;
@@ -372,8 +397,8 @@ function outlineSheet(s: OfficeSheet): Record<string, unknown> {
     rows: s.rows.length - at - 1,
     header_row: head.row,
     ...(at ? { above_header: s.rows.slice(0, Math.min(at, 3)).map((r) => clip(rowText(r.cells.filter(Boolean)), 100)) } : {}),
-    columns: Array.from({ length: Math.min(s.columns, MAX_COLUMNS_SHOWN) }, (_, i) => ({ name: clip((head.cells[i] ?? "").replace(/\s+/g, " "), 60), type: inferType(sample.map((r) => r.cells[i] ?? "")) })),
-    ...(s.columns > MAX_COLUMNS_SHOWN ? { columns_total: s.columns } : {}),
+    columns: columnNames(s, at).slice(0, MAX_COLUMNS_SHOWN).map((name, i) => ({ name: clip(name, 60), type: inferType(sample.map((r) => r.cells[i] ?? "")) })),
+    ...(s.cols.length > MAX_COLUMNS_SHOWN ? { columns_total: s.cols.length } : {}),
     ...(s.hidden_rows ? { hidden_rows: s.hidden_rows } : {}),
     ...(s.merged ? { merged_ranges: s.merged } : {}),
   };

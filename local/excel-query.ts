@@ -5,8 +5,8 @@
 
 import type { InputEnv, OfficeSheet } from "../src/tools/input.js";
 import { csvQueryTool } from "../src/tools/csv-query.js";
-import { headerRowOf } from "../src/tools/doc-tools.js";
-import { columnName, readExcel } from "./office.js";
+import { columnNames, farNote, headerRowOf } from "../src/tools/doc-tools.js";
+import { readExcel } from "./office.js";
 
 export const EXCEL_PROPS = {
   sheet: { type: "string", description: "Excel only: name of the sheet, or its number from 1. Needed when the workbook has more than one sheet with data." },
@@ -30,18 +30,6 @@ function pickSheet(sheets: OfficeSheet[], want: unknown): OfficeSheet {
   if (!found) throw new Error(`No sheet is called "${name}". Sheets: ${sheets.slice(0, 40).map(label).join(", ")}.`);
   if (!found.rows.length) throw new Error(`The sheet "${found.name}" has no data${found.chart ? ": it is only a chart" : ""}.`);
   return found;
-}
-
-/** Column names that can be asked for: none empty, none twice. */
-function columnNames(cells: string[], width: number): string[] {
-  const used = new Set<string>();
-  return Array.from({ length: width }, (_, i) => {
-    const own = (cells[i] ?? "").replace(/\s+/g, " ").trim() || `column_${columnName(i)}`;
-    let name = own;
-    for (let n = 2; used.has(name); n++) name = `${own} (${n})`;
-    used.add(name);
-    return name;
-  });
 }
 
 const line = (cells: string[]) => cells.map((c) => `"${c.replace(/"/g, '""')}"`).join(",") + "\n";
@@ -74,11 +62,12 @@ export async function excelQuery(args: Record<string, unknown>, env: InputEnv): 
     if (at < 0) throw new Error(`Row ${String(header_row)} of "${sheet.name}" is empty or does not exist. Its first rows with data: ${sheet.rows.slice(0, 5).map((r) => r.row).join(", ")}.`);
   }
   const body = sheet.rows.slice(at + 1);
-  const names = columnNames(sheet.rows[at].cells, body.reduce((n, r) => Math.max(n, r.cells.length), sheet.rows[at].cells.length));
+  const names = columnNames(sheet, at);
   const out = await csvQueryTool.runWithEnv!(rest, { ...env, localReader: { ...reader, stream: async () => csvStream(names, body) } });
   const notes = [
     ...(sheet.no_result ? [`${sheet.no_result} formula${sheet.no_result === 1 ? " was" : "s were"} saved without a result in this sheet: the formula itself is shown.`] : []),
     ...(sheet.hidden_rows ? [`${sheet.hidden_rows} hidden row${sheet.hidden_rows === 1 ? " is" : "s are"} included.`] : []),
+    ...farNote(sheet),
     ...(sheet.merged ? ["The sheet has merged cells: only the first cell of each group has the value."] : []),
   ];
   const where = { sheet: sheet.name, ...(sheet.hidden ? { sheet_is_hidden: true } : {}), header_row: sheet.rows[at].row };

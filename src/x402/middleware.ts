@@ -266,7 +266,10 @@ const TOOL_PRICE_OVERRIDES: Record<string, { payPerCall: string; prepaid: string
   // flagship $0.04 price clears with wide margin. Priced same as screenshot_url
   // (also a real headless-render cost).
   fetch_rendered: { payPerCall: "0.04", prepaid: "0.025" },
-  keyword_research: { payPerCall: "0.04", prepaid: "0.025" },
+  // DataForSEO bills $0.09 per live Google Ads request and a call makes two
+  // (volume + related), so $0.18 per call. Same price on every rail: the usual
+  // prepaid discount would sell below cost.
+  keyword_research: { payPerCall: "0.25", prepaid: "0.25" },
   remove_background: { payPerCall: "0.03", prepaid: "0.02" },
   // csv_query_xl / json_query_xl: this override matches the global flat rate
   // exactly ($0.02 / $0.01) — it exists ONLY to opt these two tools out of

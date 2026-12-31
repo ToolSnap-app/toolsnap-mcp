@@ -180,11 +180,11 @@ claude mcp add --transport http toolsnap https://mcp.toolsnap.app/mcp --header "
 - Table {{from pricing data — all tier=paid tools, in registry order}}: tool · what it does · pay-per-call · with credits. As of Fase 29:
   - `screenshot_url` · `Full-page or viewport screenshots, returned as a URL` · `$0.04` · `$0.025`
   - `fetch_rendered` · `Renders a JS page (SPA) with a server-side browser, returns clean text` · `$0.04` · `$0.025`
-  - `keyword_research` · `Search volume, CPC and competition from Google Ads data` · `$0.04` · `$0.025`
+  - `keyword_research` · `Search volume, CPC and competition from Google Ads data` · `$0.25` · `$0.25`
   - `remove_background` · `ML background removal, returns a hosted PNG` · `$0.03` · `$0.02`
   - `csv_query_xl` · `csv_query for URL-hosted CSVs up to 100 MB, streamed server-side` · `$0.02` · `$0.01`
   - `json_query_xl` · `json_query for URL-hosted JSON up to 25 MB` · `$0.02` · `$0.01`
-- Note: `Credits prices are ~35% cheaper because settlement is off-chain (we skip per-call gas).`
+- Note: `Most tools cost less with credits because settlement is off-chain (we skip per-call gas).`
 
 ### Rails comparison
 - H2: `Two ways to pay`

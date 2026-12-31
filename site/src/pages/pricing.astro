@@ -35,7 +35,7 @@ const paidTools = toolsData.tools
 const faq = [
   { q: 'Do credits expire?', a: 'No. They stay on your balance until you spend them.' },
   { q: 'Are credits refundable?', a: 'As a rule, no — see the refund policy for the two exceptions (purchase errors and tool failures reported within 14 days).' },
-  { q: 'Is there a free trial of paid tools?', a: "Paid tools have real costs behind them — headless browsers, data APIs, ML inference, or oversized files — so every call settles. Most calls are $0.02–$0.08; media generation is priced per job (a 10s kling-pro video runs $1.40) and the exact quote always comes back before anything executes — the trial is the price." },
+  { q: 'Is there a free trial of paid tools?', a: "Paid tools have real costs behind them — headless browsers, data APIs, ML inference, or oversized files — so every call settles. Most calls are $0.02–$0.08; keyword data costs $0.25 and media generation is priced per job (a 10s kling-pro video runs $1.40) and the exact quote always comes back before anything executes — the trial is the price." },
   { q: 'Can I use my balance across different agents and platforms?', a: "Yes. Your credits belong to your ToolSnap account, not to any single agent or app. Connect from Claude Desktop with one click, use an API key in a script, switch to Cursor next week — it's all the same balance, and several agents can spend from it at the same time. Crypto works the same way: the balance follows your wallet, so any agent holding that wallet can spend it." },
   { q: 'If I switch from Claude to another agent, do I lose anything?', a: "No. Nothing is tied to the client. Reconnect from the new agent — sign in with OAuth, or paste your existing API key — and you're exactly where you left off: same account, same balance, same history." },
   { q: "What's the difference between OAuth sign-in and an API key?", a: 'Same account, same balance — just two doors. OAuth is for interactive clients (Claude Desktop, claude.ai, Cursor): connect with a URL, sign in once, no copying. API keys are for scripts and headless agents that can\'t open a browser. Use both at once if you like.' },
@@ -69,7 +69,7 @@ const faq = [
           </div>
         ))}
       </div>
-      <p class="text-mute note">Credits prices are ~35% cheaper because settlement is off-chain (we skip per-call gas).</p>
+      <p class="text-mute note">Most tools cost less with credits because settlement is off-chain (we skip per-call gas).</p>
     </section>
 
     <section class="reveal">

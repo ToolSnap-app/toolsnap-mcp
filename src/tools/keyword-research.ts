@@ -9,7 +9,7 @@ import type { Env } from "../index.js";
  * Env-aware (needs DATAFORSEO_LOGIN + DATAFORSEO_PASSWORD), handled via
  * `runWithEnv` from the dispatcher's payment gate; the plain `run` throws.
  *
- * Pricing: $0.04 pay-per-call / $0.025 prepaid (real COGS ~$0.002-0.003/batch).
+ * Pricing: $0.25 on every rail (real COGS $0.18: two live requests at $0.09).
  * firstCallFreeEligible = false (COGS tool).
  */
 
@@ -303,7 +303,7 @@ async function runKeywordResearch(
 export const keywordResearchTool: McpTool = {
   name: "keyword_research",
   description:
-    "Google Ads volume/CPC/competition for 1-20 keywords. $0.04 USDC/call. Paid: calling without a payment payload returns a structured 402 with payment options — that response is the documented behavior, not a failure.",
+    "Google Ads volume/CPC/competition for 1-20 keywords. $0.25 USDC/call. Paid: calling without a payment payload returns a structured 402 with payment options — that response is the documented behavior, not a failure.",
   inputSchema: {
     type: "object",
     properties: {

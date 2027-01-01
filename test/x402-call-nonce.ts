@@ -696,6 +696,8 @@ const text = (r: Record<string, any>) => String(r.result?.content?.map((c: { tex
 const hasData = (r: Record<string, any>) => !r.result?.isError && /"a"/.test(text(r));
 const hasImage = (r: Record<string, any>) => !r.result?.isError && text(r).includes(R2_PUBLIC);
 const meta = (r: Record<string, any>) => r.result?._meta?.["x402/payment-response"];
+/** The whole answer without its 0x values: the payer is random, and its address can hold any three digits, "401" included. */
+const withoutHex = (r: Record<string, any>) => JSON.stringify(r).replace(/0x[0-9a-f]+/gi, "0x");
 /** A refusal before the reservation speaks of that attempt only: the authorization may have paid in an earlier one. */
 const thisAttemptOnly = (r: Record<string, any>) => {
   const said = JSON.stringify(r);
@@ -1827,7 +1829,7 @@ console.log("K. Wallets we neither charge nor serve");
     reset("unauthorized");
     chain.oracle = oracle;
     out = await pay("call", makeHarness());
-    assert(rawTxSent === 0 && !hasImage(out.r) && /You were not charged/.test(text(out.r)) && !/401|unauthorized/.test(JSON.stringify(out.r)) && unresolvedPages().length === 0, `oracle ${oracle}, CDP answers 401 when settling: the same, and not charged`, `sent ${rawTxSent}; ${text(out.r).slice(0, 300)}`);
+    assert(rawTxSent === 0 && !hasImage(out.r) && /You were not charged/.test(text(out.r)) && !/401|unauthorized/.test(withoutHex(out.r)) && unresolvedPages().length === 0, `oracle ${oracle}, CDP answers 401 when settling: the same, and not charged`, `sent ${rawTxSent}; ${text(out.r).slice(0, 300)}`);
     assert(pages.length === 1 && /settle_failed/.test(pages[0]) && /HTTP 401/.test(pages[0]), `oracle ${oracle}, CDP answers 401 when settling: the page says so`, JSON.stringify(pages));
   }
 

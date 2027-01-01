@@ -34,6 +34,7 @@ import {
   WINDOW_KEYS,
   type ErrorRowIn,
 } from "../src/analytics/queries.js";
+import type { EventRow } from "../src/analytics/event-window.js";
 import { PAID_TYPES, EXECUTED_TYPES } from "../src/analytics/payment-types.js";
 import { ANALYTICS_RETENTION_DAYS, CONNECT_RETENTION_DAYS } from "../src/analytics/retention.js";
 
@@ -227,18 +228,22 @@ console.log("\nSQL de getDashboardData");
 {
   const { db, calls } = fakeD1();
   const data = await getDashboardData(db, true, { fresh: true });
-  const errorChart = calls.filter((c) => /LIMIT 20000/.test(c.sql) && /detail/.test(c.sql) && !/latency_ms/.test(c.sql));
-  assert("exactly one raw-error query feeds the chart", errorChart.length === 1, `${errorChart.length}`);
-  assert("...and it only selects payment_type = 'tool_error'", /payment_type = 'tool_error'/.test(errorChart[0].sql) && !/402_rejected/.test(errorChart[0].sql));
-  const recent = calls.find((c) => /LIMIT 200\b/.test(c.sql));
-  assert("recent_errors excludes the no_payment_payload handshake", !!recent && /NOT \(payment_type = '402_rejected'/.test(recent.sql));
-  assert("recent_errors selects client_name", !!recent && /client_name/.test(recent.sql));
+  const ago = Date.now() - 60_000;
+  const row = (type: string, detail: string | null): EventRow => [1, ago, "fetch_extract", type, "anon:a", 0, 5, "cursor", 0, null, null, detail, "cursor/1"];
+  const failing = fakeD1((sql) =>
+    /latency_ms/.test(sql)
+      ? [row("tool_error", "boom"), row("402_rejected", "no_payment_payload"), row("402_rejected", null), row("402_rejected", "invalid signature"), row("settle_failed", "x"), row("free_tool", null)]
+      : []
+  );
+  const shown = await getDashboardData(failing.db, true, { fresh: true });
+  assert("one read feeds the chart and the log", failing.calls.filter((c) => /latency_ms/.test(c.sql)).length === 1);
+  assert("the chart only counts tool_error", shown.error_rate_by_tool.length === 1 && shown.error_rate_by_tool[0].errors === 1 && shown.error_rate_by_tool[0].total === 6, JSON.stringify(shown.error_rate_by_tool));
+  assert("recent_errors excludes the 402 handshake", shown.recent_errors.map((e) => `${e.type}:${e.detail}`).join() === "tool_error:boom,402_rejected:invalid signature,settle_failed:x", JSON.stringify(shown.recent_errors));
+  assert("recent_errors carries client_name", shown.recent_errors.every((e) => e.client_name === "cursor" && e.client === "cursor/1"));
   assert("payload has the three windows", WINDOW_KEYS.every((k) => data.by_window[k] !== undefined) && Object.keys(data.by_window).length === 3);
   assert("payload carries retention 365/60", data.retention.events_days === ANALYTICS_RETENTION_DAYS && data.retention.connect_days === CONNECT_RETENTION_DAYS && ANALYTICS_RETENTION_DAYS === 365 && CONNECT_RETENTION_DAYS === 60);
   assert("legacy 30d fields still present", data.summary.calls_30d === 0 && Array.isArray(data.error_rate_by_tool) && Array.isArray(data.top_tools));
   assert("no query reads the table without a ts bound except balances/directory_stats/analytics_daily (<= 365 dias)/MIN(ts)", calls.every((c) => /ts >= \?|ts < \?|FROM balances|FROM directory_stats|FROM analytics_daily|MIN\(ts\)|MAX\(ts\)/.test(c.sql)), calls.filter((c) => !/ts >= \?|ts < \?|FROM balances|FROM directory_stats|FROM analytics_daily|MIN\(ts\)|MAX\(ts\)/.test(c.sql)).map((c) => c.sql.slice(0, 60)).join(" | "));
-  const windowed = calls.filter((c) => /SUM\(ts >= \?\)/.test(c.sql));
-  assert("windowed queries bind 7d then 24h then 30d in that order", windowed.length >= 4 && windowed.every((c) => c.args.length >= 3 && (c.args[c.args.length - 1] as number) < (c.args[0] as number) && (c.args[0] as number) < (c.args[1] as number)), `${windowed.length} windowed`);
 }
 
 // ---------------------------------------------------------------------------

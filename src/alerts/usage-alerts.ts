@@ -95,7 +95,10 @@ const DIRECTORY_STATS_RETENTION_MS = 400 * 24 * 60 * 60 * 1000;
 export async function runRetention(env: Env, now: Date = new Date()): Promise<void> {
   const nowMs = now.getTime();
   const tramos: Array<[string, string, number]> = [
-    ["connect", `DELETE FROM analytics_events WHERE ts < ? AND payment_type = 'connect'`, nowMs - CONNECT_RETENTION_MS],
+    // `internal IN (0, 1)` son todas las filas: esta para que SQLite entre por
+    // idx_ae_pay_int_ts_client (payment_type, internal, ts) y lea solo las que
+    // borra. Con ts y payment_type a secas recorria ~90 k filas al dia.
+    ["connect", `DELETE FROM analytics_events WHERE payment_type = 'connect' AND internal IN (0, 1) AND ts < ?`, nowMs - CONNECT_RETENTION_MS],
     ["events", `DELETE FROM analytics_events WHERE ts < ?`, nowMs - ANALYTICS_RETENTION_MS],
     ["directory_stats", `DELETE FROM directory_stats WHERE ts < ?`, nowMs - DIRECTORY_STATS_RETENTION_MS],
   ];

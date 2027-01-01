@@ -33,15 +33,7 @@ export const UNIT_COGS_USD: Readonly<Record<string, number>> = {
   remove_background: 0.015,
 };
 
-/**
- * Fragmento SQL `(payment_type = 'a' OR payment_type = 'b' ...)`: cadena OR y
- * no IN, por la misma razon que IS_PROBE_SQL (fase 25.17): D1 cobra cada
- * comprobacion contra una lista IN como una fila leida mas. Constante, nunca
- * entrada de usuario.
- */
-export const EXECUTED_SQL = `(${EXECUTED_TYPES.map((t) => `payment_type = '${t}'`).join(" OR ")})`;
-
-/** Una fila de la consulta de top tools, con los cortes de ejecutadas y COGS registrado. */
+/** Una herramienta, con los cortes de ejecutadas y COGS registrado. */
 export interface ToolCogsRow {
   tool: string;
   /** Llamadas ejecutadas (EXECUTED_TYPES) en cada ventana. */

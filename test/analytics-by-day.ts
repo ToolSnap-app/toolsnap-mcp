@@ -137,14 +137,8 @@ console.log("ingresos por cliente");
 
 console.log("coste en D1");
 {
-  const grouped = sqlOutside.filter((s) => /GROUP BY (tool_name|COALESCE\(client_name)/.test(s));
-  assert("una consulta por herramienta y una por cliente", grouped.length === 2, String(grouped.length));
-  const plan = (sql: string) =>
-    (d1.sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...(Array(sql.split("?").length - 1).fill(0) as never[])) as Array<{ detail: string }>).map((r) => r.detail).join(" / ");
-  for (const sql of grouped) {
-    const before = sql.replace(/, ts \/ 86400000`?$/, "").replace(/,\s*ts \/ 86400000 AS day/, "");
-    assert("el dia no cambia el recorrido: mismo plan que sin el", before !== sql && plan(sql) === plan(before) && !/SCAN analytics_events(?! USING)/.test(plan(sql)), `${plan(sql)} | ${plan(before)}`);
-  }
+  // El recorrido y el plan de esa lectura: test/analytics-single-read.ts.
+  assert("los dias no anaden consultas: todo sale de la lectura de llamadas", sqlOutside.filter((s) => /tool_name/.test(s) && /latency_ms/.test(s)).length === 1 && !sqlOutside.some((s) => /GROUP BY (tool_name|COALESCE\(client_name)/.test(s)));
 }
 
 console.log("uso propio");

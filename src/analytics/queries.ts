@@ -3,14 +3,14 @@
  * All queries run against the analytics_events table (migration 0002).
  */
 
-import { FAMILIES } from "../tools/catalog.js";
 import { PROBE_CLIENTS, PROBE_NAME_PATTERNS, PROBE_UA_PATTERNS, isProbeClient } from "./surface.js";
 import { classifyToolError, isPagedToolError, type ToolErrorClass } from "../alerts/error-classification.js";
 import { PAID_TYPES, PAID_TYPES_SQL, DEPOSIT_TYPES, DEPOSIT_TYPES_SQL } from "./payment-types.js";
 import { ANALYTICS_RETENTION_DAYS, CONNECT_RETENTION_DAYS } from "./retention.js";
 import { findBrokenTools, loadHealthWindow, canaryFor, brokenToolPages, type BrokenTool, type CanaryFetch, type CanaryResult } from "../alerts/health.js";
 import { readCronStatuses, type CronStatus } from "../alerts/cron-status.js";
-import { cogsList, EXECUTED_SQL, type CogsRow, type ToolCogsRow } from "./cogs.js";
+import { cogsList, type CogsRow } from "./cogs.js";
+import { eventRollup, readEvents } from "./event-window.js";
 
 const MS_24H = 24 * 60 * 60 * 1000;
 const MS_7D = 7 * 24 * 60 * 60 * 1000;
@@ -55,38 +55,6 @@ export const IS_PROBE_SQL = `(${PROBE_CLIENTS_SQL} OR ${[
  */
 export const NON_PROBE_SQL = ` AND NOT COALESCE(${IS_PROBE_SQL}, 0)`;
 
-/** tool_name -> family ids, precomputed once from the catalog (a tool can belong to >1 family). */
-const TOOL_FAMILIES: ReadonlyMap<string, string[]> = (() => {
-  const map = new Map<string, string[]>();
-  for (const [familyId, family] of Object.entries(FAMILIES)) {
-    for (const tool of family.tools) {
-      map.set(tool, [...(map.get(tool) ?? []), familyId]);
-    }
-  }
-  return map;
-})();
-
-/**
- * Fase 25.15 — tipos que aparecen en "Recent errors" (el log del panel).
- * NO alimentan error_rate_by_tool: ese grafico solo cuenta `tool_error`, que
- * es lo unico que puede ser un fallo de ToolSnap (ver isPagedToolError). El
- * handshake normal de x402 (402_rejected + no_payment_payload) tampoco entra
- * aqui: es Payment mix, no un error.
- */
-const LOGGED_FAILURE_TYPES = [
-  "402_rejected",
-  "prepaid_insufficient",
-  "prepaid_rejected",
-  "deposit_failed",
-  "fiat_deposit_failed",
-  "api_key_rejected",
-  "api_key_insufficient",
-  "oauth_insufficient",
-  "oauth_rejected",
-  "settle_failed",
-  "tool_error",
-] as const;
-const LOGGED_FAILURE_TYPES_SQL = LOGGED_FAILURE_TYPES.map((t) => `'${t}'`).join(", ");
 const MONEY_FAILURE_TYPES: ReadonlySet<string> = new Set(["settle_failed", "deposit_failed", "fiat_deposit_failed"]);
 
 /** Clase de una fila de "Recent errors": las tres del clasificador para tool_error, y dos de negocio. */
@@ -94,8 +62,8 @@ export type LoggedFailureClass = ToolErrorClass | "payment" | "money";
 
 /**
  * Fase 25.15 — las tres ventanas que el selector del panel puede pedir SIN
- * leer una fila mas: cada consulta de 30 d devuelve ademas sus cortes a 7 d y
- * 24 h con SUM(CASE WHEN ts >= ?) sobre las mismas filas. 90d/1y no tienen
+ * leer una fila mas: los cortes a 7 d y 24 h salen de las mismas llamadas de
+ * 30 d (event-window.ts). 90d/1y no tienen
  * corte propio (costaria leer 365 d de eventos en cada carga): el panel
  * ensena 30 d y lo dice en el titulo.
  */
@@ -160,8 +128,7 @@ export interface ToolWindowRow {
 
 /**
  * Llamadas e ingresos de cada dia UTC, por herramienta y por cliente, de las
- * MISMAS filas que ya leian topTools y callsByClient: solo se les anade el dia
- * a la clave del GROUP BY. `days` va del dia de hace 30 d (a medias: la ventana
+ * mismas llamadas que el resto de cifras (event-window.ts). `days` va del dia de hace 30 d (a medias: la ventana
  * empieza a la hora actual) al dia en curso; cada serie es dispersa,
  * [indice en `days`, llamadas, ingresos]. Los clientes no incluyen escaneres.
  */
@@ -214,6 +181,8 @@ export interface DashboardOptions {
   fresh?: boolean;
   /** Fase 25.19 — solo tests: sustituye el fetch real del canario. */
   canaryFetch?: CanaryFetch;
+  /** Solo tests: paginas de la lectura de 30 d (event-window.ts). */
+  pages?: { pageRows?: number; maxPages?: number };
 }
 
 export interface DashboardData {
@@ -256,6 +225,15 @@ export interface DashboardData {
     avg_latency_ms: number;
     p50_latency_ms: number;
     p95_latency_ms: number;
+    /**
+     * null = se han contado todas las llamadas de 30 d. Si no, las anteriores a
+     * este instante no caben en la lectura (event-window.ts, MAX_EVENT_PAGES) y
+     * faltan en las cifras. Va en summary para que lo vea tambien la revision
+     * mensual, que imprime este objeto entero. Las series por dia siguen
+     * completas mientras el corte no caiga en los ultimos 8 dias: antes salen de
+     * analytics_daily.
+     */
+    incomplete_before_ts: number | null;
   };
   calls_by_day: Array<{ day: string; calls: number }>;
   revenue_by_day: Array<{ day: string; revenue: number }>;
@@ -344,14 +322,15 @@ export interface DashboardData {
   surface: {
     /** Fase 25.17 — connects de los ultimos SURFACE_WINDOW_DAYS (7) d; una fila por (cliente, probe). */
     connects_by_client: Array<{ client: string; connects: number; probe: boolean }>;
+    /** true = hay mas connects de los que se leen (CONNECT_ROW_CAP): las cifras de conexiones se quedan cortas. */
+    connects_capped: boolean;
     calls_by_client: ClientCalls[];
     /** Ingresos por uso de 30 d. Sin depositos: el saldo que entra no es ingreso (ver `credits`). */
     revenue_by_client: Array<{ client: string; revenue: number }>;
     /**
      * Per-surface funnel: connect -> >=1 tool call -> >=3 calls in the same
-     * family (CP-tarea-completa, nota 07) -> paid call. Computed from raw
-     * per-session rows (session_id present) rather than in SQL — session
-     * counts are small at this stage; revisit if volume grows.
+     * family (CP-tarea-completa, nota 07) -> paid call. Solo llamadas con
+     * session_id, de las mismas filas que el resto (event-window.ts).
      */
     funnel_by_client: Array<{
       client: string;
@@ -364,47 +343,33 @@ export interface DashboardData {
 }
 
 /**
- * Fase 25.8 — el p50/p95 global se calcula en JS a partir de `latencyRows`
- * (las mismas filas que ya alimentan el desglose por tool), no en SQL.
+ * Fase 25.8 — el p50/p95 global se calcula en JS, con las mismas latencias que
+ * el desglose por tool, no en SQL.
  *
  * Antes: latencyPercentile() lanzaba 4 consultas por carga del panel (un
  * count + un `ORDER BY latency_ms LIMIT 1 OFFSET n` por cada percentil), y
  * ese ORDER BY sin indice era la consulta menos eficiente de todo el panel
  * (870k filas leidas en 7 dias, queryEfficiency 0.00004). Las filas ya
- * estaban en memoria: `latencyRows` trae todas las latencias no-connect de
- * la ventana de 30d (hasta ROW_CAP).
- *
- * Sin cambio de resultado: los eventos `connect` se registran con
- * latency_ms = 0, asi que el viejo filtro `latency_ms > 0` ya los excluia,
- * exactamente igual que el `payment_type != 'connect'` de latencyRows.
+ * estaban en memoria.
  */
 
 const DAY_MS = 86400000;
 
-/**
- * Tope de filas de las lecturas crudas de latencias y sesiones. Era 20.000, y
- * con ~22 k llamadas en 30 d ya dejaba fuera los dias mas antiguos.
- */
-const ROW_CAP = 50000;
+/** Freno de la lectura de connects de 7 d (~13 k en enero de 2027). Si se alcanza, el payload lo dice. */
+const CONNECT_ROW_CAP = 50000;
 
 /**
  * Evento de uso, no de saldo que entra. Cadena de != y no NOT IN: D1 cobra una
- * fila leida por cada comprobacion contra una lista (ver EXECUTED_SQL).
+ * fila leida por cada comprobacion contra una lista (ver IS_PROBE_SQL).
  */
 const USAGE_SQL = DEPOSIT_TYPES.map((t) => `payment_type != '${t}'`).join(" AND ");
-
-/** c30/c7/c1 y r30/r7/r1. Lleva cuatro binds, en este orden: since7, since1, since7, since1. */
-const WINDOW_CUTS_SQL = `count(*) AS c30, SUM(ts >= ?) AS c7, SUM(ts >= ?) AS c1,
-                  COALESCE(SUM(CASE WHEN ${USAGE_SQL} THEN revenue_usdc END), 0) AS r30,
-                  COALESCE(SUM(CASE WHEN ts >= ? AND ${USAGE_SQL} THEN revenue_usdc END), 0) AS r7,
-                  COALESCE(SUM(CASE WHEN ts >= ? AND ${USAGE_SQL} THEN revenue_usdc END), 0) AS r1`;
 
 function dayLabel(ts: number): string {
   return new Date(ts).toISOString().slice(0, 10);
 }
 
 /** Percentile of an in-memory array — used for the per-tool latency breakdown (bounded row fetch, see below). */
-function percentileOf(sortedAsc: number[], fraction: number): number {
+function percentileOf(sortedAsc: ArrayLike<number>, fraction: number): number {
   if (sortedAsc.length === 0) return 0;
   const idx = Math.min(sortedAsc.length - 1, Math.floor(sortedAsc.length * fraction));
   return sortedAsc[idx];
@@ -478,13 +443,13 @@ async function paywallConversionFunnel(
 /**
  * Fase 25.8 — cache en memoria del isolate para el payload del panel.
  *
- * Una sola carga de /analytics/data lanza 20 consultas D1 (19 sobre
- * analytics_events/directory_stats y 1 sobre balances) y ~87 k filas leidas
- * (Fase 25.17: eran 25 consultas y ~338 k; ninguna pasa ya de 15 k). Hay dos
- * consumidores mas (/reports/analytics y la rutina de review) y un F5
- * repetido recalculaba todo. 5 min de TTL absorben las rafagas (recargas seguidas, dos pestanas
- * abiertas, el boton ↻ pulsado varias veces) sin que el dashboard se note
- * desactualizado: mide un servidor con ~150 llamadas al dia.
+ * Una sola carga de /analytics/data lee las llamadas de 30 d una vez
+ * (event-window.ts) y los connects de 7 d: ~55 k filas con ~35 k llamadas (con
+ * diez consultas sobre las mismas filas eran ~395 k, y una tarde de trabajo en
+ * el panel agotaba la cuota diaria: 27-12-2026). Hay dos consumidores mas
+ * (/reports/analytics y la rutina de review) y un F5 repetido recalculaba todo.
+ * 5 min de TTL absorben las rafagas (recargas seguidas, dos pestanas abiertas)
+ * sin que el dashboard se note desactualizado.
  *
  * Es estado de isolate, no un binding: se pierde al reciclarse el isolate y
  * no se comparte entre colos. Eso basta — es un amortiguador de rafagas, no
@@ -505,7 +470,7 @@ export async function getDashboardData(
   // se salta la lectura pero SI escribe la cache: lo recien calculado sirve al
   // siguiente que llegue dentro de los 5 min.
   if (!opts.fresh && hit && Date.now() - hit.at < DASHBOARD_TTL_MS) return hit.data;
-  const data = await computeDashboardData(db, includeInternal, opts.kv, opts.canaryFetch);
+  const data = await computeDashboardData(db, includeInternal, opts);
   dashboardCache.set(key, { at: Date.now(), data });
   return data;
 }
@@ -588,18 +553,19 @@ export function rollupLatency(
     if (arr) arr.push(row.latency_ms);
     else byTool.set(row.tool, [row.latency_ms]);
   }
-  all.sort((a, b) => a - b);
+  // Float64Array ordena numeros sin funcion de comparar: la mitad de CPU con 35 k llamadas.
+  const sortedAll = Float64Array.from(all).sort();
   const latency_by_tool = Array.from(byTool.entries())
     .map(([tool, values]) => {
-      const sorted = [...values].sort((a, b) => a - b);
+      const sorted = Float64Array.from(values).sort();
       return { tool, calls: sorted.length, p50_latency_ms: percentileOf(sorted, 0.5), p95_latency_ms: percentileOf(sorted, 0.95) };
     })
     .sort((a, b) => b.calls - a.calls)
     .slice(0, limit);
   return {
     avg_latency_ms: all.length ? Math.round(sum / all.length) : 0,
-    p50_latency_ms: percentileOf(all, 0.5),
-    p95_latency_ms: percentileOf(all, 0.95),
+    p50_latency_ms: percentileOf(sortedAll, 0.5),
+    p95_latency_ms: percentileOf(sortedAll, 0.95),
     latency_by_tool,
   };
 }
@@ -725,7 +691,7 @@ function roundUsdc(v: number): number {
 
 /**
  * Fase 25.17 — las cuatro series temporales, a partir de las filas
- * `[ts, revenue_usdc, dep]` en orden de ts (una sola lectura, ver la consulta).
+ * `[ts, revenue_usdc, dep]` en cualquier orden (salen de event-window.ts).
  * Mismo resultado que las cuatro consultas GROUP BY que sustituye:
  *  - calls cuenta todas las filas (los depositos tambien son llamadas del
  *    log, como antes); revenue solo las que no son deposito/compra, y un dia
@@ -867,8 +833,7 @@ export function rollupAgents(
 async function computeDashboardData(
   db: D1Database,
   includeInternal: boolean,
-  kv?: KVNamespace,
-  canaryFetch?: CanaryFetch
+  { kv, canaryFetch, pages }: DashboardOptions
 ): Promise<DashboardData> {
   const now = Date.now();
   const since30 = now - MS_30D;
@@ -888,27 +853,20 @@ async function computeDashboardData(
   const internalFilter = includeInternal
     ? ""
     : ` AND internal = 0${NON_PROBE_SQL}`;
-  // Fase 25.17 — las dos consultas que REPARTEN probe vs real (connects y
-  // calls por cliente) no excluyen los escaners: devuelven `probe` por fila. El
-  // toggle de "trafico interno" sigue mandando sobre internal.
+  // Fase 25.17 — las dos lecturas que REPARTEN probe vs real (connects y
+  // llamadas) no excluyen los escaners: devuelven `probe` por fila. El toggle
+  // de "trafico interno" sigue mandando sobre internal.
   const internalOnlyFilter = includeInternal ? "" : " AND internal = 0";
 
+  const events = eventRollup({ since7, since1, seriesFrom: rawSeriesFrom, includeProbes: includeInternal });
+
   const [
-    summary,
-    topTools,
-    payBreakdown,
+    incompleteBefore,
     creditPurchasesSummary,
     creditPurchases,
     creditLiability,
-    seriesRows,
     seriesDailyRows,
-    agentRows,
-    recentErrors,
-    errorRows,
-    latencyRows,
     connectRows,
-    callsByClient,
-    sessionRows,
     directoryStatsLatest,
     paywallFunnels,
     oldestEvent,
@@ -916,68 +874,10 @@ async function computeDashboardData(
     healthWindow,
     cronStatuses,
   ] = await Promise.all([
-      // Fase 25.15 — tres cortes sobre las mismas filas (ver WindowKey).
-      // payers = identificados (wallet/cuenta); los anonimos van aparte.
-      db
-        .prepare(
-          `SELECT count(*) AS c30, SUM(ts >= ?) AS c7, SUM(ts >= ?) AS c1,
-                  COALESCE(sum(CASE WHEN payment_type NOT IN (${DEPOSIT_TYPES_SQL}) THEN revenue_usdc ELSE 0 END), 0) AS r30,
-                  COALESCE(sum(CASE WHEN ts >= ? AND payment_type NOT IN (${DEPOSIT_TYPES_SQL}) THEN revenue_usdc ELSE 0 END), 0) AS r7,
-                  COALESCE(sum(CASE WHEN ts >= ? AND payment_type NOT IN (${DEPOSIT_TYPES_SQL}) THEN revenue_usdc ELSE 0 END), 0) AS r1,
-                  count(DISTINCT CASE WHEN payer NOT LIKE 'anon%' THEN payer END) AS p30,
-                  count(DISTINCT CASE WHEN ts >= ? AND payer NOT LIKE 'anon%' THEN payer END) AS p7,
-                  count(DISTINCT CASE WHEN ts >= ? AND payer NOT LIKE 'anon%' THEN payer END) AS p1
-           FROM analytics_events
-           WHERE ts >= ? AND payment_type != 'connect'${internalFilter}`
-        )
-        .bind(since7, since1, since7, since1, since7, since1, since30)
-        .first<{ c30: number; c7: number; c1: number; r30: number; r7: number; r1: number; p30: number; p7: number; p1: number }>(),
-
-      // Fase 25.18 — la misma consulta trae ademas, por tool y ventana, las
-      // llamadas EJECUTADAS (las que tocaron al proveedor) y la suma de
-      // cogs_usdc registrado: mismas filas leidas, sin consulta nueva (cogs.ts).
-      // El dia UTC en la clave da ademas la serie diaria de cada tool (by_day);
-      // foldDays recompone la fila por tool. D1 cobra las filas leidas, no los
-      // grupos que salen: el coste es el mismo.
-      db
-        .prepare(
-          `SELECT tool_name AS tool,
-                  SUM(${EXECUTED_SQL}) AS e30,
-                  SUM(ts >= ? AND ${EXECUTED_SQL}) AS e7,
-                  SUM(ts >= ? AND ${EXECUTED_SQL}) AS e1,
-                  COALESCE(SUM(CASE WHEN ${EXECUTED_SQL} THEN cogs_usdc END), 0) AS g30,
-                  COALESCE(SUM(CASE WHEN ts >= ? AND ${EXECUTED_SQL} THEN cogs_usdc END), 0) AS g7,
-                  COALESCE(SUM(CASE WHEN ts >= ? AND ${EXECUTED_SQL} THEN cogs_usdc END), 0) AS g1,
-                  ts / ${DAY_MS} AS day, ${WINDOW_CUTS_SQL}
-           FROM analytics_events
-           WHERE ts >= ? AND payment_type != 'connect'${internalFilter}
-           GROUP BY tool_name, ts / ${DAY_MS}`
-        )
-        .bind(since7, since1, since7, since1, since7, since1, since7, since1, since30)
-        .all<{ day: number } & WindowCuts & ToolCogsRow>(),
-
-      // 402_rejected is split into a benign "no wallet yet" handshake
-      // (detail = no_payment_payload) vs. a real payment-verification failure,
-      // so the panel doesn't conflate normal x402 discovery with lost revenue.
-      // "connect" (Fase 24, one per MCP initialize) is a connection event, not
-      // a tool-call payment outcome — excluded from this chart too.
-      db
-        .prepare(
-          `SELECT
-             CASE
-               WHEN payment_type = '402_rejected' AND (detail IS NULL OR detail = 'no_payment_payload')
-                 THEN '402_no_wallet'
-               WHEN payment_type = '402_rejected'
-                 THEN '402_pay_failed'
-               ELSE payment_type
-             END AS type,
-             count(*) AS c30, SUM(ts >= ?) AS c7, SUM(ts >= ?) AS c1
-           FROM analytics_events
-           WHERE ts >= ? AND payment_type != 'connect'${internalFilter}
-           GROUP BY type`
-        )
-        .bind(since7, since1, since30)
-        .all<{ type: string; c30: number; c7: number; c1: number }>(),
+      // Totales, herramientas, clientes, resultados, series, agentes, errores,
+      // latencias y sesiones: todo sale de esta lectura (ver event-window.ts).
+      // Los escaneres vienen marcados y no filtrados: calls_by_client los cuenta.
+      readEvents(db, { since: since30, probeSql: IS_PROBE_SQL, filterSql: internalOnlyFilter, ...pages }, events.add),
 
       // Fase 24.7 — cash purchases split by rail. Replays (Polar webhook
       // redelivery, guarded by polar_orders PK — see fiat/order-paid.ts) log
@@ -1022,28 +922,11 @@ async function computeDashboardData(
         )
         .first<{ outstanding: number; lifetime_purchased: number; lifetime_consumed: number; accounts: number }>(),
 
-      // Fase 25.17 — UNA consulta para las cuatro series temporales; Fase B2 —
-      // ya no a 365 d. Las filas crudas (en orden de ts por el indice cubriente
-      // idx_ae_noconnect_cover, sin sorter ni salto a la tabla) cubren desde el
-      // inicio del dia UTC de since7 (<= 8 dias, ~2,3 k filas): las dos series de
-      // media hora (7 d) y los ultimos dias completos de calls/revenue por dia,
-      // con el dia en curso siempre al dia. El resto de calls_by_day /
-      // revenue_by_day sale de analytics_daily (query de abajo). Los cubos se
-      // hacen en JS (rollupSeries). `.raw()` devuelve arrays.
-      db
-        .prepare(
-          `SELECT ts, revenue_usdc, payment_type IN (${DEPOSIT_TYPES_SQL}) AS dep
-           FROM analytics_events
-           WHERE ts >= ? AND payment_type != 'connect'${internalFilter}
-           ORDER BY ts ASC`
-        )
-        .bind(rawSeriesFrom)
-        .raw<[number, number, number]>(),
-
-      // Fase B2 — dias de 365 d hasta el inicio de las filas crudas, del resumen
-      // diario (rellena el cron: src/analytics/daily.ts). Como mucho 4 filas por
-      // dia (internal x probe); el toggle decide cuales: por defecto solo
-      // internal = 0 y probe = 0, igual que internalFilter.
+      // Fase B2 — las series por dia hasta rawSeriesFrom salen del resumen
+      // diario; los ultimos 7-8 dias, con el dia en curso siempre al dia, de las
+      // llamadas crudas. El resumen lo rellena el cron (src/analytics/daily.ts).
+      // Como mucho 4 filas por dia (internal x probe); el toggle decide cuales:
+      // por defecto solo internal = 0 y probe = 0, igual que internalFilter.
       db
         .prepare(
           `SELECT day, calls, revenue_usdc
@@ -1053,139 +936,24 @@ async function computeDashboardData(
         .bind(dayLabel(since365), dayLabel(rawSeriesFrom))
         .raw<[string, number, number]>(),
 
-      // Fase 25.1 (fixed 2026-07-18) — distinct anonymous agents, and Fase
-      // 24.7 retention (agents seen both this week and last). Two opposing
-      // distortions to correct at once: (a) the Anthropic egress rotates IPs
-      // *within one MCP session*, so one agent logs several anon:<hash>
-      // payers (session 477838cd…, 2026-07-17: one Claude agent, 4 payers);
-      // (b) one agent opens MANY sessions (a scanner opened ~40 in a minute),
-      // so grouping by session — the first 25.1 attempt — counted sessions,
-      // not agents, and reported 1.4k where there were 5. Fix: two-step
-      // canonicalization (see canonicalAgents): each session gets an anchor
-      // (MIN(payer) within it); each payer canonicalizes to the smallest
-      // anchor across its sessions. Sessionless rows fall back to the raw payer.
-      //
-      // Fase 25.17 — ese calculo vivia en dos CTE de SQL (anonAgents y
-      // returningAgents: 32 k y 9 k filas leidas) que re-evaluaban la misma
-      // CTE tres veces cada una. Ahora es UNA lectura de (payer, sesion, ts) de
-      // 30 d (~5 k filas) y la canonicalizacion se hace en JS, con el mismo
-      // resultado (verificado contra D1 real: c30/c7/c1 y n identicos).
-      db
-        .prepare(
-          `SELECT payer, NULLIF(session_id, '') AS sid, ts
-           FROM analytics_events
-           WHERE ts >= ? AND payment_type != 'connect' AND payer != 'anon'${internalFilter}`
-        )
-        .bind(since30)
-        .raw<[string, string | null, number]>(),
-
-      // Fase 25.15 — el log de fallos: sin el handshake 402 sin wallet (es
-      // Payment mix), con client_name ademas del UA crudo.
-      db
-        .prepare(
-          `SELECT ts, tool_name AS tool, payment_type AS type, payer, client_name, client, detail
-           FROM analytics_events
-           WHERE ts >= ? AND payment_type IN (${LOGGED_FAILURE_TYPES_SQL})
-             AND NOT (payment_type = '402_rejected' AND (detail IS NULL OR detail = 'no_payment_payload'))${internalFilter}
-           ORDER BY ts DESC
-           LIMIT 200`
-        )
-        .bind(since30)
-        .all<{
-          ts: number;
-          tool: string;
-          type: string;
-          payer: string;
-          client_name: string | null;
-          client: string | null;
-          detail: string | null;
-        }>(),
-
-      // Fase 24.6 / 25.15 — raw tool_error rows so isPagedToolError (shared
-      // with error-alerts.ts) classifies each one in JS instead of
-      // duplicating that regex/string logic as SQL LIKE patterns. SOLO
-      // tool_error: durante un mes esta consulta traia todos los tipos de
-      // pago y classifyToolError("no_payment_payload") caia en "internal",
-      // asi que el panel pinto 59 fallos "nuestros" en 30 d que eran el
-      // handshake normal de x402, mientras el pager sonaba 0 veces.
-      db
-        .prepare(
-          `SELECT ts, tool_name AS tool, detail, payer, client_name, client
-           FROM analytics_events
-           WHERE ts >= ? AND payment_type = 'tool_error'${internalFilter}
-           ORDER BY ts DESC
-           LIMIT 20000`
-        )
-        .bind(since30)
-        .all<ErrorRowIn>(),
-
-      // Fase 24.6 — raw per-call latency rows for the per-tool p50/p95
-      // breakdown below (computed in JS, same bounded-fetch pattern as the
-      // session funnel). Fase 25.8: el p50/p95 GLOBAL sale tambien de aqui
-      // (antes eran 4 consultas SQL aparte, la peor del panel). Fase 25.15:
-      // con ts, para cortar por ventana en JS.
-      db
-        .prepare(
-          `SELECT ts, tool_name AS tool, latency_ms
-           FROM analytics_events
-           WHERE ts >= ? AND payment_type != 'connect' AND latency_ms > 0${internalFilter}
-           ORDER BY ts DESC
-           LIMIT ${ROW_CAP}`
-        )
-        .bind(since30)
-        .all<{ ts: number; tool: string; latency_ms: number }>(),
-
       // Fase 25.17 — connects por cliente, con `probe` por fila en vez de
       // excluir los escaners. Se agrupa en JS (rollupConnects), no con GROUP BY:
       // el GROUP BY de SQLite metia cada connect en un temp B-tree (x2 filas
       // leidas) y la ventana de 30 d son 27,6 k connects. Ahora el indice
-      // cubriente idx_ae_pay_int_ts_cn_ua (payment_type, internal, ts,
-      // client_name, client) los entrega en orden sin tocar la tabla: 1 fila
-      // por connect de la ventana de SURFACE_WINDOW_DAYS. LIMIT de seguridad
-      // ante una avalancha de un escaner (hoy ~13 k).
+      // idx_ae_pay_int_ts_client (payment_type, internal, ts, client_name) entra
+      // directo a los de la ventana de SURFACE_WINDOW_DAYS: 1 fila por connect.
+      // Con el trafico interno puesto, internal IN (0, 1) no filtra nada: deja
+      // que el indice llegue a ts en vez de recorrer todos los connects
+      // guardados. LIMIT de seguridad ante una avalancha de un escaner.
       db
         .prepare(
           `SELECT client_name, COALESCE(${IS_PROBE_SQL}, 0) AS probe, internal, ts
            FROM analytics_events
-           WHERE ts >= ? AND payment_type = 'connect'${internalOnlyFilter}
-           LIMIT 50000`
+           WHERE ts >= ? AND payment_type = 'connect'${internalOnlyFilter || " AND internal IN (0, 1)"}
+           LIMIT ${CONNECT_ROW_CAP}`
         )
         .bind(since7)
         .raw<[string | null, number, number, number]>(),
-
-      // NOTE: GROUP BY the raw expressions, not their output aliases — grouping
-      // by the alias mis-collapses rows in D1's SQLite (verified: all rows
-      // landed in one bucket keyed by the first row's value). Fase 25.17: sin
-      // NON_PROBE_SQL en el WHERE; `probe` sale como columna y como clave de
-      // grupo, con lo que un cliente puede dar dos filas (su trafico real y el
-      // que casa un patron de escaner por User-Agent).
-      // De aqui salen tambien revenue_by_client (tenia consulta propia, sobre
-      // las mismas filas, y sumaba los depositos como si fueran ingresos) y la
-      // serie diaria de cada cliente.
-      db
-        .prepare(
-          `SELECT COALESCE(client_name, 'unknown') AS client, COALESCE(${IS_PROBE_SQL}, 0) AS probe,
-                  ts / ${DAY_MS} AS day, ${WINDOW_CUTS_SQL}
-           FROM analytics_events
-           WHERE ts >= ? AND payment_type != 'connect'${internalOnlyFilter}
-           GROUP BY COALESCE(client_name, 'unknown'), COALESCE(${IS_PROBE_SQL}, 0), ts / ${DAY_MS}`
-        )
-        .bind(since7, since1, since7, since1, since30)
-        .all<{ client: string; probe: number; day: number } & WindowCuts>(),
-
-      // Raw per-session rows for the funnel below — session counts are small
-      // at this stage of the product, so this is computed in JS rather than
-      // a heavier SQL query. Cap protects against an unexpected volume spike.
-      db
-        .prepare(
-          `SELECT session_id, COALESCE(client_name, 'unknown') AS client, tool_name AS tool,
-                  payment_type AS type, revenue_usdc AS revenue
-           FROM analytics_events
-           WHERE ts >= ? AND session_id IS NOT NULL AND payment_type != 'connect'${internalFilter}
-           LIMIT ${ROW_CAP}`
-        )
-        .bind(since30)
-        .all<{ session_id: string; client: string; tool: string; type: string; revenue: number }>(),
 
       // Fase 25.3 — most recent snapshot per directory source (independent of
       // internalFilter/probe exclusion: this table only ever holds our own
@@ -1214,10 +982,14 @@ async function computeDashboardData(
       readCronStatuses(kv),
     ]);
 
-  const series = rollupSeries(seriesRows, since7, seriesDailyRows);
-  const agents = rollupAgents(agentRows, { d14: now - 2 * MS_7D, d7: since7, h24: since1 });
+  const calls = events.result();
+  const series = rollupSeries(calls.series, since7, seriesDailyRows);
+  const agents = rollupAgents(calls.agents, { d14: now - 2 * MS_7D, d7: since7, h24: since1 });
   const connectStats = rollupConnects(connectRows, since7);
-  const s = summary ?? { c30: 0, c7: 0, c1: 0, r30: 0, r7: 0, r1: 0, p30: 0, p7: 0, p1: 0 };
+  const s = calls.totals;
+  if (incompleteBefore !== null) {
+    console.warn(`analytics: demasiadas llamadas en 30 d, las anteriores a ${new Date(incompleteBefore).toISOString()} no se han contado`);
+  }
   const liability = creditLiability ?? { outstanding: 0, lifetime_purchased: 0, lifetime_consumed: 0, accounts: 0 };
 
   // Fase 24.7 — purchases-by-rail rolls up as { crypto, fiat }, defaulting a
@@ -1227,55 +999,10 @@ async function computeDashboardData(
     purchasedByRail[row.rail] = { count: row.cnt, total_usdc: row.total };
   }
 
-  // Fase 24 — per-session funnel: connect -> >=1 call -> >=3 calls in one
-  // family -> paid. Grouped by session_id first (a session belongs to one
-  // client), then rolled up per client.
-  interface SessionAgg {
-    client: string;
-    familyCounts: Record<string, number>;
-    paid: boolean;
-  }
-  const sessions = new Map<string, SessionAgg>();
-  for (const row of sessionRows.results ?? []) {
-    let agg = sessions.get(row.session_id);
-    if (!agg) {
-      agg = { client: row.client, familyCounts: {}, paid: false };
-      sessions.set(row.session_id, agg);
-    }
-    for (const familyId of TOOL_FAMILIES.get(row.tool) ?? []) {
-      agg.familyCounts[familyId] = (agg.familyCounts[familyId] ?? 0) + 1;
-    }
-    if (row.revenue > 0) agg.paid = true;
-  }
-  const funnelByClient = new Map<
-    string,
-    { sessions: number; sessions_with_call: number; sessions_family_complete: number; sessions_paid: number }
-  >();
-  for (const agg of sessions.values()) {
-    const bucket = funnelByClient.get(agg.client) ?? {
-      sessions: 0,
-      sessions_with_call: 0,
-      sessions_family_complete: 0,
-      sessions_paid: 0,
-    };
-    bucket.sessions += 1;
-    const totalCalls = Object.values(agg.familyCounts).reduce((a, b) => a + b, 0);
-    if (totalCalls >= 1) bucket.sessions_with_call += 1;
-    if (Object.values(agg.familyCounts).some((n) => n >= 3)) bucket.sessions_family_complete += 1;
-    if (agg.paid) bucket.sessions_paid += 1;
-    funnelByClient.set(agg.client, bucket);
-  }
-
   // Fase 25.15 — una WindowStats por corte, todas de las mismas filas.
-  const toolDays = topTools.results ?? [];
-  const clientDays = callsByClient.results ?? [];
+  const { toolDays, clientDays } = calls;
   const toolRows = foldDays(toolDays, (r) => r.tool);
-  const payRows = payBreakdown.results ?? [];
   const clientRows = foldDays(clientDays, (r) => `${r.probe ? 1 : 0}|${r.client}`);
-  // topTools y el denominador del error_pct eran la MISMA consulta, ejecutada dos veces (14 k filas cada vez).
-  const totalRows = toolRows;
-  const errRows = errorRows.results ?? [];
-  const latRows = latencyRows.results ?? [];
   const funnelByWindow: Record<WindowKey, { hit_payers: number; converted_payers: number }> = {
     d30: paywallFunnels[0],
     d7: paywallFunnels[1],
@@ -1287,18 +1014,19 @@ async function computeDashboardData(
   for (const w of WINDOW_KEYS) {
     const col = WINDOW_COL[w];
     const since = WINDOW_SINCE[w];
-    const totals = new Map(totalRows.map((r) => [r.tool, r[col] ?? 0]));
-    const latency = rollupLatency(latRows, since, Infinity);
-    const errors = rollupErrorRates(errRows, totals, since, Infinity);
+    const totals = new Map(toolRows.map((r) => [r.tool, r[col]]));
+    const latency = rollupLatency(calls.latencies, since, Infinity);
+    const errors = rollupErrorRates(calls.errors, totals, since, Infinity);
     byWindow[w] = {
-      calls: sumCol[w].c ?? 0,
-      revenue: sumCol[w].r ?? 0,
-      unique_payers: sumCol[w].p ?? 0,
+      calls: sumCol[w].c,
+      // A micro-USDC, como el resto de importes que se suman en JS.
+      revenue: roundUsdc(sumCol[w].r),
+      unique_payers: sumCol[w].p,
       unique_anon_agents: anonCol[w],
       ...latency,
       latency_by_tool: latency.latency_by_tool.slice(0, 10),
       top_tools: windowedList(toolRows, "tool", col, 10),
-      payment_breakdown: windowedList(payRows, "type", col),
+      payment_breakdown: windowedList(calls.outcomes, "type", col),
       calls_by_client: clientCallsList(clientRows, col),
       paywall_funnel: funnelByWindow[w],
       error_rate_by_tool: errors.slice(0, 10),
@@ -1335,6 +1063,7 @@ async function computeDashboardData(
       avg_latency_ms: d30.avg_latency_ms,
       p50_latency_ms: d30.p50_latency_ms,
       p95_latency_ms: d30.p95_latency_ms,
+      incomplete_before_ts: incompleteBefore,
     },
     ...series,
     top_tools: d30.top_tools,
@@ -1347,7 +1076,7 @@ async function computeDashboardData(
       accounts: liability.accounts,
     },
     credit_purchases: creditPurchases.results ?? [],
-    recent_errors: (recentErrors.results ?? []).map((r) => ({
+    recent_errors: calls.failures.map((r) => ({
       ...r,
       class: loggedFailureClass(r.type, r.detail),
       paged: isPagedToolError({
@@ -1365,11 +1094,12 @@ async function computeDashboardData(
     paywall_funnel: d30.paywall_funnel,
     surface: {
       connects_by_client: connectStats.connects_by_client,
+      connects_capped: connectRows.length >= CONNECT_ROW_CAP,
       calls_by_client: d30.calls_by_client,
       revenue_by_client: Array.from(revenueByClient, ([client, revenue]) => ({ client, revenue: roundUsdc(revenue) })).sort(
         (a, b) => b.revenue - a.revenue
       ),
-      funnel_by_client: Array.from(funnelByClient.entries()).map(([client, f]) => ({ client, ...f })),
+      funnel_by_client: calls.sessions,
     },
     by_window: byWindow,
     by_day: byDay,

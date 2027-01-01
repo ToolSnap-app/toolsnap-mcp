@@ -34,12 +34,13 @@ function assert(name: string, condition: boolean, detail = ""): void {
 const DAY = 86_400_000;
 const sqlite = new DatabaseSync(":memory:");
 sqlite.exec(`CREATE TABLE analytics_events (
-  ts INTEGER NOT NULL, payment_type TEXT NOT NULL, revenue_usdc REAL NOT NULL DEFAULT 0,
-  internal INTEGER NOT NULL DEFAULT 0, client_name TEXT, client TEXT, payer TEXT DEFAULT 'anon', session_id TEXT, tool_name TEXT)`);
+  id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, payment_type TEXT NOT NULL, revenue_usdc REAL NOT NULL DEFAULT 0,
+  internal INTEGER NOT NULL DEFAULT 0, client_name TEXT, client TEXT, payer TEXT DEFAULT 'anon', session_id TEXT, tool_name TEXT DEFAULT 'fetch_extract',
+  latency_ms INTEGER NOT NULL DEFAULT 0, detail TEXT, cogs_usdc REAL)`);
 sqlite.exec(readFileSync(new URL("../migrations/0019_analytics_daily.sql", import.meta.url), "utf8"));
 
-/** El panel lanza ~20 consultas; solo las de las series (y el propio rollup) corren en SQLite, el resto devuelve vacio. */
-const REAL = /analytics_daily|AS dep\b|INSERT OR REPLACE/;
+/** El panel lanza una docena de consultas; solo las que alimentan las series (y el propio rollup) corren en SQLite, el resto devuelve vacio. */
+const REAL = /analytics_daily|latency_ms|INSERT OR REPLACE/;
 const log: string[] = [];
 function shim(): D1Database {
   return {

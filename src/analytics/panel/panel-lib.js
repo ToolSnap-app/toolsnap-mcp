@@ -157,6 +157,15 @@ function windowModel(w) {
   };
 }
 
+/** Aviso de que falta algo por contar; '' si esta todo. Los totales y la grafica por dias salen del resumen diario y no se quedan cortos. */
+export function coverageNotice(d) {
+  const from = d.summary && d.summary.incomplete_before_ts;
+  const parts = [];
+  if (from) parts.push('Hay más llamadas de las que el panel puede leer de una vez: el detalle por herramienta, cliente y agente solo cuenta desde el ' + dayShort(madridDay(from)) + ' a las ' + clock(from) + '.');
+  if (d.surface && d.surface.connects_capped) parts.push('Hay más conexiones de las que el panel puede leer de una vez: las de la última semana se quedan cortas.');
+  return parts.join(' ');
+}
+
 export function buildModel(d) {
   const now = Number(d.generated_at) || Date.now();
   const calls = new Map((d.calls_by_day || []).map((r) => [r.day, r.calls]));

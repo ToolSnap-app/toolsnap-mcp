@@ -459,9 +459,13 @@ export async function expireStaleReplyCandidates(db: D1Database): Promise<number
   const cutoff = now() - config.ttlS;
   const stale = await db
     .prepare(
-      `SELECT c.id AS candidate_id, c.queue_id FROM x_reply_candidates c
-       JOIN x_queue q ON q.id = c.queue_id
-       WHERE c.status = 'alerted' AND q.status = 'pending_approval' AND c.created_at < ?`
+      // Corre cada 5 min y casi siempre no hay nada pendiente. CROSS JOIN fija el
+      // orden en SQLite: primero la cola por idx_x_queue_due y luego el candidato
+      // por su tweet (el mismo en las dos filas desde que se encola). Al reves
+      // leia todos los candidatos de la historia en cada pasada.
+      `SELECT c.id AS candidate_id, c.queue_id FROM x_queue q
+       CROSS JOIN x_reply_candidates c ON c.tweet_id = q.reply_to_tweet_id AND c.queue_id = q.id
+       WHERE q.status = 'pending_approval' AND c.status = 'alerted' AND c.created_at < ?`
     )
     .bind(cutoff)
     .all<{ candidate_id: number; queue_id: number }>();

@@ -4,7 +4,7 @@
 // (test/analytics-panel.ts lo comprueba).
 import {
   SECTIONS, DETAIL_DAYS, fmt, fmtUsd, fmtMs, fmtPct, plural, esc, clock, madridDay, when, shortId, listEs, periodLabel, detailDays,
-  buildModel, dailyOf, weekTrend, trendLabel, pointsFor, detailPoints, niceTop, periodTotal, changeLabel, sanitizeState, classifyDataResponse,
+  buildModel, coverageNotice, dailyOf, weekTrend, trendLabel, pointsFor, detailPoints, niceTop, periodTotal, changeLabel, sanitizeState, classifyDataResponse,
 } from './panel-lib.js';
 
 // ---------------------------------------------------------------------------
@@ -672,7 +672,9 @@ async function load(force) {
     model = buildModel(body);
     shownInternal = internal;
     reloadedForSession = false;
-    $('#notice').hidden = true;
+    const coverage = coverageNotice(body);
+    if (coverage) showNotice('danger', coverage);
+    else $('#notice').hidden = true;
     lastLoad = Date.now();
     render();
   } catch (e) {

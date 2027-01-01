@@ -5,16 +5,15 @@
  *  - cogsList: cogs_usdc registrado manda; si no lo hay, ejecutadas × coste
  *    unitario; las tools sin coste conocido o sin ejecutadas no salen; orden
  *    descendente; redondeo a micro-USDC.
- *  - EXECUTED_SQL es una cadena OR (no IN) con los EXECUTED_TYPES.
- *  - getDashboardData pide los cortes e30/e7/e1 y g30/g7/g1 en la MISMA
- *    consulta de top tools (ninguna consulta nueva) y rellena by_window[*].cogs.
+ *  - getDashboardData saca las ejecutadas de cada ventana de la lectura de
+ *    llamadas (ninguna consulta propia) y rellena by_window[*].cogs.
  *
  * Pure logic — fake D1. Run: npx tsx test/analytics-cogs.ts
  */
 import { getToolPrice } from "../src/x402/middleware.js";
 import { pricingTool } from "../src/tools/pricing.js";
-import { cogsList, cogsTotal, EXECUTED_SQL, UNIT_COGS_USD } from "../src/analytics/cogs.js";
-import { EXECUTED_TYPES } from "../src/analytics/payment-types.js";
+import { cogsList, cogsTotal, UNIT_COGS_USD } from "../src/analytics/cogs.js";
+import type { EventRow } from "../src/analytics/event-window.js";
 import { getDashboardData, WINDOW_KEYS } from "../src/analytics/queries.js";
 
 let passed = 0;
@@ -55,28 +54,28 @@ for (const [tool, cost] of Object.entries(UNIT_COGS_USD)) {
 const kw = JSON.parse(String(await pricingTool.run({}))).tools.find((t: any) => t.name === "keyword_research");
 assert("keyword_research: pricing() dice lo que se cobra", kw.price_usdc === 0.25 && kw.prepaid_price_usdc === 0.25 && getToolPrice("keyword_research", {} as any).payPerCallStr === "0.25" && getToolPrice("keyword_research", {} as any).prepaidStr === "0.25");
 
-console.log("EXECUTED_SQL");
-assert("cadena OR, no IN", EXECUTED_SQL.startsWith("(payment_type = '") && EXECUTED_SQL.includes(" OR ") && !/\bIN\b/.test(EXECUTED_SQL));
-assert("cubre todos los EXECUTED_TYPES", EXECUTED_TYPES.every((t) => EXECUTED_SQL.includes(`payment_type = '${t}'`)));
-
 console.log("getDashboardData");
-interface Captured { sql: string; args: unknown[] }
-const calls: Captured[] = [];
+const calls: string[] = [];
+const now = Date.now();
+const DAY = 86_400_000;
+const times = (n: number, tool: string, type: string, ago: number): EventRow[] =>
+  Array.from({ length: n }, () => [1, now - ago, tool, type, "anon:a", 0, 5, "cursor", 0, null, null, null, null]);
+/** 40 llamadas a screenshot_url, 30 ejecutadas; de las 12 de la semana, 10; la de hoy, no. */
+const EVENTS: EventRow[] = [
+  ...times(1, "screenshot_url", "402_rejected", 1000),
+  ...times(25, "fetch_extract", "free_tool", 2000),
+  ...times(10, "screenshot_url", "x402_paid", 3 * DAY),
+  ...times(1, "screenshot_url", "tool_error", 3 * DAY),
+  ...times(20, "screenshot_url", "prepaid", 12 * DAY),
+  ...times(8, "screenshot_url", "402_rejected", 12 * DAY),
+  ...times(575, "fetch_extract", "free_tool", 12 * DAY),
+];
 const db = {
   prepare(sql: string) {
-    const entry: Captured = { sql, args: [] };
-    calls.push(entry);
-    const rowsFor = (): unknown[] => {
-      if (sql.includes("GROUP BY tool_name") && sql.includes("AS e30")) {
-        return [
-          { tool: "screenshot_url", c30: 40, c7: 12, c1: 1, e30: 30, e7: 10, e1: 0, g30: 0, g7: 0, g1: 0 },
-          { tool: "fetch_extract", c30: 600, c7: 150, c1: 25, e30: 580, e7: 140, e1: 22, g30: 0, g7: 0, g1: 0 },
-        ];
-      }
-      return [];
-    };
+    calls.push(sql);
+    const rowsFor = (): unknown[] => (sql.includes("latency_ms") ? EVENTS : []);
     const stmt = {
-      bind(...args: unknown[]) { entry.args = args; return stmt; },
+      bind() { return stmt; },
       async all() { return { results: rowsFor(), success: true, meta: {} }; },
       async raw() { return rowsFor(); },
       async first() { return rowsFor()[0] ?? null; },
@@ -85,12 +84,10 @@ const db = {
   },
 } as unknown as D1Database;
 const data = await getDashboardData(db, false, { fresh: true });
-const toolSql = calls.filter((c) => c.sql.includes("GROUP BY tool_name"));
-assert("una sola consulta por tool, con los seis cortes nuevos", toolSql.length === 1 && ["e30", "e7", "e1", "g30", "g7", "g1"].every((c) => toolSql[0].sql.includes(`AS ${c}`)), String(toolSql.length));
-assert("la consulta usa la cadena OR de EXECUTED_SQL", toolSql[0].sql.includes(EXECUTED_SQL) && !/payment_type IN/.test(toolSql[0].sql));
-assert("nueve binds: 4 pares (7d, 24h) + since30, uno por cada ?", toolSql[0].args.length === 9 && toolSql[0].sql.split("?").length - 1 === 9);
+assert("el coste sale de la lectura de llamadas, sin consulta propia", calls.filter((sql) => sql.includes("cogs_usdc")).length === 1);
 assert("by_window[*].cogs presente en las tres ventanas", WINDOW_KEYS.every((k) => Array.isArray(data.by_window[k].cogs)));
 assert("30d: screenshot_url 30 × $0.009 = $0.27; fetch_extract fuera", data.by_window.d30.cogs.length === 1 && data.by_window.d30.cogs[0].cogs_usdc === 0.27 && data.by_window.d30.cogs[0].calls === 30, JSON.stringify(data.by_window.d30.cogs));
+assert("7d: 10 ejecutadas", data.by_window.d7.cogs[0]?.calls === 10, JSON.stringify(data.by_window.d7.cogs));
 assert("24h: sin ejecutadas, sin fila", data.by_window.h24.cogs.length === 0);
 assert("top_tools sigue igual (c30)", data.by_window.d30.top_tools[0].tool === "fetch_extract" && data.by_window.d30.top_tools[0].calls === 600);
 

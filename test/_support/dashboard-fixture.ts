@@ -338,6 +338,7 @@ export function buildDashboardFixture(now = Date.now(), opts: FixtureOptions = {
       avg_latency_ms: d30.avg_latency_ms,
       p50_latency_ms: d30.p50_latency_ms,
       p95_latency_ms: d30.p95_latency_ms,
+      incomplete_before_ts: scenario === "problems" ? now - 18 * DAY : null,
     },
     calls_by_day,
     revenue_by_day,
@@ -364,6 +365,7 @@ export function buildDashboardFixture(now = Date.now(), opts: FixtureOptions = {
     paywall_funnel: d30.paywall_funnel,
     surface: {
       connects_by_client: connects,
+      connects_capped: false,
       calls_by_client: d30.calls_by_client,
       revenue_by_client: Array.from(revenueByClient.entries()).map(([client, revenue]) => ({ client, revenue: Math.round(revenue * 1e6) / 1e6 })),
       funnel_by_client: funnel,

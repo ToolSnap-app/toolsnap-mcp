@@ -428,13 +428,14 @@ export async function checkServerHealth(env: Env, now: Date = new Date()): Promi
   const nowMs = now.getTime();
 
   let windowRows: Awaited<ReturnType<typeof loadHealthWindow>>;
-  let silence: { n: number } | null;
+  let lastSignal: { ts: number } | null;
   try {
-    [windowRows, silence] = await Promise.all([
+    [windowRows, lastSignal] = await Promise.all([
       loadHealthWindow(env.PREPAID_DB, nowMs),
-      env.PREPAID_DB.prepare(`SELECT count(*) AS n FROM analytics_events WHERE ts >= ?`)
+      // Basta con saber si hay alguno: contarlos leia las 3 h enteras en cada pasada, 288 veces al dia.
+      env.PREPAID_DB.prepare(`SELECT ts FROM analytics_events WHERE ts >= ? LIMIT 1`)
         .bind(nowMs - SILENCE_WINDOW_MS)
-        .first<{ n: number }>(),
+        .first<{ ts: number }>(),
     ]);
   } catch (err) {
     if (!isD1Unavailable(err)) throw err;
@@ -455,8 +456,7 @@ export async function checkServerHealth(env: Env, now: Date = new Date()): Promi
   }
 
   // --- 1. Silencio ---------------------------------------------------------
-  const eventsInWindow = silence?.n ?? 0;
-  if (eventsInWindow === 0) {
+  if (!lastSignal) {
     await env.X402_NONCES.put(SILENCE_FLAG_KEY, String(nowMs), {
       expirationTtl: SILENCE_FLAG_TTL_SEC,
     }).catch((err: unknown) => {
@@ -476,8 +476,11 @@ export async function checkServerHealth(env: Env, now: Date = new Date()): Promi
     }
   } else if (await env.X402_NONCES.get(SILENCE_FLAG_KEY)) {
     // Solo puede sonar despues de un corte real: avisa de que ya paso.
+    const since = await env.PREPAID_DB.prepare(`SELECT count(*) AS n FROM analytics_events WHERE ts >= ?`)
+      .bind(nowMs - SILENCE_WINDOW_MS)
+      .first<{ n: number }>();
     await env.X402_NONCES.delete(SILENCE_FLAG_KEY);
-    await sendTelegram(env, `✅ *ToolSnap* — trafico restablecido (${eventsInWindow} eventos en las ultimas ${SILENCE_WINDOW_MS / HOUR_MS}h).`);
+    await sendTelegram(env, `✅ *ToolSnap* — trafico restablecido (${since?.n ?? 0} eventos en las ultimas ${SILENCE_WINDOW_MS / HOUR_MS}h).`);
   }
 
   // --- 2. Tools rotas ------------------------------------------------------

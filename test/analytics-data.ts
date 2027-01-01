@@ -27,6 +27,7 @@ import {
   NON_PROBE_SQL,
   SURFACE_WINDOW_DAYS,
 } from "../src/analytics/queries.js";
+import type { EventRow } from "../src/analytics/event-window.js";
 import { findBrokenTools, loadHealthWindow, type WindowRow } from "../src/alerts/health.js";
 import { CRON_TASK_NAMES, recordCronOk, recordCronError, readCronStatuses } from "../src/alerts/cron-status.js";
 import { PROBE_CLIENTS } from "../src/analytics/surface.js";
@@ -111,7 +112,10 @@ const brokenKv = {
 
 const DAY = 86_400_000;
 const isConnectQuery = (sql: string) => /payment_type = 'connect'/.test(sql) && /client_name, COALESCE/.test(sql);
-const isCallsByClientQuery = (sql: string) => /AS probe/.test(sql) && /GROUP BY COALESCE\(client_name/.test(sql);
+const isEventPage = (sql: string) => /latency_ms/.test(sql) && /ORDER BY ts DESC, id DESC/.test(sql);
+/** Una llamada tal y como la devuelve la lectura unica (EventRow). */
+const call = (client: string, probe: number, ago: number): EventRow => [1, Date.now() - ago, "hash", "free_tool", "anon:a", 0, 5, client, probe, null, null, null, null];
+const times = (n: number, row: EventRow): EventRow[] => Array.from({ length: n }, () => row);
 const isHealthWindowQuery = (sql: string) => /LIMIT 5000\b/.test(sql);
 
 // ---------------------------------------------------------------------------
@@ -131,21 +135,23 @@ console.log("split real vs scanner");
   ];
   const { db, calls } = fakeD1((sql) => {
     if (isConnectQuery(sql)) return connectRows;
-    if (isCallsByClientQuery(sql))
+    if (isEventPage(sql))
       return [
-        { client: "claude-code", probe: 0, c30: 5, c7: 3, c1: 1 },
-        { client: "glama", probe: 1, c30: 9, c7: 9, c1: 0 },
-        { client: "claude-code", probe: 1, c30: 2, c7: 0, c1: 0 }, // mismo cliente, UA de crawler
+        call("claude-code", 0, 1000),
+        ...times(2, call("claude-code", 0, 3 * DAY)),
+        ...times(9, call("glama", 1, 4 * DAY)),
+        ...times(2, call("claude-code", 0, 10 * DAY)),
+        ...times(2, call("claude-code", 1, 10 * DAY)), // mismo cliente, UA de crawler
       ];
     return [];
   });
   const data = await getDashboardData(db, true, { fresh: true });
 
   const connectSql = calls.find((c) => isConnectQuery(c.sql))!;
-  const callsSql = calls.find((c) => isCallsByClientQuery(c.sql))!;
+  const callsSql = calls.find((c) => isEventPage(c.sql))!;
   assert("connects query has IS_PROBE_SQL as a column", connectSql.sql.includes(IS_PROBE_SQL));
   assert("connects query does NOT filter probes in the WHERE", !connectSql.sql.includes(NON_PROBE_SQL.trim()) && !/NOT COALESCE/.test(connectSql.sql));
-  assert("calls_by_client query does not filter probes either", !/NOT COALESCE/.test(callsSql.sql) && callsSql.sql.includes(IS_PROBE_SQL));
+  assert("the calls read does not filter probes either", !/NOT COALESCE/.test(callsSql.sql) && callsSql.sql.includes(IS_PROBE_SQL));
   const internalOff = fakeD1();
   await getDashboardData(internalOff.db, false, { fresh: true });
   const off = internalOff.calls.find((c) => isConnectQuery(c.sql))!;
@@ -167,11 +173,10 @@ console.log("split real vs scanner");
   const h24 = data.by_window.h24.calls_by_client;
   assert("calls_by_client windows cut by their own column (h24: only the 1 real call)", h24.length === 1 && h24[0].calls === 1 && h24[0].probe === false, JSON.stringify(h24));
   assert("surface.calls_by_client is the 30d cut", data.surface.calls_by_client.length === 3);
-  assert("summary KPIs still exclude probes (internalFilter keeps NON_PROBE_SQL)", calls.filter((c) => /AS p30/.test(c.sql)).length === 1);
-  const withFilter = fakeD1();
-  await getDashboardData(withFilter.db, false, { fresh: true });
-  const summarySql = withFilter.calls.find((c) => /unique|p30/.test(c.sql) || /AS p30/.test(c.sql))!;
-  assert("...and with the toggle off the summary filters probes in SQL", summarySql.sql.includes(NON_PROBE_SQL.trim()));
+  assert("with the toggle on, the KPIs count probes too", data.summary.calls_30d === 16, String(data.summary.calls_30d));
+  const withFilter = fakeD1((sql) => (isEventPage(sql) ? [call("claude-code", 0, 1000), call("glama", 1, 2000)] : []));
+  const off1 = await getDashboardData(withFilter.db, false, { fresh: true });
+  assert("...and with it off they leave them out, but calls_by_client still lists them", off1.summary.calls_30d === 1 && off1.surface.calls_by_client.length === 2);
 }
 
 // rollupConnects en frio: nada que agrupar
@@ -314,7 +319,7 @@ console.log("\nfresh vs cache");
   const { db, calls } = fakeD1();
   await getDashboardData(db, false, { fresh: true });
   const perLoad = calls.length;
-  assert("a load runs a bounded set of queries (<= 22 D1 statements)", perLoad > 15 && perLoad <= 22, String(perLoad));
+  assert("a load runs a bounded set of queries (<= 14 D1 statements)", perLoad > 8 && perLoad <= 14, String(perLoad));
   await getDashboardData(db, false, { fresh: true });
   assert("two consecutive fresh calls run two sets of queries", calls.length === perLoad * 2, `${calls.length} vs ${perLoad * 2}`);
   await getDashboardData(db, false);

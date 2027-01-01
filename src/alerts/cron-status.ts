@@ -9,7 +9,7 @@
  * escribe en cada pasada de un cron de 5 minutos (serian ~580/dia):
  *   - exito: lee las dos claves (las lecturas son baratas), borra el error si
  *     lo hay (el estado actual es "bien") y reescribe last_ok como mucho una
- *     vez por hora -> ~100 puts/dia en total entre las nueve tareas;
+ *     vez por hora -> ~100 puts/dia en total entre las diez tareas;
  *   - error: como mucho un put cada 30 minutos con el mismo mensaje.
  */
 
@@ -24,7 +24,14 @@ export const CRON_TASK_NAMES = [
   "analytics-daily",
   "deploy-watch",
   "pending-refunds",
+  "d1-quota",
 ] as const;
+
+/**
+ * Un fallo que la tarea ya gestiona por su cuenta: runTask (src/index.ts) lo
+ * registra como conocido para que se vea en el panel, pero no avisa por Telegram.
+ */
+export class MutedCronError extends Error {}
 
 export interface CronStatus {
   name: string;

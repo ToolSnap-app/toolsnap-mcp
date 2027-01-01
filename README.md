@@ -286,6 +286,24 @@ npx wrangler secret put VIGIA_CF_TOKEN
 
 **Límite estructural.** El vigilante corre dentro de `toolsnap-mcp`, que es uno de los vigilados, y el repositorio es público: quien pueda desplegar `toolsnap-mcp` puede quitar la llamada, escribir `ultimo-visto` y `esperado:*` en el KV y leer `VIGIA_CF_TOKEN`. Cubre un deploy descuidado del socio y cualquier deploy de `toolsnap-portal`; no cubre a un adversario con permiso de deploy sobre `toolsnap-mcp`. Para eso haría falta vigilar desde fuera (un `schedule` de GitHub Actions o un Worker aparte con su propio KV y token).
 
+### Aviso del límite diario de D1
+
+El plan gratuito de Workers permite leer 5 millones de filas de D1 al día. Al agotarlas, D1 rechaza todas las consultas hasta las 00:00 UTC y fallan el portal, el saldo y el acceso por OAuth. Cada 15 minutos, dentro del cron de 5 que ya existe, [`src/alerts/d1-quota.ts`](src/alerts/d1-quota.ts) mira cuántas filas se han leído en el día UTC y avisa por Telegram al **70 %** y al **90 %**, una vez cada umbral y día. Si pasa de golpe del 90 %, manda solo ese aviso.
+
+El límite es [por cuenta](https://developers.cloudflare.com/d1/platform/pricing/), así que suma todas las bases de la cuenta. La cifra sale de la API de métricas de Cloudflare: no gasta filas de D1 y va con unos minutos de retraso.
+
+**Qué hay que poner (una sola vez):**
+
+```bash
+npx wrangler secret put CUOTA_CF_TOKEN
+```
+
+- `CUOTA_CF_TOKEN`: token de solo lectura en la cuenta ToolSnap con el permiso **Account Analytics Read** y ninguno más. Sin el secret no se hace ninguna consulta. La cuenta es la de `VIGIA_ACCOUNT_ID`, y el aviso sale por el mismo Telegram que los demás.
+- Guardar o rotar el secret crea una versión nueva del Worker: registra el deployment como se explica arriba o saltará la alerta de despliegues.
+- Al pasar a Workers Paid, el límite diario desaparece: borra el secret.
+
+**Si algo falla.** Un fallo de la API no afecta a las demás tareas del cron, no repite avisos ya dados y se ve en `/analytics` como fallo conocido (tarea `d1-quota`). Si dura más de una hora, por ejemplo porque el token ha caducado, llega un solo aviso de que la cuota está sin vigilar, y otro cada semana mientras siga igual. El estado vive en el KV `X402_NONCES`: `cuota-d1:{día}` y `cuota-d1-fallo`. Si el KV no acepta escrituras, el aviso espera a la siguiente pasada en la que pueda apuntarse, para no sonar cada 15 minutos.
+
 ---
 
 ## Stack

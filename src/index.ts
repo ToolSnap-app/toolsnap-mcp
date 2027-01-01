@@ -12,7 +12,8 @@ import { PANEL_HTML } from "./analytics/panel.js";
 import { checkUsageAlerts } from "./alerts/usage-alerts.js";
 import { checkSurfaceDigest } from "./alerts/surface-digest.js";
 import { checkServerHealth } from "./alerts/health.js";
-import { recordCronOk, recordCronError } from "./alerts/cron-status.js";
+import { MutedCronError, recordCronOk, recordCronError } from "./alerts/cron-status.js";
+import { checkD1Quota } from "./alerts/d1-quota.js";
 import { sendTelegram } from "./alerts/telegram.js";
 import { page, handleAgentVerdict } from "./alerts/agent.js";
 import { checkDeployWatch } from "./alerts/deploy-watch.js";
@@ -139,6 +140,12 @@ export interface Env {
   VIGIA_CF_TOKEN?: string;
   VIGIA_ACCOUNT_ID?: string;
   VIGIA_WORKERS?: string;
+
+  // Aviso del limite diario de filas leidas de D1 (src/alerts/d1-quota.ts).
+  // Token de SOLO LECTURA (Account Analytics Read en la cuenta ToolSnap); set
+  // via: wrangler secret put CUOTA_CF_TOKEN. Sin el, el aviso no hace nada. La
+  // cuenta es la de VIGIA_ACCOUNT_ID.
+  CUOTA_CF_TOKEN?: string;
 
   // Fase 25.3 — directory-listing API key (set via: wrangler secret put
   // GLAMA_API_KEY). Optional — analytics/directory-stats.ts sends it only when
@@ -1176,7 +1183,8 @@ const handler = {
   //                            due `scheduled` row respecting depends_on order,
   //                            + vigilancia de salud (Fase 25.9): tools rotas
   //                            y silencio total del servidor, + vigilancia
-  //                            de despliegues inesperados (A14).
+  //                            de despliegues inesperados (A14), + aviso del
+  //                            limite diario de lecturas de D1 (cada 15 min).
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     // Fase 25.9 — un cron que revienta en silencio es de las pocas cosas que
     // SI requieren atencion y que hasta ahora solo dejaban un console.error
@@ -1202,7 +1210,9 @@ const handler = {
           const xCredits = /\(402\).*credits-depleted/.test(msg);
           // Fase 25.17 — el panel muestra el fallo; el de creditos de X ya esta
           // avisado y es conocido: se ve, pero no tine la franja de rojo.
-          await recordCronError(env.X402_NONCES, name, msg, xCredits);
+          const handled = err instanceof MutedCronError;
+          await recordCronError(env.X402_NONCES, name, msg, xCredits || handled);
+          if (handled) return;
           try {
             const key = `alert:cron:${name}`;
             if (!(await env.X402_NONCES.get(key))) {
@@ -1242,6 +1252,10 @@ const handler = {
       ctx.waitUntil(runTask("health", checkServerHealth(env)));
       // Accion A14 — despliegues que no vienen del workflow (src/alerts/deploy-watch.ts).
       ctx.waitUntil(runTask("deploy-watch", checkDeployWatch(env)));
+      // Cada 15 minutos: filas leidas de D1 frente al limite del dia (src/alerts/d1-quota.ts).
+      if (new Date(event.scheduledTime).getUTCMinutes() % 15 < 5) {
+        ctx.waitUntil(runTask("d1-quota", checkD1Quota(env)));
+      }
       // Once an hour: refunds D1 would not take when they were due.
       if (new Date(event.scheduledTime).getUTCMinutes() < 5) {
         ctx.waitUntil(runTask("pending-refunds", retryPendingRefunds(env)));

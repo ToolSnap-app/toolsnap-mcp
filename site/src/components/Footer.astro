@@ -53,9 +53,11 @@ const year = new Date().getFullYear();
 
   <div class="container footer-bottom">
     <p class="text-mute">
-      &copy; {year} Icosaedro Music &amp; Human Development LLC &middot; ToolSnap MCP — One connection. Superpowers for your agent.
+      &copy; <span data-year>{year}</span> Icosaedro Music &amp; Human Development LLC &middot; ToolSnap MCP — One connection. Superpowers for your agent.
     </p>
   </div>
+  {/* The visitor's browser corrects the year; the one in the HTML is from the last build. */}
+  <script is:inline>(function(){var e=document.querySelector('[data-year]'),y=new Date().getFullYear();if(y>+e.textContent)e.textContent=y})()</script>
 </footer>
 
 <style>
